@@ -26,6 +26,10 @@ module LexerKit
         @col = nil
       end
 
+      # Alias for name (compatibility with other tools)
+      # @return [Symbol]
+      alias type name
+
       # Get the token text
       # @return [String]
       def text
@@ -78,6 +82,32 @@ module LexerKit
       # @return [String]
       def render_diagnostic(message, level: :error, notes: nil, color: $stdout.tty?)
         to_diagnostic(message, level: level, notes: notes).render(@source, color: color)
+      end
+
+      def ==(other)
+        return false unless other.is_a?(Token)
+
+        @name == other.name && @start == other.start && @len == other.len
+      end
+
+      def eql?(other)
+        self == other
+      end
+
+      def hash
+        [@name, @start, @len].hash
+      end
+
+      def to_h
+        {
+          id: @id,
+          name: @name,
+          text: text,
+          start: @start,
+          len: @len,
+          line: line,
+          col: col
+        }
       end
 
       def to_s
