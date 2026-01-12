@@ -1,0 +1,540 @@
+# frozen_string_literal: true
+
+module LexerKit
+  class Builder
+    # Compiler transforms Builder definitions into IR::CompiledProgram.
+    class Compiler
+      class Error < Core::DiagnosticError
+      end
+
+      def initialize(builder)
+        @builder = builder
+        @instructions = []
+        @constant_pool = IR::ConstantPool.new
+        @jump_tables = []
+        @dfa_tables = []
+        @token_names = []
+        @token_ids = {}
+        @mode_names = []
+        @mode_ids = {}
+        @keyword_tables = []
+        @modes = {}
+        @labels = {}
+        @label_counter = 0
+        @pending_jumps = []
+        @pending_trie_entries = []
+        @dfa_cache = {}      # pattern => dfa_id (cache for regex DFAs)
+        @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
+      end
+
+      def compile
+        # Assign token IDs
+        assign_token_ids
+
+        # Compile each mode
+        @builder.mode_defs.each do |name, mode_def|
+          compile_mode(mode_def)
+        end
+
+        # Add HALT at end
+        emit(IR::Opcode::HALT)
+
+        # Resolve pending jumps
+        resolve_jumps
+        finalize_literal_tries
+
+        IR::CompiledProgram.new(
+          instructions: @instructions,
+          dfa_tables: @dfa_tables,
+          jump_tables: @jump_tables,
+          constant_pool: @constant_pool,
+          modes: @modes,
+          token_names: @token_names,
+          mode_names: @mode_names,
+          keyword_tables: @keyword_tables,
+          token_meta: build_token_meta,
+          version: @builder.version
+        )
+      end
+
+      private
+
+      def assign_token_ids
+        @builder.token_defs.each do |token_def|
+          unless @token_ids.key?(token_def.name)
+            id = @token_names.size
+            @token_names << token_def.name
+            @token_ids[token_def.name] = id
+            token_def.token_id = id
+          end
+        end
+
+        # Error token
+        if @builder.error_token && !@token_ids.key?(@builder.error_token)
+          id = @token_names.size
+          @token_names << @builder.error_token
+          @token_ids[@builder.error_token] = id
+        end
+
+        # Keywords as separate tokens
+        @builder.keywords.each_value do |name|
+          unless @token_ids.key?(name)
+            id = @token_names.size
+            @token_names << name
+            @token_ids[name] = id
+          end
+        end
+      end
+
+      # Build token metadata hash { token_id => meta_hash }
+      def build_token_meta
+        meta = {}
+        @builder.token_defs.each do |token_def|
+          next unless token_def.meta
+
+          token_id = @token_ids[token_def.name]
+          meta[token_id] = token_def.meta if token_id
+        end
+        meta
+      end
+
+      def compile_mode(mode_def)
+        ensure_mode_id(mode_def.name)
+        @modes[mode_def.name] = current_offset
+
+        if mode_def.delimited
+          compile_delimited_mode(mode_def)
+        else
+          compile_regular_mode(mode_def)
+        end
+      end
+
+      def compile_delimited_mode(mode_def)
+        delimited = mode_def.delimited
+        token_id = @token_ids[delimited.name]
+
+        # MARK current position
+        emit(IR::Opcode::MARK)
+
+        # SCAN delimiter or text block close
+        close_const_id = @constant_pool.add(delimited.delimiter)
+        if delimited.text_block
+          config_id = add_text_block_config(delimited)
+          emit(IR::Opcode::SCAN_INDENTED_DELIM, config_id)
+        elsif delimited.escape
+          config_id = add_escape_config(delimited)
+          emit(IR::Opcode::SCAN_UNTIL_ESCAPE, config_id)
+        else
+          emit(IR::Opcode::SCAN_UNTIL, close_const_id)
+        end
+
+        # EMIT TEXT token (if any content)
+        if delimited.skip
+          emit(IR::Opcode::EMIT_SKIP)
+        else
+          emit(IR::Opcode::EMIT, token_id)
+        end
+
+        # Check for EOF
+        eof_label = new_label
+        emit_jump(IR::Opcode::JUMP_IF_EOF, eof_label)
+
+        # Skip past delimiter
+        # For text_block, SCAN_INDENTED_DELIM stores skip amount in last_match_len
+        # For others, match the delimiter literally
+        if delimited.text_block
+          emit(IR::Opcode::ADVANCE_MATCH)
+        else
+          emit(IR::Opcode::MATCH_LITERAL, close_const_id)
+        end
+
+        # Switch to inner mode if defined
+        if delimited.inner_mode
+          inner_mode_id = ensure_mode_id(delimited.inner_mode)
+          emit(IR::Opcode::PUSH_MODE, inner_mode_id)
+          emit(IR::Opcode::JUMP, @modes[mode_def.name])
+        elsif delimited.pop
+          emit(IR::Opcode::POP_MODE)
+        else
+          # Jump back to start
+          emit(IR::Opcode::JUMP, @modes[mode_def.name])
+        end
+
+        # EOF label
+        set_label(eof_label)
+        emit(IR::Opcode::HALT)
+      end
+
+      def compile_regular_mode(mode_def)
+        loop_start = current_offset
+
+        # Check EOF
+        eof_label = new_label
+        emit_jump(IR::Opcode::JUMP_IF_EOF, eof_label)
+
+        # MARK position
+        emit(IR::Opcode::MARK)
+
+        # Group tokens by first byte for SWITCH_BYTE
+        literals = mode_def.literal_tokens
+        regexes = mode_def.regex_tokens
+
+        if literals.any? || regexes.any?
+          # Build switch table for first-byte dispatch
+          compile_token_dispatch(mode_def, loop_start)
+        end
+
+        # EOF: HALT
+        set_label(eof_label)
+        emit(IR::Opcode::HALT)
+      end
+
+      def add_text_block_config(token_def)
+        config = token_def.text_block
+        open_len = config.fetch(:open_len)
+        indent_rule = config.fetch(:indent, :same_or_less)
+        escape = config[:escape]
+
+        # Flags:
+        # 0x01 - has escape sequence
+        # 0x02 - indent: :same_or_less (close only at indent <= open)
+        # (if 0x02 not set, any indent at BOL is OK = :none)
+        flags = 0
+        flags |= 0x01 if escape
+        flags |= 0x02 if indent_rule == :same_or_less
+
+        close = token_def.delimiter
+        escape_bytes = escape ? escape.b : "".b
+        bytes = [
+          2, # version
+          flags,
+          open_len,
+          close.bytesize,
+          escape_bytes.bytesize
+        ].pack("CCS>S>S>") + close.b + escape_bytes
+
+        @constant_pool.add(bytes)
+      end
+
+      # Build escape config for delimited with escape sequence
+      # Format: [2bytes: close_len] [2bytes: escape_len] [close bytes] [escape bytes]
+      def add_escape_config(token_def)
+        close = token_def.delimiter
+        escape = token_def.escape
+        escape_bytes = escape.b
+        bytes = [
+          close.bytesize,
+          escape_bytes.bytesize
+        ].pack("S>S>") + close.b + escape_bytes
+
+        @constant_pool.add(bytes)
+      end
+
+      def compile_token_dispatch(mode_def, loop_start)
+        # Collect candidates by first byte, preserving definition order.
+        candidates_by_byte = {}
+        first_bytes_cache = {}
+        order_map = {}
+
+        mode_def.tokens.each_with_index do |token_def, idx|
+          next unless token_def.literal? || token_def.regex?
+
+          order_map[token_def] = idx
+
+          if token_def.literal?
+            byte = token_def.pattern.getbyte(0)
+            (candidates_by_byte[byte] ||= []) << token_def
+          else
+            first_bytes = first_bytes_cache[token_def.pattern] ||= DFA.first_byte_set(token_def.pattern)
+            first_bytes.each do |byte|
+              (candidates_by_byte[byte] ||= []) << token_def
+            end
+          end
+        end
+
+        # Create jump table
+        jump_table_id = @jump_tables.size
+        jump_table_entries = {}
+
+        # Collect all bytes that need specific handling
+        all_bytes = candidates_by_byte.keys
+        all_bytes.each do |byte|
+          jump_table_entries[byte] = new_label
+        end
+
+        # Default: error handling
+        default_label = new_label
+
+        @jump_tables << nil # Placeholder
+
+        # Emit SWITCH_BYTE
+        emit(IR::Opcode::SWITCH_BYTE, jump_table_id)
+
+        # Compile branches for each byte
+        all_bytes.each do |byte|
+          label = jump_table_entries[byte]
+          set_label(label)
+
+          candidates = candidates_by_byte[byte] || []
+
+          if candidates.empty?
+            emit_jump(IR::Opcode::JUMP, default_label)
+            next
+          end
+
+          action_labels = []
+          action_label_map = {}
+          candidates.each do |token_def|
+            action_label = new_label
+            action_labels << [action_label, token_def]
+            action_label_map[token_def] = action_label
+          end
+
+          emit(IR::Opcode::CLEAR_BEST)
+
+          literal_tokens = candidates.select(&:literal?)
+          if literal_tokens.any?
+            trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
+            emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
+            emit(IR::Opcode::UPDATE_BEST)
+            emit(IR::Opcode::RESET_POS)
+          end
+
+          candidates.each do |token_def|
+            next unless token_def.regex?
+
+            dfa_id = compile_regex_to_dfa(token_def.pattern)
+            emit(IR::Opcode::DFA_RUN, dfa_id)
+            emit(IR::Opcode::SET_MATCH_ORDER, order_map[token_def])
+            emit_label_arg(IR::Opcode::SET_MATCH_IP, action_label_map[token_def])
+            emit(IR::Opcode::UPDATE_BEST)
+            emit(IR::Opcode::RESET_POS)
+          end
+
+          emit_label_arg(IR::Opcode::COMMIT_BEST, default_label)
+
+          action_labels.each do |action_label, token_def|
+            set_label(action_label)
+            compile_token_action(token_def, loop_start)
+          end
+        end
+
+        # Default branch (error handling)
+        set_label(default_label)
+
+        # Error: advance one byte and emit error
+        if @builder.error_token
+          error_id = @token_ids[@builder.error_token]
+          emit(IR::Opcode::MATCH_RANGE, (0 << 8) | 255) # Match any byte
+          emit(IR::Opcode::EMIT_ERROR, error_id)
+        else
+          emit(IR::Opcode::MATCH_RANGE, (0 << 8) | 255)
+          emit(IR::Opcode::EMIT_SKIP)
+        end
+        emit(IR::Opcode::JUMP, loop_start)
+
+        # Now resolve the jump table
+        resolved_entries = {}
+        jump_table_entries.each do |byte, label|
+          resolved_entries[byte] = @labels[label]
+        end
+        @jump_tables[jump_table_id] = IR::JumpTable.new(
+          entries: resolved_entries,
+          default_offset: @labels[default_label]
+        )
+      end
+
+      def compile_token_action(token_def, loop_start)
+        token_id = @token_ids[token_def.name]
+
+        if should_attach_keywords?(token_def)
+          table_id = build_keyword_table(token_def)
+          emit(IR::Opcode::KEYWORD_LOOKUP, table_id)
+        end
+
+        if token_def.skip
+          emit(IR::Opcode::EMIT_SKIP)
+        else
+          emit(IR::Opcode::EMIT, token_id)
+        end
+
+        if token_def.push
+          mode_id = ensure_mode_id(token_def.push)
+          emit(IR::Opcode::PUSH_MODE, mode_id)
+        elsif token_def.pop
+          emit(IR::Opcode::POP_MODE)
+        else
+          emit(IR::Opcode::JUMP, loop_start)
+        end
+      end
+
+      def should_attach_keywords?(token_def)
+        return false if @builder.keywords.empty?
+        return false unless token_def.pattern.is_a?(Regexp)
+
+        @builder.keywords.keys.any? do |keyword_str|
+          token_def.pattern.match?(keyword_str)
+        end
+      end
+
+      def build_keyword_table(token_def)
+        # Cache keyword table by token_def to avoid duplicates
+        return @keyword_cache[token_def] if @keyword_cache.key?(token_def)
+
+        table_id = @keyword_tables.size
+        keywords_hash = {}
+        @builder.keywords.each do |value, name|
+          keywords_hash[value] = @token_ids[name]
+        end
+        @keyword_tables << IR::KeywordTable.new(
+          base_token_id: @token_ids[token_def.name],
+          keywords: keywords_hash
+        )
+        @keyword_cache[token_def] = table_id
+        table_id
+      end
+
+      def compile_regex_to_dfa(pattern)
+        # Cache DFA by pattern source to avoid duplicate compilation
+        cache_key = pattern.is_a?(Regexp) ? pattern.source : pattern
+        return @dfa_cache[cache_key] if @dfa_cache.key?(cache_key)
+
+        dfa_id = @dfa_tables.size
+
+        # Use proper regex→DFA compilation
+        dfa_table = DFA.compile_regex(pattern, 0)
+        @dfa_tables << dfa_table
+
+        @dfa_cache[cache_key] = dfa_id
+        dfa_id
+      end
+
+      def ensure_mode_id(mode_name)
+        return @mode_ids[mode_name] if @mode_ids.key?(mode_name)
+
+        id = @mode_names.size
+        @mode_names << mode_name
+        @mode_ids[mode_name] = id
+        id
+      end
+
+      def current_offset
+        @instructions.size
+      end
+
+      def emit(opcode, arg = 0)
+        @instructions << IR::Instruction.new(opcode, arg)
+      end
+
+      def emit_jump(opcode, label)
+        @pending_jumps << [@instructions.size, label]
+        emit(opcode, 0) # Placeholder
+      end
+
+      def emit_label_arg(opcode, label)
+        @pending_jumps << [@instructions.size, label]
+        emit(opcode, 0) # Placeholder
+      end
+
+      def add_literal_trie(literals, order_map, action_label_map)
+        trie = build_literal_trie(literals, order_map, action_label_map)
+        const_id = @constant_pool.add_uninterned("".b)
+        @pending_trie_entries << [const_id, trie]
+        const_id
+      end
+
+      def build_literal_trie(literals, order_map, action_label_map)
+        nodes = [{ edges: {}, order: nil, action_label: nil }]
+
+        literals.each do |token_def|
+          bytes = token_def.pattern.b
+          node_idx = 0
+          bytes.each_byte do |byte|
+            node = nodes[node_idx]
+            child = node[:edges][byte]
+            unless child
+              child = nodes.size
+              node[:edges][byte] = child
+              nodes << { edges: {}, order: nil, action_label: nil }
+            end
+            node_idx = child
+          end
+
+          order = order_map[token_def]
+          action_label = action_label_map[token_def]
+          node = nodes[node_idx]
+          if node[:order].nil? || order < node[:order]
+            node[:order] = order
+            node[:action_label] = action_label
+          end
+        end
+
+        edges = []
+        node_entries = nodes.map do |node|
+          edge_start = edges.size
+          node[:edges].keys.sort.each do |byte|
+            edges << [byte, node[:edges][byte]]
+          end
+          {
+            edge_start: edge_start,
+            edge_count: node[:edges].size,
+            order: node[:order],
+            action_label: node[:action_label]
+          }
+        end
+
+        { nodes: node_entries, edges: edges }
+      end
+
+      def finalize_literal_tries
+        return if @pending_trie_entries.empty?
+
+        @pending_trie_entries.each do |const_id, trie|
+          encoded = encode_literal_trie(trie)
+          @constant_pool.replace(const_id, encoded)
+        end
+      end
+
+      def encode_literal_trie(trie)
+        nodes = trie[:nodes]
+        edges = trie[:edges]
+
+        parts = []
+        parts << [nodes.size].pack("L>")
+        parts << [edges.size].pack("L>")
+
+        nodes.each do |node|
+          order = node[:order] || 0xFFFF
+          action = node[:action_label] ? @labels[node[:action_label]] : 0xFFFFFFFF
+          parts << [node[:edge_start], node[:edge_count], order, action].pack("L>S>S>L>")
+        end
+
+        edges.each do |byte, child_idx|
+          parts << [byte, child_idx].pack("CL>")
+        end
+
+        parts.join
+      end
+
+      def new_label
+        label = @label_counter
+        @label_counter += 1
+        label
+      end
+
+      def set_label(label)
+        @labels[label] = current_offset
+      end
+
+      def resolve_jumps
+        @pending_jumps.each do |instr_idx, label|
+          offset = @labels[label]
+          raise Error, "unresolved label #{label}" unless offset
+
+          instr = @instructions[instr_idx]
+          @instructions[instr_idx] = IR::Instruction.new(instr.opcode, offset)
+        end
+      end
+    end
+  end
+end

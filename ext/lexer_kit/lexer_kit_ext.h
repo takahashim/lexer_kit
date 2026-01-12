@@ -1,0 +1,186 @@
+#ifndef LEXER_KIT_EXT_H
+#define LEXER_KIT_EXT_H
+
+#include <ruby.h>
+#include <stdint.h>
+#include <string.h>
+
+/* Opcode definitions - must match lib/lexer_kit/ir/opcode.rb */
+/* DFA operations */
+#define OP_DFA_RUN         0x01
+
+/* Delimiter/literal operations */
+#define OP_SCAN_UNTIL      0x10
+#define OP_SCAN_INDENTED_DELIM 0x11
+#define OP_MATCH_LITERAL   0x12
+#define OP_SCAN_UNTIL_ESCAPE 0x13
+#define OP_MATCH_RANGE     0x14
+#define OP_ADVANCE_MATCH   0x15  /* Advance pos by last_match_len */
+
+/* Branch/control operations */
+#define OP_SWITCH_BYTE     0x20
+#define OP_JUMP            0x21
+#define OP_JUMP_IF_FAIL    0x23
+#define OP_JUMP_IF_EOF     0x24
+
+/* Mode operations */
+#define OP_PUSH_MODE       0x30
+#define OP_POP_MODE        0x31
+
+/* Token operations */
+#define OP_EMIT            0x40
+#define OP_EMIT_SKIP       0x41
+#define OP_EMIT_ERROR      0x42
+#define OP_MARK            0x43
+#define OP_KEYWORD_LOOKUP  0x45
+#define OP_LITERAL_TRIE_RUN 0x46
+#define OP_SET_MATCH_ORDER  0x47
+#define OP_SET_MATCH_IP     0x48
+#define OP_CLEAR_BEST       0x49
+#define OP_UPDATE_BEST      0x4A
+#define OP_RESET_POS        0x4B
+#define OP_COMMIT_BEST      0x4C
+
+/* Special */
+#define OP_HALT            0xFF
+
+/* DFA special values */
+#define DFA_DEAD_STATE      0
+#define DFA_NO_ACCEPT       0xFFFF  /* Token ID indicating non-accepting state */
+
+/* Maximum mode stack depth */
+#define MAX_MODE_STACK   64
+
+/* Maximum steps per token (prevents infinite loops) */
+#define MAX_STEPS_PER_TOKEN  10000
+
+/* VM return codes */
+#define VM_CONTINUE  0
+#define VM_EMIT      1
+#define VM_HALT     -1
+
+/* Instruction: 4 bytes packed */
+typedef struct {
+    uint8_t opcode;
+    uint8_t arg_hi;
+    uint8_t arg_mid;
+    uint8_t arg_lo;
+} lkt_instruction_t;
+
+#define INSTR_ARG(instr) (((uint32_t)(instr)->arg_hi << 16) | ((uint32_t)(instr)->arg_mid << 8) | (instr)->arg_lo)
+
+/* DFA table */
+typedef struct {
+    uint16_t state_count;
+    uint16_t class_count;
+    uint8_t *byte_class;    /* 256 bytes */
+    uint16_t *transitions;  /* state_count * class_count */
+    uint16_t *accept_tokens; /* state_count entries, 0xFFFF = not accepting */
+} lkt_dfa_table_t;
+
+/* Jump table - dense 256-entry lookup for O(1) access */
+typedef struct {
+    uint32_t lookup[256];   /* Direct byte → offset mapping */
+    uint32_t default_offset; /* Offset for EOF case */
+} lkt_jump_table_t;
+
+/* Constant pool */
+typedef struct {
+    uint16_t count;
+    uint8_t **entries;      /* Array of byte pointers */
+    uint16_t *lengths;      /* Array of lengths */
+} lkt_constant_pool_t;
+
+/* Keyword table entry */
+typedef struct {
+    uint8_t *keyword;       /* Keyword string */
+    uint16_t keyword_len;   /* Keyword length */
+    uint16_t token_id;      /* Token ID to emit */
+} lkt_keyword_entry_t;
+
+/* Keyword table */
+typedef struct {
+    uint16_t base_token_id; /* Token ID when no keyword matches */
+    uint16_t entry_count;   /* Number of keyword entries */
+    lkt_keyword_entry_t *entries;
+} lkt_keyword_table_t;
+
+/* Mode entry - only offset needed at runtime */
+typedef struct {
+    uint32_t start_offset;
+} lkt_mode_t;
+
+/* Compiled program */
+typedef struct {
+    uint32_t instr_count;
+    lkt_instruction_t *instructions;
+
+    uint16_t dfa_count;
+    lkt_dfa_table_t *dfa_tables;
+
+    uint16_t jump_count;
+    lkt_jump_table_t *jump_tables;
+
+    uint16_t keyword_count;
+    lkt_keyword_table_t *keyword_tables;
+
+    lkt_constant_pool_t constant_pool;
+
+    uint16_t mode_count;
+    lkt_mode_t *modes;
+
+    uint32_t default_mode_offset; /* Cached offset for :default mode */
+} lkt_compiled_t;
+
+/* VM execution state */
+typedef struct {
+    lkt_compiled_t *prog;
+    const uint8_t *bytes;
+    size_t len;
+    size_t pos;
+    size_t mark;
+    size_t last_match_len;
+    uint16_t last_match_order;
+    uint32_t last_match_ip;
+    size_t best_match_len;
+    uint16_t best_match_order;
+    uint32_t best_match_ip;
+    uint32_t ip;        /* instruction pointer */
+    uint16_t mode;
+    uint16_t mode_stack[MAX_MODE_STACK];
+    uint8_t mode_sp;
+    int failed;         /* last match failed */
+    uint16_t pending_token_id; /* keyword lookup result */
+    int has_pending_token;     /* whether pending_token_id is valid */
+} lkt_vm_t;
+
+/* Function declarations */
+void Init_lexer_kit_ext(void);
+void lkt_vm_init(lkt_vm_t *vm, lkt_compiled_t *prog, const uint8_t *bytes, size_t len);
+int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length);
+
+/**
+ * Lex input and collect all tokens into a C array.
+ * This avoids Ruby boundary crossings for each token.
+ *
+ * @param prog     Compiled lexer program
+ * @param bytes    Input bytes
+ * @param len      Input length
+ * @param out_data Output: pointer to allocated token array [tok0, start0, len0, ...]
+ * @param out_count Output: number of tokens
+ * @return 0 on success, -1 on error
+ *
+ * Caller is responsible for freeing *out_data with xfree().
+ */
+int lkt_lex_collect(
+    lkt_compiled_t *prog,
+    const uint8_t *bytes,
+    size_t len,
+    int32_t **out_data,
+    size_t *out_count
+);
+
+/* Ruby type data */
+extern const rb_data_type_t lkt_compiled_type;
+
+#endif /* LEXER_KIT_EXT_H */

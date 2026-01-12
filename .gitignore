@@ -1,0 +1,38 @@
+# Ruby/Bundler
+/.bundle/
+/vendor/bundle
+Gemfile.lock
+
+# C extension build artifacts
+/tmp/
+/lib/lexer_kit/*.so
+/lib/lexer_kit/*.bundle
+/lib/lexer_kit/*.dll
+/ext/lexer_kit/*.bundle
+/ext/lexer_kit/*.bundle.dSYM/
+*.o
+*.a
+Makefile
+mkmf.log
+
+# Gem build
+/*.gem
+/pkg/
+
+# Coverage
+/coverage/
+
+# Documentation
+/doc/
+/.yardoc/
+
+# IDE/Editor
+/.idea/
+/.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db

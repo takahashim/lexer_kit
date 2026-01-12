@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+module LexerKit
+  module IR
+    # Opcode definitions for the LexerKit VM
+    module Opcode
+      # DFA operations
+      DFA_RUN         = 0x01 # Run DFA table, arg = table_id
+
+      # Delimiter/literal operations
+      SCAN_UNTIL      = 0x10  # Scan until delimiter, arg = const_id
+      SCAN_INDENTED_DELIM = 0x11  # Scan indented delimiter, arg = const_id
+      MATCH_LITERAL   = 0x12  # Match fixed string, arg = const_id
+      SCAN_UNTIL_ESCAPE = 0x13  # Scan until delimiter with escape, arg = config_id
+      MATCH_RANGE     = 0x14  # Match byte range, arg = (min << 8) | max
+      ADVANCE_MATCH   = 0x15  # Advance pos by last_match_len
+
+      # Branch/control operations
+      SWITCH_BYTE     = 0x20  # Branch on next byte, arg = jump_table_id
+      JUMP            = 0x21  # Unconditional jump, arg = offset
+      JUMP_IF_FAIL    = 0x23  # Jump if last match failed, arg = offset
+      JUMP_IF_EOF     = 0x24  # Jump if at EOF, arg = offset
+
+      # Mode operations
+      PUSH_MODE       = 0x30  # Push mode to stack, arg = mode_id
+      POP_MODE        = 0x31  # Pop mode from stack
+
+      # Token operations
+      EMIT            = 0x40  # Emit token, arg = token_id
+      EMIT_SKIP       = 0x41  # Skip (advance without emit)
+      EMIT_ERROR      = 0x42  # Emit error token, arg = error_id
+      MARK            = 0x43  # Mark current position
+      KEYWORD_LOOKUP  = 0x45  # Keyword lookup, arg = keyword_table_id
+      LITERAL_TRIE_RUN = 0x46 # Run literal trie, arg = const_id
+      SET_MATCH_ORDER = 0x47  # Set last match order, arg = order
+      SET_MATCH_IP    = 0x48  # Set last match action offset, arg = offset
+      CLEAR_BEST      = 0x49  # Clear best match tracking
+      UPDATE_BEST     = 0x4A  # Update best match from last match
+      RESET_POS       = 0x4B  # Reset position to mark
+      COMMIT_BEST     = 0x4C  # Commit best match, arg = default offset
+
+      # Special
+      HALT            = 0xFF # Stop execution
+
+      # Opcode metadata
+      NAMES = {
+        DFA_RUN => "DFA_RUN",
+        SCAN_UNTIL => "SCAN_UNTIL",
+        SCAN_INDENTED_DELIM => "SCAN_INDENTED_DELIM",
+        MATCH_LITERAL => "MATCH_LITERAL",
+        SCAN_UNTIL_ESCAPE => "SCAN_UNTIL_ESCAPE",
+        MATCH_RANGE => "MATCH_RANGE",
+        ADVANCE_MATCH => "ADVANCE_MATCH",
+        SWITCH_BYTE => "SWITCH_BYTE",
+        JUMP => "JUMP",
+        JUMP_IF_FAIL => "JUMP_IF_FAIL",
+        JUMP_IF_EOF => "JUMP_IF_EOF",
+        PUSH_MODE => "PUSH_MODE",
+        POP_MODE => "POP_MODE",
+        EMIT => "EMIT",
+        EMIT_SKIP => "EMIT_SKIP",
+        EMIT_ERROR => "EMIT_ERROR",
+        MARK => "MARK",
+        KEYWORD_LOOKUP => "KEYWORD_LOOKUP",
+        LITERAL_TRIE_RUN => "LITERAL_TRIE_RUN",
+        SET_MATCH_ORDER => "SET_MATCH_ORDER",
+        SET_MATCH_IP => "SET_MATCH_IP",
+        CLEAR_BEST => "CLEAR_BEST",
+        UPDATE_BEST => "UPDATE_BEST",
+        RESET_POS => "RESET_POS",
+        COMMIT_BEST => "COMMIT_BEST",
+        HALT => "HALT"
+      }.freeze
+
+      def self.name(opcode)
+        NAMES[opcode] || "UNKNOWN(0x#{opcode.to_s(16)})"
+      end
+    end
+  end
+end

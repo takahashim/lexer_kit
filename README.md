@@ -1,0 +1,539 @@
+# LexerKit
+
+A high-performance lexer toolkit for Ruby.
+Define tokenizers using a simple DSL and achieve fast lexical analysis with a C extension.
+
+## Features
+
+- **Simple DSL**: Define lexers with an intuitive Ruby DSL
+- **High Performance**: Native execution via C extension (Pure Ruby fallback available)
+- **Zero Allocation**: Tokens are returned as `(token_id, start, length)` tuples
+- **Serialization**: Save and load compiled lexers to/from files
+- **Regex Support**: Regular expression patterns are automatically compiled to DFAs
+
+## Installation
+
+```ruby
+# Gemfile
+gem 'lexer_kit'
+```
+
+```bash
+bundle install
+```
+
+## Quick Start
+
+### Basic Usage
+
+```ruby
+require 'lexer_kit'
+
+# Define a lexer
+builder = LexerKit.build do
+  token :NUMBER,     /[0-9]+/
+  token :PLUS,       "+"
+  token :MINUS,      "-"
+  token :STAR,       "*"
+  token :SLASH,      "/"
+  token :LPAREN,     "("
+  token :RPAREN,     ")"
+  token :WHITESPACE, /[ \t\n]+/, skip: true
+  error :INVALID
+end
+
+# Compile
+lexer = builder.compile
+
+# Execute lexing
+input = "12 + 34 * (56 - 78)"
+
+lexer.lowlevel_each(input) do |token_id, start, length|
+  name = lexer.token_name(token_id)
+  text = input.byteslice(start, length)
+  puts "#{name}: #{text.inspect}"
+end
+```
+
+Output:
+```
+NUMBER: "12"
+PLUS: "+"
+NUMBER: "34"
+STAR: "*"
+LPAREN: "("
+NUMBER: "56"
+MINUS: "-"
+NUMBER: "78"
+RPAREN: ")"
+```
+
+## DSL Reference
+
+### token - Token Definition
+
+```ruby
+token :TOKEN_NAME, pattern, options
+```
+
+#### Patterns
+
+- String: Matches a fixed string
+- Regexp: Matches a regular expression pattern (compiled to DFA)
+
+```ruby
+# Fixed strings
+token :ARROW,    "->"
+token :LBRACE,   "{"
+
+# Regular expressions
+token :IDENT,    /[a-zA-Z_][a-zA-Z0-9_]*/
+token :NUMBER,   /[0-9]+(\.[0-9]+)?/
+token :STRING,   /"[^"]*"/
+```
+
+#### Supported Regex Syntax
+
+| Syntax | Description | Example |
+|--------|-------------|---------|
+| Literal | Matches exact characters | `abc` |
+| `.` | Any character except newline | `a.c` |
+| `[abc]` | Character class (any one) | `[aeiou]` |
+| `[a-z]` | Range | `[0-9A-Fa-f]` |
+| `[^abc]` | Negated character class | `[^"\\]` |
+| `\d` `\D` | Digit / Non-digit | `\d+` |
+| `\w` `\W` | Word char / Non-word char | `\w+` |
+| `\s` `\S` | Whitespace / Non-whitespace | `\s*` |
+| `\n` `\r` `\t` | Newline, carriage return, tab | `\r?\n` |
+| `*` | Zero or more | `a*` |
+| `+` | One or more | `a+` |
+| `?` | Zero or one | `a?` |
+| `{n}` `{n,}` `{n,m}` | Repetition count | `a{2,4}` |
+| `\|` | Alternation | `cat\|dog` |
+| `(...)` | Grouping | `(ab)+` |
+| `(?:...)` | Non-capturing group | `(?:ab)+` |
+| `\\` | Escape | `\.` `\\` |
+| `\xHH` | Hex escape | `\x41` (= "A") |
+| `\uHHHH` | Unicode escape | `\u3042` (= "あ") |
+| `/pattern/i` | Case-insensitive | `/select/i` |
+
+#### Unsupported Regex Features
+
+LexerKit compiles regex to DFA (Deterministic Finite Automaton), so features that require backtracking are not supported:
+
+| Feature | Reason |
+|---------|--------|
+| `^` `$` `\A` `\z` | Anchors - lexers always match from current position |
+| `\b` `\B` | Word boundaries - requires context awareness |
+| `(?=...)` `(?!...)` | Lookahead - requires backtracking |
+| `(?<=...)` `(?<!...)` | Lookbehind - requires backtracking |
+| `\1` `\2` | Backreferences - requires backtracking |
+| `*?` `+?` `??` | Non-greedy quantifiers - DFA always matches longest |
+| `(?i)` | Inline flags - use `/pattern/i` instead |
+| `\p{L}` `\P{L}` | Unicode properties |
+| `[[:alpha:]]` | POSIX character classes |
+| `(?P<name>...)` | Named capture groups |
+
+**Note**: Non-greedy quantifiers (`*?`, `+?`) are parsed but behave the same as greedy quantifiers because DFA always performs longest-match.
+
+#### Options
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `skip` | Boolean | If `true`, skip without emitting token |
+| `push` | Symbol | Push specified mode onto stack after match |
+| `pop` | Boolean | If `true`, pop mode from stack after match |
+
+```ruby
+# Skip (whitespace and comments)
+token :WHITESPACE, /[ \t]+/, skip: true
+token :COMMENT,    /#[^\n]*/, skip: true
+
+# Mode switching
+token :DQUOTE, '"', push: :string_mode
+```
+
+### error - Error Token
+
+Defines a fallback token for unmatched characters.
+
+```ruby
+error :INVALID
+```
+
+Error tokens match one character at a time when no pattern matches.
+
+### keyword - Keyword Definition
+
+Use to distinguish keywords from identifier tokens.
+
+```ruby
+# Individual definition
+keyword :IF,    "if"
+keyword :ELSE,  "else"
+keyword :WHILE, "while"
+
+# Bulk definition (creates uppercase token names from lowercase symbols)
+define_keywords :if, :else, :while, :for, :return
+# => keyword(:IF, "if"), keyword(:ELSE, "else"), ...
+```
+
+### mode - Mode Definition
+
+Define modes for context-sensitive lexing.
+
+```ruby
+LexerKit.build do
+  # Default mode
+  token :DQUOTE, '"', push: :string
+  token :IDENT,  /[a-z]+/
+  error :INVALID
+
+  # String mode
+  mode :string do
+    token :STRING_CONTENT, /[^"\\]+/
+    token :ESCAPE,         /\\./
+    token :DQUOTE,         '"', pop: true
+  end
+end
+```
+
+### scan_until - Block Comments and Similar
+
+Scan text until a closing delimiter. Ideal for block comments.
+
+```ruby
+LexerKit.build do
+  # Block comment /* ... */
+  scan_until :BLOCK_COMMENT, open: "/*", close: "*/", skip: true
+
+  token :LINE_COMMENT, %r{//[^\n]*}, skip: true
+  token :IDENT, /[a-z]+/
+  error :INVALID
+end
+```
+
+### delimited - Delimited Text (for templates)
+
+Process text delimited by markers, like template engines.
+
+```ruby
+LexerKit.build do
+  delimited :TEXT, delimiter: "{{" do
+    token :IDENT, /[a-zA-Z_]+/
+    token :DOT,   "."
+    token :CLOSE, "}}", pop: true
+  end
+  error :INVALID
+end
+```
+
+### utf8_range - Unicode Character Ranges
+
+Helper for matching Unicode character ranges (e.g., Japanese, CJK).
+
+```ruby
+LexerKit.build do
+  # Hiragana
+  token :HIRAGANA, LexerKit.utf8_range("ぁ".."ん")
+
+  # CJK characters (by codepoint)
+  token :CJK, LexerKit.utf8_range(0x4E00..0x9FFF)
+
+  # Multiple ranges
+  token :JP_CHAR, LexerKit.utf8_range("ぁ".."ん", "ァ".."ヶ")
+
+  error :INVALID
+end
+```
+
+### version - Version Setting
+
+Set a version number for serialization.
+
+```ruby
+LexerKit.build do
+  version 2  # Custom version number
+  # ...
+end
+```
+
+## Working with Compiled Lexers
+
+### Token Information
+
+```ruby
+lexer = builder.compile
+
+# List token names
+lexer.tokens        # => [:NUMBER, :PLUS, :MINUS, ...]
+
+# ID to name
+lexer.token_name(0) # => :NUMBER
+
+# Name to ID
+lexer.token_id(:PLUS) # => 1
+
+# Version
+lexer.version       # => 1
+```
+
+### Lexing
+
+```ruby
+# Block form (recommended)
+lexer.lowlevel_each(input) do |token_id, start, length|
+  # token_id: Token ID (integer)
+  # start:    Start byte position
+  # length:   Byte length
+end
+```
+
+Important: `start` and `length` are byte positions. Be careful with multi-byte characters.
+
+```ruby
+input = "variable = 123"
+lexer.lowlevel_each(input) do |token_id, start, length|
+  text = input.byteslice(start, length)
+  # Use byteslice, not input[start, length]
+end
+```
+
+### On-Demand Token API
+
+For error handling with zero overhead in the normal case:
+
+```ruby
+lexer.lowlevel_each(input) do |token_id, start, length|
+  if lexer.error_token?(token_id)
+    # Only create Token object when needed
+    token = lexer.make_token(token_id, start, length, input: input, filename: "test.txt")
+    puts token.render_diagnostic("unexpected character")
+  end
+end
+```
+
+The on-demand API provides:
+
+```ruby
+# Check if a token is an error token (fast)
+lexer.error_token?(token_id) # => true/false
+
+# Create a Token object on demand (only when needed)
+token = lexer.make_token(token_id, start, length, input: input, filename: "test.txt")
+token.id       # Integer
+token.name     # :WORD, :NUMBER, etc.
+token.text     # String
+token.start    # Byte offset
+token.len      # Length
+token.line     # Line number (1-based)
+token.col      # Column number (1-based)
+token.error?   # Is this an error token?
+```
+
+This approach has near-zero overhead when there are no errors, as Token objects are only created on demand.
+
+## Serialization
+
+Save compiled lexers to `.lkt1` files for fast startup.
+
+### Saving Compiled Lexers
+
+```ruby
+# Compile and save
+lexer = builder.compile
+LexerKit::Generator.new(lexer).write_lkt("lexer.lkt1")
+```
+
+Or use the CLI:
+
+```bash
+lexer_kit compile lexer.rb
+# => lexer.lkt1
+
+lexer_kit compile lexer.rb -o output.lkt1
+# => output.lkt1
+```
+
+### Loading Compiled Lexers
+
+```ruby
+# Load from same directory as caller
+lexer = LexerKit.load_lexer("lexer.lkt1")
+
+# Load from relative directory
+lexer = LexerKit.load_lexer("lexer.lkt1", dir: "lexers")
+lexer = LexerKit.load_lexer("lexer.lkt1", dir: "../../data/lexers")
+```
+
+### Recommended Pattern
+
+```ruby
+# lib/my_language/lexer.rb
+module MyLanguage
+  def self.lexer
+    @lexer ||= LexerKit.load_lexer("lexer.lkt1", dir: "data")
+  end
+end
+```
+
+Pre-compile during build/release:
+
+```bash
+lexer_kit compile lib/my_language/lexer_dsl.rb -o lib/my_language/data/lexer.lkt1
+```
+
+## Tutorials
+
+### Example: JSON Lexer
+
+JSON has a simple structure, ideal for learning lexer basics.
+
+#### JSON Syntax Elements
+
+```json
+{
+  "name": "Alice",
+  "age": 30,
+  "active": true,
+  "scores": [85, 92, 78],
+  "address": null
+}
+```
+
+JSON tokens:
+
+| Type | Tokens |
+|------|--------|
+| Structural | `{` `}` `[` `]` `:` `,` |
+| Literals | `true` `false` `null` |
+| String | `"..."` |
+| Number | `123` `-45.67` `1.2e10` |
+| Whitespace | Space, tab, newline (skip) |
+
+#### Lexer Definition
+
+```ruby
+require 'lexer_kit'
+
+json_lexer = LexerKit.build do
+  # Structural symbols
+  token :LBRACE,   "{"
+  token :RBRACE,   "}"
+  token :LBRACKET, "["
+  token :RBRACKET, "]"
+  token :COLON,    ":"
+  token :COMMA,    ","
+
+  # Literal keywords
+  token :TRUE,  "true"
+  token :FALSE, "false"
+  token :NULL,  "null"
+
+  # String: double-quoted with escape sequences
+  token :STRING, /"(?:[^"\\]|\\.)*"/
+
+  # Number: integer, decimal, exponential
+  token :NUMBER, /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/
+
+  # Whitespace: skip
+  token :WHITESPACE, /[ \t\r\n]+/, skip: true
+
+  # Error token
+  error :INVALID
+end.compile
+```
+
+### Saving and Loading Lexers
+
+Compile to `.lkt1` to reduce startup time:
+
+```bash
+lexer_kit compile json_lexer.rb
+# => json_lexer.lkt1
+```
+
+Then load with `LexerKit.load_lexer`. See [Serialization](#serialization) for details.
+
+## Performance
+
+### Benchmark
+
+JSON lexer benchmark results (10MB, ~2.6 million tokens):
+
+```
+$ bundle exec ruby benchmark/json_lexer_benchmark.rb
+
+Comparison:
+        LexerKit (C):        2.6 i/s
+       StringScanner:        0.2 i/s - 10.30x  slower
+```
+
+The C extension is approximately 10x faster than StringScanner.
+
+### Compile Time vs .lkt1 Loading
+
+For CLI tools that start frequently, compile time matters. Loading from `.lkt1` files is significantly faster:
+
+| Lexer       | Tokens | Compile  | Load    | Speedup |
+|-------------|--------|----------|---------|---------|
+| JSON        | 13     | 8ms      | 0.5ms   | 16x     |
+| ECMAScript  | 125    | 293ms    | 1.7ms   | 169x    |
+
+For complex lexers (50+ tokens), **loading .lkt1 is 100-200x faster** than compiling from DSL.
+
+#### Recommended Pattern for CLI Tools
+
+Pre-compile `.lkt1` files during build:
+
+```bash
+lexer_kit compile my_lexer.rb -o lib/my_app/data/lexer.lkt1
+```
+
+See [Serialization](#serialization) for loading patterns.
+
+### Enabling C Extension
+
+The C extension is automatically loaded during `compile`:
+
+```ruby
+lexer = builder.compile  # C extension auto-loaded
+lexer.native?            # => true (if C extension available)
+```
+
+### Best Practices
+
+1. Token definition order: Define longer patterns first (`->` before `-`)
+2. Skip tokens: Use `skip: true` for unnecessary tokens (whitespace, comments)
+3. Reuse lexers: Reuse the same lexer instance
+4. Byte slicing: Use `input.byteslice(start, length)` instead of `input[start, length]`
+
+## Architecture
+
+```
++-----------------------------------------+
+|             Ruby DSL                    |
+|  (token, keyword, mode, error defs)     |
++-----------------------------------------+
+                    |
+                    v compile
++-----------------------------------------+
+|          CompiledProgram                |
+|  +----------+----------+------------+   |
+|  | Instrs   | DFA Table| Const Pool |   |
+|  |  (IR)    |(byte cls)| (literals) |   |
+|  +----------+----------+------------+   |
++-----------------------------------------+
+                    |
+                    v lex
++-----------------------------------------+
+|           VM (C ext / Pure Ruby)        |
+|  - Instruction execution loop           |
+|  - DFA transitions                      |
+|  - yield (token_id, start, length)      |
++-----------------------------------------+
+```
+
+## License
+
+MIT License
