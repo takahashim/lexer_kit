@@ -5,7 +5,7 @@
 
 /* LexStream native structure */
 typedef struct {
-    int32_t *data;        /* Flat array: [tok_id0, start0, len0, tok_id1, ...] */
+    int32_t *data;        /* Flat array: [token_id0, start0, len0, token_id1, ...] */
     size_t count;         /* Number of tokens */
     size_t index;         /* Current token index */
     VALUE program;        /* Reference to CompiledProgram */

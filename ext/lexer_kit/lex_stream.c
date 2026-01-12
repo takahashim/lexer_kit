@@ -7,7 +7,7 @@
 
 #include "lex_stream.h"
 
-#define STRIDE 3  /* tok_id, start, len per token */
+#define STRIDE 3  /* token_id, start, len per token */
 
 /* Ruby class handle */
 static VALUE cLexStreamNative;
@@ -76,8 +76,8 @@ static VALUE lkt_stream_initialize(VALUE self, VALUE program, VALUE input) {
     /* Store references for GC */
     stream->program = program;
 
-    /* Convert input to binary */
-    VALUE input_b = rb_funcall(input, rb_intern("b"), 0);
+    /* Convert input to binary (ASCII-8BIT) */
+    VALUE input_b = rb_str_new(RSTRING_PTR(input), RSTRING_LEN(input));
     stream->input = input_b;
 
     /* Create Source */
@@ -125,12 +125,28 @@ static VALUE lkt_stream_eof_p(VALUE self) {
     return stream->index >= stream->count ? Qtrue : Qfalse;
 }
 
-/* tok_id */
-static VALUE lkt_stream_tok_id(VALUE self) {
+/* token_id */
+static VALUE lkt_stream_token_id(VALUE self) {
     lkt_stream_t *stream;
     TypedData_Get_Struct(self, lkt_stream_t, &lkt_stream_type, stream);
     if (stream->index >= stream->count) return Qnil;
     return INT2FIX(stream->data[stream->index * STRIDE]);
+}
+
+/* token_name([token_id]) */
+static VALUE lkt_stream_token_name(int argc, VALUE *argv, VALUE self) {
+    VALUE rb_tok_id;
+    rb_scan_args(argc, argv, "01", &rb_tok_id);
+
+    lkt_stream_t *stream;
+    TypedData_Get_Struct(self, lkt_stream_t, &lkt_stream_type, stream);
+
+    if (NIL_P(rb_tok_id)) {
+        if (stream->index >= stream->count) return Qnil;
+        rb_tok_id = INT2FIX(stream->data[stream->index * STRIDE]);
+    }
+
+    return rb_funcall(stream->program, id_token_name, 1, rb_tok_id);
 }
 
 /* start */
@@ -149,8 +165,8 @@ static VALUE lkt_stream_len(VALUE self) {
     return INT2FIX(stream->data[stream->index * STRIDE + 2]);
 }
 
-/* peek_tok_id(n = 1) */
-static VALUE lkt_stream_peek_tok_id(int argc, VALUE *argv, VALUE self) {
+/* peek_token_id(n = 1) */
+static VALUE lkt_stream_peek_token_id(int argc, VALUE *argv, VALUE self) {
     VALUE rb_n;
     rb_scan_args(argc, argv, "01", &rb_n);
     int n = NIL_P(rb_n) ? 1 : FIX2INT(rb_n);
@@ -206,6 +222,45 @@ static VALUE lkt_stream_peek_len(int argc, VALUE *argv, VALUE self) {
     return INT2FIX(stream->data[i * STRIDE + 2]);
 }
 
+/* peek_token_name(n = 1) */
+static VALUE lkt_stream_peek_token_name(int argc, VALUE *argv, VALUE self) {
+    VALUE rb_n;
+    rb_scan_args(argc, argv, "01", &rb_n);
+    int n = NIL_P(rb_n) ? 1 : FIX2INT(rb_n);
+
+    if (n < 0) {
+        rb_raise(rb_eArgError, "offset must be non-negative");
+    }
+
+    lkt_stream_t *stream;
+    TypedData_Get_Struct(self, lkt_stream_t, &lkt_stream_type, stream);
+
+    size_t i = stream->index + (size_t)n;
+    if (i >= stream->count) return Qnil;
+    int32_t tok_id = stream->data[i * STRIDE];
+    return rb_funcall(stream->program, id_token_name, 1, INT2FIX(tok_id));
+}
+
+/* peek_text(n = 1) */
+static VALUE lkt_stream_peek_text(int argc, VALUE *argv, VALUE self) {
+    VALUE rb_n;
+    rb_scan_args(argc, argv, "01", &rb_n);
+    int n = NIL_P(rb_n) ? 1 : FIX2INT(rb_n);
+
+    if (n < 0) {
+        rb_raise(rb_eArgError, "offset must be non-negative");
+    }
+
+    lkt_stream_t *stream;
+    TypedData_Get_Struct(self, lkt_stream_t, &lkt_stream_type, stream);
+
+    size_t i = stream->index + (size_t)n;
+    if (i >= stream->count) return Qnil;
+    int32_t start = stream->data[i * STRIDE + 1];
+    int32_t len = stream->data[i * STRIDE + 2];
+    return rb_str_subseq(stream->input, start, len);
+}
+
 /* advance */
 static VALUE lkt_stream_advance(VALUE self) {
     lkt_stream_t *stream;
@@ -217,18 +272,21 @@ static VALUE lkt_stream_advance(VALUE self) {
     return self;
 }
 
-/* token_name(tok_id) */
-static VALUE lkt_stream_token_name(VALUE self, VALUE rb_tok_id) {
-    lkt_stream_t *stream;
-    TypedData_Get_Struct(self, lkt_stream_t, &lkt_stream_type, stream);
-    return rb_funcall(stream->program, id_token_name, 1, rb_tok_id);
-}
+/* error?([token_id]) */
+static VALUE lkt_stream_error_p(int argc, VALUE *argv, VALUE self) {
+    VALUE rb_tok_id;
+    rb_scan_args(argc, argv, "01", &rb_tok_id);
 
-/* error?(tok_id) */
-static VALUE lkt_stream_error_p(VALUE self, VALUE rb_tok_id) {
     lkt_stream_t *stream;
     TypedData_Get_Struct(self, lkt_stream_t, &lkt_stream_type, stream);
-    int tok_id = FIX2INT(rb_tok_id);
+
+    int tok_id;
+    if (NIL_P(rb_tok_id)) {
+        if (stream->index >= stream->count) return Qfalse;
+        tok_id = stream->data[stream->index * STRIDE];
+    } else {
+        tok_id = FIX2INT(rb_tok_id);
+    }
     return tok_id == stream->error_token_id ? Qtrue : Qfalse;
 }
 
@@ -271,7 +329,7 @@ static VALUE lkt_stream_text(VALUE self) {
     int32_t start = stream->data[idx + 1];
     int32_t len = stream->data[idx + 2];
 
-    return rb_funcall(stream->input, rb_intern("byteslice"), 2, INT2FIX(start), INT2FIX(len));
+    return rb_str_subseq(stream->input, start, len);
 }
 
 /* line_col */
@@ -312,15 +370,17 @@ void Init_lex_stream(VALUE mLexerKit) {
     /* Define methods */
     rb_define_method(cLexStreamNative, "initialize", lkt_stream_initialize, 2);
     rb_define_method(cLexStreamNative, "eof?", lkt_stream_eof_p, 0);
-    rb_define_method(cLexStreamNative, "tok_id", lkt_stream_tok_id, 0);
+    rb_define_method(cLexStreamNative, "token_id", lkt_stream_token_id, 0);
     rb_define_method(cLexStreamNative, "start", lkt_stream_start, 0);
     rb_define_method(cLexStreamNative, "len", lkt_stream_len, 0);
-    rb_define_method(cLexStreamNative, "peek_tok_id", lkt_stream_peek_tok_id, -1);
+    rb_define_method(cLexStreamNative, "peek_token_id", lkt_stream_peek_token_id, -1);
+    rb_define_method(cLexStreamNative, "peek_token_name", lkt_stream_peek_token_name, -1);
     rb_define_method(cLexStreamNative, "peek_start", lkt_stream_peek_start, -1);
     rb_define_method(cLexStreamNative, "peek_len", lkt_stream_peek_len, -1);
+    rb_define_method(cLexStreamNative, "peek_text", lkt_stream_peek_text, -1);
     rb_define_method(cLexStreamNative, "advance", lkt_stream_advance, 0);
-    rb_define_method(cLexStreamNative, "token_name", lkt_stream_token_name, 1);
-    rb_define_method(cLexStreamNative, "error?", lkt_stream_error_p, 1);
+    rb_define_method(cLexStreamNative, "token_name", lkt_stream_token_name, -1);
+    rb_define_method(cLexStreamNative, "error?", lkt_stream_error_p, -1);
     rb_define_method(cLexStreamNative, "make_token", lkt_stream_make_token, 0);
     rb_define_method(cLexStreamNative, "text", lkt_stream_text, 0);
     rb_define_method(cLexStreamNative, "line_col", lkt_stream_line_col, 0);
