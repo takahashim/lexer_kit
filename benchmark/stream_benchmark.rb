@@ -121,7 +121,7 @@ Benchmark.ips do |x|
     s = lexer.stream(input)
     sum = 0
     until s.eof?
-      sum += s.tok_id + s.start + s.len
+      sum += s.token_id + s.start + s.len
       s.advance
     end
     sum
@@ -144,8 +144,8 @@ Benchmark.ips do |x|
   x.report("stream + peek(1)") do
     s = lexer.stream(input)
     until s.eof?
-      s.tok_id
-      s.peek_tok_id(1)
+      s.token_id
+      s.peek_token_id(1)
       s.advance
     end
   end
@@ -153,10 +153,10 @@ Benchmark.ips do |x|
   x.report("stream + peek(3)") do
     s = lexer.stream(input)
     until s.eof?
-      s.tok_id
-      s.peek_tok_id(1)
-      s.peek_tok_id(2)
-      s.peek_tok_id(3)
+      s.token_id
+      s.peek_token_id(1)
+      s.peek_token_id(2)
+      s.peek_token_id(3)
       s.advance
     end
   end

@@ -19,7 +19,7 @@ static ID id_input;
 static ID id_source;
 static ID id_native_handle;
 static ID id_token_id;
-static ID id_token_name;
+static ID id_token_names;
 static ID id_line_col;
 
 /* GC mark function */
@@ -27,6 +27,7 @@ static void lkt_stream_mark(void *ptr) {
     lkt_stream_t *stream = (lkt_stream_t *)ptr;
     if (!stream) return;
     rb_gc_mark(stream->program);
+    rb_gc_mark(stream->token_names);
     rb_gc_mark(stream->input);
     rb_gc_mark(stream->source);
 }
@@ -75,6 +76,7 @@ static VALUE lkt_stream_initialize(VALUE self, VALUE program, VALUE input) {
 
     /* Store references for GC */
     stream->program = program;
+    stream->token_names = rb_ivar_get(program, id_token_names);
 
     /* Convert input to binary (ASCII-8BIT) */
     VALUE input_b = rb_str_new(RSTRING_PTR(input), RSTRING_LEN(input));
@@ -146,7 +148,8 @@ static VALUE lkt_stream_token_name(int argc, VALUE *argv, VALUE self) {
         rb_tok_id = INT2FIX(stream->data[stream->index * STRIDE]);
     }
 
-    return rb_funcall(stream->program, id_token_name, 1, rb_tok_id);
+    if (NIL_P(stream->token_names)) return Qnil;
+    return rb_ary_entry(stream->token_names, FIX2INT(rb_tok_id));
 }
 
 /* start */
@@ -237,8 +240,9 @@ static VALUE lkt_stream_peek_token_name(int argc, VALUE *argv, VALUE self) {
 
     size_t i = stream->index + (size_t)n;
     if (i >= stream->count) return Qnil;
+    if (NIL_P(stream->token_names)) return Qnil;
     int32_t tok_id = stream->data[i * STRIDE];
-    return rb_funcall(stream->program, id_token_name, 1, INT2FIX(tok_id));
+    return rb_ary_entry(stream->token_names, tok_id);
 }
 
 /* peek_text(n = 1) */
@@ -309,7 +313,11 @@ static VALUE lkt_stream_make_token(VALUE self) {
     /* Build kwargs */
     VALUE kwargs = rb_hash_new();
     rb_hash_aset(kwargs, ID2SYM(rb_intern("id")), INT2FIX(tok_id));
-    rb_hash_aset(kwargs, ID2SYM(rb_intern("name")), rb_funcall(stream->program, id_token_name, 1, INT2FIX(tok_id)));
+    if (NIL_P(stream->token_names)) {
+        rb_hash_aset(kwargs, ID2SYM(rb_intern("name")), Qnil);
+    } else {
+        rb_hash_aset(kwargs, ID2SYM(rb_intern("name")), rb_ary_entry(stream->token_names, tok_id));
+    }
     rb_hash_aset(kwargs, ID2SYM(rb_intern("start")), INT2FIX(start));
     rb_hash_aset(kwargs, ID2SYM(rb_intern("len")), INT2FIX(len));
     rb_hash_aset(kwargs, ID2SYM(rb_intern("source")), stream->source);
@@ -364,7 +372,7 @@ void Init_lex_stream(VALUE mLexerKit) {
     id_source = rb_intern("@source");
     id_native_handle = rb_intern("__lkt__");  /* Same as lexer_kit_ext.c */
     id_token_id = rb_intern("token_id");
-    id_token_name = rb_intern("token_name");
+    id_token_names = rb_intern("@token_names");
     id_line_col = rb_intern("line_col");
 
     /* Define methods */

@@ -1,15 +1,15 @@
 # LexerKit
 
 Ruby向け高性能lexerツールキットです。
-DFAベースのトークナイザを簡潔なDSLで定義し、C拡張による高速な字句解析を実現します。
+DFAベースのトークナイザを簡潔なDSLで定義し、C拡張により高速な字句解析を行います。
 
 ## 特徴
 
-- シンプルなDSL: 直感的なRuby DSLでlexerを定義
-- 高速実行: C拡張によるネイティブ実行（Pure Rubyフォールバックあり）
-- ゼロアロケーション: トークンは `(token_id, start, length)` の3値で返却
-- シリアライズ対応: コンパイル済みlexerをファイルに保存・読み込み
-- 正規表現サポート: 正規表現パターンを自動的にDFAにコンパイル
+- シンプルなDSL: ふつうのRuby DSLでlexerを定義
+- 高速処理: C拡張で実装した専用VMによる実行
+- 最小アロケーション: Stream APIは通常Rubyレベルのトークンオブジェクトを作らず、必要なときのみ生成
+- シリアライズ対応: コンパイル済みlexerをファイルに保存・読み込み対応
+- 正規表現サポート: 正規表現パターン(サブセット)を自動的にDFAにコンパイル
 
 ## インストール
 
@@ -22,9 +22,7 @@ gem 'lexer_kit'
 bundle install
 ```
 
-## クイックスタート
-
-### 基本的な使い方
+## 基本的な使い方
 
 ```ruby
 require 'lexer_kit'
@@ -45,13 +43,15 @@ end
 # コンパイル
 lexer = builder.compile
 
-# レキシング実行
+# レキシング実行（stream）
 input = "12 + 34 * (56 - 78)"
 
-lexer.lowlevel_each(input) do |token_id, start, length|
-  name = lexer.token_name(token_id)
-  text = input.byteslice(start, length)
+stream = lexer.stream(input)
+until stream.eof?
+  name = stream.token_name
+  text = stream.text
   puts "#{name}: #{text.inspect}"
+  stream.advance
 end
 ```
 
@@ -119,7 +119,7 @@ token :STRING,   /"[^"]*"/
 
 #### 非対応の正規表現機能
 
-LexerKitは正規表現をDFA（決定性有限オートマトン）にコンパイルするため、バックトラックを必要とする機能はサポートしていません:
+LexerKitは正規表現をDFA（決定性有限オートマトン）にコンパイルするため、バックトラックを必要とする機能やその他の機能は非対応です。
 
 | 機能 | 理由 |
 |------|------|
@@ -134,7 +134,7 @@ LexerKitは正規表現をDFA（決定性有限オートマトン）にコンパ
 | `[[:alpha:]]` | POSIX文字クラス |
 | `(?P<name>...)` | 名前付きキャプチャグループ |
 
-**注意**: 非貪欲量指定子（`*?`, `+?`）はパースされますが、DFAは常に最長一致を行うため、貪欲量指定子と同じ動作になります。
+Note: 非貪欲量指定子（`*?`, `+?`）はパースされますが、DFAは常に最長一致を行うため、貪欲量指定子と同じ動作になります。
 
 #### オプション
 
@@ -278,14 +278,16 @@ lexer.token_id(:PLUS) # => 1
 lexer.version       # => 1
 ```
 
-### レキシング
+### 語句解析の実行
 
 ```ruby
-# ブロック形式（推奨）
-lexer.lowlevel_each(input) do |token_id, start, length|
-  # token_id: トークンのID（整数）
-  # start:    開始バイト位置
-  # length:   バイト長
+# stream（推奨）
+stream = lexer.stream(input)
+until stream.eof?
+  token_id = stream.token_id
+  start = stream.start
+  length = stream.len
+  stream.advance
 end
 ```
 
@@ -293,9 +295,11 @@ end
 
 ```ruby
 input = "変数 = 123"
-lexer.lowlevel_each(input) do |token_id, start, length|
-  text = input.byteslice(start, length)
-  # input[start, length] ではなく byteslice を使用
+stream = lexer.stream(input)
+until stream.eof?
+  text = stream.text
+  # stream.textはbyteslice相当（バイト範囲）
+  stream.advance
 end
 ```
 
@@ -304,67 +308,85 @@ end
 エラー処理を行いつつ、正常ケースではゼロオーバーヘッドを実現するAPIです:
 
 ```ruby
-lexer.lowlevel_each(input) do |token_id, start, length|
-  if lexer.error_token?(token_id)
+stream = lexer.stream(input)
+until stream.eof?
+  if stream.error?
     # 必要なときだけTokenオブジェクトを生成
-    token = lexer.make_token(token_id, start, length, input: input, filename: "test.txt")
+    token = stream.make_token
     puts token.render_diagnostic("予期しない文字です")
   end
+  stream.advance
 end
 ```
 
 オンデマンドAPIは以下を提供します:
 
 ```ruby
-# エラートークンかどうかを高速判定
-lexer.error_token?(token_id) # => true/false
+# エラーかどうかを高速判定
+stream.error? # => true/false
 
 # 必要なときだけTokenオブジェクトを生成
-token = lexer.make_token(token_id, start, length, input: input, filename: "test.txt")
+token = stream.make_token
 token.id       # Integer
 token.name     # :WORD, :NUMBER, など
 token.text     # String
-token.start    # バイトオフセット
-token.len      # 長さ
-token.line     # 行番号（1始まり）
-token.col      # 列番号（1始まり）
-token.error?   # エラートークンかどうか
+token.start    # Byte offset
+token.len      # バイト長
+token.line     # 行番号 (1始まり)
+token.col      # カラム番号 (1始まり)
+token.error?   # エラーかどうか
 ```
 
-エラーがない場合はTokenオブジェクトが生成されないため、オーバーヘッドはほぼゼロです。
+エラーがない場合はTokenオブジェクトが生成されないため、オーバーヘッドはほぼありません。
 
 ## シリアライズ
 
-コンパイル済みlexerをファイルに保存し、後で読み込むことができます。
+コンパイル済みlexerを`.lkt1`ファイルに保存し、後で読み込むことができます。
 
-### JSON形式（lkt1）
+### lexerの保存
 
 ```ruby
-# 保存
+# Compile and save
 lexer = builder.compile
-json = LexerKit::Core.dump(lexer)
-File.write("lexer.json", json)
-
-# 読み込み
-json = File.read("lexer.json")
-lexer = LexerKit::Core.load(json)
+LexerKit::Generator.new(lexer).write_lkt("lexer.lkt1")
 ```
 
-lkt1形式は以下の構造を持ちます:
-- zlib (Deflate) で圧縮
-- Base64エンコーディング
-- SHA256チェックサム付き
+CLIも使用できます。
 
-### バイナリ形式
+```bash
+lexer_kit compile lexer.rb
+# => lexer.lkt1
 
-より低レベルな操作が必要な場合:
+lexer_kit compile lexer.rb -o output.lkt1
+# => output.lkt1
+```
+
+### lexerの読み込み
 
 ```ruby
-# バイナリエンコード
-binary = lexer.to_binary
+# Load from same directory as caller
+lexer = LexerKit.load_lexer("lexer.lkt1")
 
-# バイナリデコード
-lexer = LexerKit::IR::CompiledProgram.from_binary(binary)
+# Load from relative directory
+lexer = LexerKit.load_lexer("lexer.lkt1", dir: "lexers")
+lexer = LexerKit.load_lexer("lexer.lkt1", dir: "../../data/lexers")
+```
+
+### 推奨パターン
+
+```ruby
+# lib/my_language/lexer.rb
+module MyLanguage
+  def self.lexer
+    @lexer ||= LexerKit.load_lexer("lexer.lkt1", dir: "../../data")
+  end
+end
+```
+
+事前コンパイルしておければそれが使われます。
+
+```bash
+lexer_kit compile lib/my_language/lexer_dsl.rb -o data/lexer.lkt1
 ```
 
 ## チュートリアル
@@ -385,7 +407,7 @@ JSONは構造がシンプルで、lexerの基本を学ぶのに最適です。
 }
 ```
 
-JSONのトークンは以下の種類に分類できます:
+JSONのトークンは以下の種類に分類できます。
 
 | 種類 | トークン |
 |------|----------|
@@ -441,14 +463,17 @@ end.compile
 input = '{"name": "Alice", "age": 30, "active": true}'
 
 puts "トークン一覧:"
-json_lexer.lowlevel_each(input) do |token_id, start, length|
-  name = json_lexer.token_name(token_id)
-  text = input.byteslice(start, length)
+stream = json_lexer.stream(input)
+until stream.eof?
+  name = stream.token_name
+  text = stream.text
   puts "  #{name.to_s.ljust(10)} #{text.inspect}"
+  stream.advance
 end
 ```
 
 出力:
+
 ```
 トークン一覧:
   LBRACE     "{"
@@ -466,50 +491,19 @@ end
   RBRACE     "}"
 ```
 
-#### トークンストリームの活用
-
-パーサーに渡すためのトークン配列を作成:
-
-```ruby
-Token = Struct.new(:type, :text, :start, :length)
-
-def tokenize(lexer, input)
-  tokens = []
-  lexer.lowlevel_each(input) do |token_id, start, length|
-    tokens << Token.new(
-      lexer.token_name(token_id),
-      input.byteslice(start, length),
-      start,
-      length
-    )
-  end
-  tokens
-end
-
-tokens = tokenize(json_lexer, '{"x": 123}')
-tokens.each { |t| puts "#{t.type}: #{t.text}" }
-```
-
 ---
 
 ### lexerの保存と読み込み
 
 コンパイル済みlexerをファイルに保存しておくと、起動時間を短縮できます:
 
-```ruby
-# 保存
-json = LexerKit::Core.dump(json_lexer)
-File.write("json_lexer.lkt1", json)
-
-# 読み込み
-json = File.read("json_lexer.lkt1")
-loaded_lexer = LexerKit::Core.load(json)
-
-# 同じように使える
-loaded_lexer.lowlevel_each('{"x": 1}') do |tok, start, len|
-  puts loaded_lexer.token_name(tok)
-end
+```bash
+lexer_kit compile json_lexer.rb
+# => json_lexer.lkt1
 ```
+
+読み込みは `LexerKit.load_lexer` で行います。詳細は[シリアライズ](#シリアライズ)にあります。
+
 
 ## パフォーマンス
 
@@ -521,22 +515,22 @@ JSON lexerを使用したベンチマーク結果（10MB、約260万トークン
 $ bundle exec ruby benchmark/json_lexer_benchmark.rb
 
 Comparison:
-        LexerKit (C):        2.6 i/s
-       StringScanner:        0.2 i/s - 10.30x  slower
+        LexerKit (C):        4.0 i/s
+       StringScanner:        0.5 i/s - 8.77x  slower
 ```
 
-C拡張版は StringScanner の約10倍高速です。
+C拡張版は StringScanner の約8.8倍高速です。
 
 ### コンパイル時間 vs Blob読み込み
 
-頻繁に起動するCLIツールでは、コンパイル時間が重要です。事前コンパイル済みのblobから読み込むと大幅に高速化できます:
+頻繁に起動するCLIツールでは、事前コンパイル済みのblob(`.lkt1`)から読み込むと大幅に高速化できます。
 
 | Lexer       | トークン数 | コンパイル | 読込    | 高速化 |
-|-------------|-----------|-----------|---------|--------|
-| JSON        | 13        | 8ms       | 0.5ms   | 16x    |
-| ECMAScript  | 125       | 293ms     | 1.7ms   | 169x   |
+|-------------|------------|------------|---------|--------|
+| JSON        | 13         | 50ms       | 0.2ms   | 222x   |
+| ECMAScript  | 126        | 290ms      | 1.2ms   | 233x   |
 
-複雑なlexer（50トークン以上）では、**blob読み込みはDSLコンパイルより100-200倍高速**です。
+blob(.lkt1)読み込みはDSLコンパイルより100-200倍高速です。
 
 #### CLIツール向け推奨パターン
 

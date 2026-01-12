@@ -8,7 +8,7 @@ lex処理中にRuby配列・Hash・Regexpを作らない・参照しない。
 
 ### LowLevel APIではトークンは参照で返す
 
-文字列オブジェクトを生成せず、`(tok_id, start, len)` の3値で返す。
+文字列オブジェクトを生成せず、`(token_id, start, len)` の3値で返す。
 
 ### 主要APIはstream
 

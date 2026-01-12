@@ -180,7 +180,7 @@ module LexerKit
       # Load native representation for fast lexing
       # @return [self]
       def load_native!
-        return self if respond_to?(:native_loaded?) && native_loaded?
+        return self if native?
 
         load_from_ruby(to_native_data) if respond_to?(:load_from_ruby)
         self

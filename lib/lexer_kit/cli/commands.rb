@@ -6,7 +6,7 @@ module LexerKit
       # Compile DSL to .lkt1 binary format
       module Compile
         def self.run(argv)
-          options = { output: nil, quiet: false, dry_run: false }
+          options = { output: nil, verbose: false, dry_run: false }
 
           parser = OptionParser.new do |opts|
             opts.banner = "Usage: lexer_kit compile [options] <file.rb>"
@@ -15,8 +15,8 @@ module LexerKit
               options[:output] = v
             end
 
-            opts.on("-q", "--quiet", "Suppress conflict warnings") do
-              options[:quiet] = true
+            opts.on("--verbose", "Show conflict warnings") do
+              options[:verbose] = true
             end
 
             opts.on("-n", "--dry-run", "Check for conflicts without generating output") do
@@ -46,8 +46,8 @@ module LexerKit
           # Load builder
           builder = CLI.load_builder(path)
 
-          # Always check for conflicts unless --quiet
-          unless options[:quiet]
+          # Check for conflicts with --verbose or --dry-run
+          if options[:verbose] || options[:dry_run]
             conflicts = builder.check_conflicts
             if conflicts.any?
               conflicts.each do |c|

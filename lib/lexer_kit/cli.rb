@@ -55,7 +55,7 @@ module LexerKit
           Usage: lexer_kit <command> [options] [arguments]
 
           Commands:
-            compile   Compile DSL file to .lkt1 (with conflict warnings)
+            compile   Compile DSL file to .lkt1
             lex       Tokenize input with a lexer
             info      Show lexer information
             disasm    Disassemble a .lkt1 file
@@ -67,6 +67,7 @@ module LexerKit
 
           Examples:
             lexer_kit compile json_lexer.rb
+            lexer_kit compile json_lexer.rb --verbose  # show conflict warnings
             lexer_kit compile json_lexer.rb --dry-run  # check conflicts only
             lexer_kit lex json_lexer.lkt1 data.json
             lexer_kit info json_lexer.lkt1

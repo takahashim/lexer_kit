@@ -5,11 +5,11 @@ Define tokenizers using a simple DSL and achieve fast lexical analysis with a C 
 
 ## Features
 
-- **Simple DSL**: Define lexers with an intuitive Ruby DSL
-- **High Performance**: Native execution via C extension (Pure Ruby fallback available)
-- **Zero Allocation**: Tokens are returned as `(token_id, start, length)` tuples
-- **Serialization**: Save and load compiled lexers to/from files
-- **Regex Support**: Regular expression patterns are automatically compiled to DFAs
+- Simple DSL: Define lexers with an intuitive Ruby DSL
+- High Performance: Native execution via C extension
+- Minimal Allocation: Stream API avoids Ruby token objects; token objects are created on-demand when needed
+- Serialization: Save and load compiled lexers to/from files
+- Regex Support: Regular expression patterns are automatically compiled to DFAs
 
 ## Installation
 
@@ -22,9 +22,7 @@ gem 'lexer_kit'
 bundle install
 ```
 
-## Quick Start
-
-### Basic Usage
+## Basic Usage
 
 ```ruby
 require 'lexer_kit'
@@ -45,13 +43,15 @@ end
 # Compile
 lexer = builder.compile
 
-# Execute lexing
+# Execute lexing (stream)
 input = "12 + 34 * (56 - 78)"
 
-lexer.lowlevel_each(input) do |token_id, start, length|
-  name = lexer.token_name(token_id)
-  text = input.byteslice(start, length)
+stream = lexer.stream(input)
+until stream.eof?
+  name = stream.token_name
+  text = stream.text
   puts "#{name}: #{text.inspect}"
+  stream.advance
 end
 ```
 
@@ -281,11 +281,13 @@ lexer.version       # => 1
 ### Lexing
 
 ```ruby
-# Block form (recommended)
-lexer.lowlevel_each(input) do |token_id, start, length|
-  # token_id: Token ID (integer)
-  # start:    Start byte position
-  # length:   Byte length
+# Stream (recommended)
+stream = lexer.stream(input)
+until stream.eof?
+  token_id = stream.token_id
+  start = stream.start
+  length = stream.len
+  stream.advance
 end
 ```
 
@@ -293,9 +295,11 @@ Important: `start` and `length` are byte positions. Be careful with multi-byte c
 
 ```ruby
 input = "variable = 123"
-lexer.lowlevel_each(input) do |token_id, start, length|
-  text = input.byteslice(start, length)
-  # Use byteslice, not input[start, length]
+stream = lexer.stream(input)
+until stream.eof?
+  text = stream.text
+  # stream.text is byteslice-equivalent
+  stream.advance
 end
 ```
 
@@ -304,23 +308,25 @@ end
 For error handling with zero overhead in the normal case:
 
 ```ruby
-lexer.lowlevel_each(input) do |token_id, start, length|
-  if lexer.error_token?(token_id)
+stream = lexer.stream(input)
+until stream.eof?
+  if stream.error?
     # Only create Token object when needed
-    token = lexer.make_token(token_id, start, length, input: input, filename: "test.txt")
+    token = stream.make_token
     puts token.render_diagnostic("unexpected character")
   end
+  stream.advance
 end
 ```
 
 The on-demand API provides:
 
 ```ruby
-# Check if a token is an error token (fast)
-lexer.error_token?(token_id) # => true/false
+# Check if current token is an error token (fast)
+stream.error? # => true/false
 
 # Create a Token object on demand (only when needed)
-token = lexer.make_token(token_id, start, length, input: input, filename: "test.txt")
+token = stream.make_token
 token.id       # Integer
 token.name     # :WORD, :NUMBER, etc.
 token.text     # String
@@ -444,6 +450,42 @@ json_lexer = LexerKit.build do
 end.compile
 ```
 
+#### Execution
+
+```ruby
+input = '{"name": "Alice", "age": 30, "active": true}'
+
+puts "Token list:"
+stream = json_lexer.stream(input)
+until stream.eof?
+  name = stream.token_name
+  text = stream.text
+  puts "  #{name.to_s.ljust(10)} #{text.inspect}"
+  stream.advance
+end
+```
+
+Output:
+
+```
+Token list:
+  LBRACE     "{"
+  STRING     "\"name\""
+  COLON      ":"
+  STRING     "\"Alice\""
+  COMMA      ","
+  STRING     "\"age\""
+  COLON      ":"
+  NUMBER     "30"
+  COMMA      ","
+  STRING     "\"active\""
+  COLON      ":"
+  TRUE       "true"
+  RBRACE     "}"
+```
+
+---
+
 ### Saving and Loading Lexers
 
 Compile to `.lkt1` to reduce startup time:
@@ -465,11 +507,11 @@ JSON lexer benchmark results (10MB, ~2.6 million tokens):
 $ bundle exec ruby benchmark/json_lexer_benchmark.rb
 
 Comparison:
-        LexerKit (C):        2.6 i/s
-       StringScanner:        0.2 i/s - 10.30x  slower
+        LexerKit (C):        4.0 i/s
+       StringScanner:        0.5 i/s - 8.77x  slower
 ```
 
-The C extension is approximately 10x faster than StringScanner.
+The C extension is approximately 8.8x faster than StringScanner.
 
 ### Compile Time vs .lkt1 Loading
 
@@ -477,10 +519,10 @@ For CLI tools that start frequently, compile time matters. Loading from `.lkt1` 
 
 | Lexer       | Tokens | Compile  | Load    | Speedup |
 |-------------|--------|----------|---------|---------|
-| JSON        | 13     | 8ms      | 0.5ms   | 16x     |
-| ECMAScript  | 125    | 293ms    | 1.7ms   | 169x    |
+| JSON        | 13     | 50ms     | 0.2ms   | 222x    |
+| ECMAScript  | 126    | 290ms    | 1.2ms   | 233x    |
 
-For complex lexers (50+ tokens), **loading .lkt1 is 100-200x faster** than compiling from DSL.
+Loading .lkt1 is 100-200x faster than compiling from DSL.
 
 #### Recommended Pattern for CLI Tools
 
@@ -491,15 +533,6 @@ lexer_kit compile my_lexer.rb -o lib/my_app/data/lexer.lkt1
 ```
 
 See [Serialization](#serialization) for loading patterns.
-
-### Enabling C Extension
-
-The C extension is automatically loaded during `compile`:
-
-```ruby
-lexer = builder.compile  # C extension auto-loaded
-lexer.native?            # => true (if C extension available)
-```
 
 ### Best Practices
 
