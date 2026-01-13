@@ -8,7 +8,7 @@
 /* Opcode definitions - must match lib/lexer_kit/ir/opcode.rb */
 /* DFA operations */
 #define OP_DFA_RUN         0x01
-/* DFA_RUN_IF_MATCH: arg encoding = (dfa_id << 16) | fail_target */
+/* DFA_RUN_IF_MATCH: arg encoding = (dfa_id << 14) | fail_target (10+14 bits) */
 #define OP_DFA_RUN_IF_MATCH 0x02
 
 /* Delimiter/literal operations */
@@ -18,7 +18,7 @@
 #define OP_SCAN_UNTIL_ESCAPE 0x13
 #define OP_MATCH_RANGE     0x14
 #define OP_ADVANCE_MATCH   0x15  /* Advance pos by last_match_len */
-/* MATCH_LITERAL_OR_JUMP: arg encoding = (const_id << 16) | fail_target */
+/* MATCH_LITERAL_OR_JUMP: arg encoding = (const_id << 14) | fail_target (10+14 bits) */
 #define OP_MATCH_LITERAL_OR_JUMP 0x16
 
 /* Branch/control operations */
@@ -36,7 +36,7 @@
 #define OP_EMIT_SKIP       0x41
 #define OP_EMIT_ERROR      0x42
 #define OP_MARK            0x43
-/* EMIT_AND_JUMP: arg encoding = (token_id << 16) | jump_target */
+/* EMIT_AND_JUMP: arg encoding = (token_id << 14) | jump_target (10+14 bits) */
 #define OP_EMIT_AND_JUMP   0x44
 #define OP_KEYWORD_LOOKUP  0x45
 #define OP_LITERAL_TRIE_RUN 0x46
@@ -46,6 +46,12 @@
 #define OP_UPDATE_BEST      0x4A
 #define OP_RESET_POS        0x4B
 #define OP_COMMIT_BEST      0x4C
+/* SET_MATCH: arg encoding = (order << 14) | action_ip (10+14 bits) */
+#define OP_SET_MATCH        0x4D  /* Combined SET_MATCH_ORDER + SET_MATCH_IP */
+/* LITERAL_TRIE_COMMIT: arg encoding = (const_id << 14) | fail_target (10+14 bits) */
+#define OP_LITERAL_TRIE_COMMIT 0x4E  /* Combined CLEAR_BEST + LITERAL_TRIE_RUN + COMMIT_BEST */
+/* EMIT_SKIP_AND_JUMP: arg = jump_target (24 bits) */
+#define OP_EMIT_SKIP_AND_JUMP 0x4F  /* Combined EMIT_SKIP + JUMP */
 
 /* Special */
 #define OP_HALT            0xFF

@@ -7,7 +7,7 @@ module LexerKit
       # DFA operations
       DFA_RUN         = 0x01 # Run DFA table, arg = table_id
       # Optimized DFA run for single-candidate regex tokens.
-      # Argument encoding: (dfa_id << 16) | fail_target
+      # Argument encoding: (dfa_id << 14) | fail_target (10+14 bits)
       # On success: advance position, move to next instruction
       # On failure: jump directly to fail_target
       DFA_RUN_IF_MATCH = 0x02
@@ -20,7 +20,7 @@ module LexerKit
       MATCH_RANGE     = 0x14  # Match byte range, arg = (min << 8) | max
       ADVANCE_MATCH   = 0x15  # Advance pos by last_match_len
       # Optimized MATCH_LITERAL + JUMP_IF_FAIL for literal token matching.
-      # Argument encoding: (const_id << 16) | fail_target
+      # Argument encoding: (const_id << 14) | fail_target (10+14 bits)
       # On success: advance position, move to next instruction
       # On failure: jump directly to fail_target
       MATCH_LITERAL_OR_JUMP = 0x16
@@ -43,10 +43,12 @@ module LexerKit
       EMIT_ERROR      = 0x42  # Emit error token, arg = error_id
       MARK            = 0x43  # Mark current position
       # Optimized EMIT + JUMP for common token emission pattern.
-      # Argument encoding: (token_id << 16) | jump_target
+      # Argument encoding: (token_id << 14) | jump_target (10+14 bits)
       EMIT_AND_JUMP   = 0x44
       KEYWORD_LOOKUP  = 0x45  # Keyword lookup, arg = keyword_table_id
       LITERAL_TRIE_RUN = 0x46 # Run literal trie, arg = const_id
+      # Obsolete: replaced by SET_MATCH
+      # Kept for backward compatibility with old .lkt1 files
       SET_MATCH_ORDER = 0x47  # Set last match order, arg = order
       SET_MATCH_IP    = 0x48  # Set last match action offset, arg = offset
       CLEAR_BEST      = 0x49  # Clear best match tracking
@@ -55,9 +57,21 @@ module LexerKit
       UPDATE_BEST     = 0x4A  # Update best match from last match
       RESET_POS       = 0x4B  # Reset position to mark
       COMMIT_BEST     = 0x4C  # Commit best match, arg = default offset
+      # Optimized SET_MATCH_ORDER + SET_MATCH_IP for regex candidate matching.
+      # Argument encoding: (order << 14) | action_ip (10+14 bits)
+      # Includes UPDATE_BEST + RESET_POS internally.
+      SET_MATCH       = 0x4D
+      # Optimized CLEAR_BEST + LITERAL_TRIE_RUN + COMMIT_BEST for literal-only matching.
+      # Argument encoding: (const_id << 14) | fail_target (10+14 bits)
+      # On match: jump to best match action IP
+      # On no match: jump to fail_target
+      LITERAL_TRIE_COMMIT = 0x4E
+      # Optimized EMIT_SKIP + JUMP for skipped token pattern.
+      # Argument encoding: jump_target (24 bits)
+      EMIT_SKIP_AND_JUMP = 0x4F
 
       # Obsolete opcodes (kept for backward compatibility with old .lkt1 files)
-      OBSOLETE = [JUMP_IF_FAIL, UPDATE_BEST, RESET_POS].freeze
+      OBSOLETE = [JUMP_IF_FAIL, UPDATE_BEST, RESET_POS, SET_MATCH_ORDER, SET_MATCH_IP].freeze
 
       # Special
       HALT            = 0xFF # Stop execution
@@ -92,6 +106,9 @@ module LexerKit
         UPDATE_BEST => "UPDATE_BEST",
         RESET_POS => "RESET_POS",
         COMMIT_BEST => "COMMIT_BEST",
+        SET_MATCH => "SET_MATCH",
+        LITERAL_TRIE_COMMIT => "LITERAL_TRIE_COMMIT",
+        EMIT_SKIP_AND_JUMP => "EMIT_SKIP_AND_JUMP",
         HALT => "HALT"
       }.freeze
 

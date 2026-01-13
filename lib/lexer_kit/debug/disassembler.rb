@@ -60,8 +60,8 @@ module LexerKit
         when IR::Opcode::DFA_RUN
           "dfa=#{instr.arg}"
         when IR::Opcode::DFA_RUN_IF_MATCH
-          dfa_id = (instr.arg >> 16) & 0xFF
-          fail_target = instr.arg & 0xFFFF
+          dfa_id = (instr.arg >> 14) & 0x3FF
+          fail_target = instr.arg & 0x3FFF
           "dfa=#{dfa_id} fail->#{format('%04d', fail_target)}"
         when IR::Opcode::SCAN_UNTIL
           literal = @program.constant_pool.get(instr.arg)
@@ -73,8 +73,8 @@ module LexerKit
           literal = @program.constant_pool.get(instr.arg)
           "const=#{instr.arg} #{literal.inspect}"
         when IR::Opcode::MATCH_LITERAL_OR_JUMP
-          const_id = (instr.arg >> 16) & 0xFF
-          fail_target = instr.arg & 0xFFFF
+          const_id = (instr.arg >> 14) & 0x3FF
+          fail_target = instr.arg & 0x3FFF
           literal = @program.constant_pool.get(const_id)
           "const=#{const_id} #{literal.inspect} fail->#{format('%04d', fail_target)}"
         when IR::Opcode::MATCH_RANGE
@@ -103,8 +103,8 @@ module LexerKit
           token_name = @program.token_name(instr.arg) || instr.arg
           "token=#{token_name}"
         when IR::Opcode::EMIT_AND_JUMP
-          token_id = (instr.arg >> 16) & 0xFF
-          jump_target = instr.arg & 0xFFFF
+          token_id = (instr.arg >> 14) & 0x3FF
+          jump_target = instr.arg & 0x3FFF
           token_name = @program.token_name(token_id) || token_id
           "token=#{token_name} -> #{format('%04d', jump_target)}"
         when IR::Opcode::MARK
@@ -124,6 +124,16 @@ module LexerKit
         when IR::Opcode::RESET_POS
           ""
         when IR::Opcode::COMMIT_BEST
+          "-> #{format('%04d', instr.arg)}"
+        when IR::Opcode::SET_MATCH
+          order = (instr.arg >> 14) & 0x3FF
+          action_ip = instr.arg & 0x3FFF
+          "order=#{order} -> #{format('%04d', action_ip)}"
+        when IR::Opcode::LITERAL_TRIE_COMMIT
+          const_id = (instr.arg >> 14) & 0x3FF
+          fail_target = instr.arg & 0x3FFF
+          "const=#{const_id} fail->#{format('%04d', fail_target)}"
+        when IR::Opcode::EMIT_SKIP_AND_JUMP
           "-> #{format('%04d', instr.arg)}"
         when IR::Opcode::HALT
           ""

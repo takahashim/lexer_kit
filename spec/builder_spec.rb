@@ -118,10 +118,10 @@ RSpec.describe LexerKit::Builder::Compiler do
 
       opcodes = compiled.instructions.map(&:opcode)
       # Multiple candidates use DFA_RUN (not DFA_RUN_IF_MATCH) with best-match tracking
-      # SET_MATCH_IP includes UPDATE_BEST + RESET_POS internally
+      # SET_MATCH combines SET_MATCH_ORDER + SET_MATCH_IP + UPDATE_BEST + RESET_POS
       expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN)
       expect(opcodes).to include(LexerKit::IR::Opcode::CLEAR_BEST)
-      expect(opcodes).to include(LexerKit::IR::Opcode::SET_MATCH_IP)
+      expect(opcodes).to include(LexerKit::IR::Opcode::SET_MATCH)
     end
 
     it "generates SWITCH_BYTE for literal tokens" do
@@ -289,7 +289,7 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(opcodes).to include(LexerKit::IR::Opcode::EMIT)
     end
 
-    it "generates EMIT_SKIP for skip tokens" do
+    it "generates EMIT_SKIP_AND_JUMP for skip tokens" do
       compiled = LexerKit.build do
         token :WS, /\s+/, skip: true
         token :A, "a"
@@ -297,7 +297,8 @@ RSpec.describe LexerKit::Builder::Compiler do
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
-      expect(opcodes).to include(LexerKit::IR::Opcode::EMIT_SKIP)
+      # Without push/pop, EMIT_SKIP + JUMP is optimized to EMIT_SKIP_AND_JUMP
+      expect(opcodes).to include(LexerKit::IR::Opcode::EMIT_SKIP_AND_JUMP)
     end
 
     it "shares handler for bytes with same candidate set" do

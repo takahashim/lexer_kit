@@ -25,6 +25,8 @@ module LexerKit
         @pending_dfa_run_if_match = []
         @pending_match_literal_or_jump = []
         @pending_emit_and_jump = []
+        @pending_set_match = []
+        @pending_literal_trie_commit = []
         @pending_trie_entries = []
         @dfa_cache = {}      # pattern => dfa_id (cache for regex DFAs)
         @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
@@ -312,26 +314,32 @@ module LexerKit
             action_label_map[token_def] = action_label
           end
 
-          emit(IR::Opcode::CLEAR_BEST)
-
           literal_tokens = candidates.select(&:literal?)
-          if literal_tokens.any?
+          regex_tokens = candidates.select(&:regex?)
+
+          if regex_tokens.empty?
+            # Literal-only: use optimized LITERAL_TRIE_COMMIT
             trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
-            # LITERAL_TRIE_RUN now includes UPDATE_BEST + RESET_POS internally
-            emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
+            emit_literal_trie_commit(trie_const_id, default_label)
+          else
+            # Mixed literals and regex: use CLEAR_BEST + ... + COMMIT_BEST
+            emit(IR::Opcode::CLEAR_BEST)
+
+            if literal_tokens.any?
+              trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
+              # LITERAL_TRIE_RUN now includes UPDATE_BEST + RESET_POS internally
+              emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
+            end
+
+            regex_tokens.each do |token_def|
+              dfa_id = compile_regex_to_dfa(token_def.pattern)
+              emit(IR::Opcode::DFA_RUN, dfa_id)
+              # SET_MATCH combines SET_MATCH_ORDER + SET_MATCH_IP with UPDATE_BEST + RESET_POS
+              emit_set_match(order_map[token_def], action_label_map[token_def])
+            end
+
+            emit_label_arg(IR::Opcode::COMMIT_BEST, default_label)
           end
-
-          candidates.each do |token_def|
-            next unless token_def.regex?
-
-            dfa_id = compile_regex_to_dfa(token_def.pattern)
-            emit(IR::Opcode::DFA_RUN, dfa_id)
-            emit(IR::Opcode::SET_MATCH_ORDER, order_map[token_def])
-            # SET_MATCH_IP now includes UPDATE_BEST + RESET_POS internally
-            emit_label_arg(IR::Opcode::SET_MATCH_IP, action_label_map[token_def])
-          end
-
-          emit_label_arg(IR::Opcode::COMMIT_BEST, default_label)
 
           action_labels.each do |action_label, token_def|
             set_label(action_label)
@@ -373,9 +381,14 @@ module LexerKit
         end
 
         if token_def.skip
-          emit(IR::Opcode::EMIT_SKIP)
-          # EMIT_SKIP doesn't emit a token, so we still need a separate JUMP
-          emit(IR::Opcode::JUMP, loop_start) unless token_def.push || token_def.pop
+          if token_def.push || token_def.pop
+            # When push/pop is involved, we need separate EMIT_SKIP
+            emit(IR::Opcode::EMIT_SKIP)
+          else
+            # Optimize EMIT_SKIP + JUMP into EMIT_SKIP_AND_JUMP
+            emit(IR::Opcode::EMIT_SKIP_AND_JUMP, loop_start)
+            return
+          end
         elsif token_def.push || token_def.pop
           # When push/pop is involved, we need separate EMIT
           emit(IR::Opcode::EMIT, token_id)
@@ -462,24 +475,38 @@ module LexerKit
       end
 
       # Emit DFA_RUN_IF_MATCH with embedded fail_target
-      # Encoding: (dfa_id << 16) | fail_target
+      # Encoding: (dfa_id << 14) | fail_target (10+14 bits)
       def emit_dfa_run_if_match(dfa_id, fail_label)
         @pending_dfa_run_if_match << [@instructions.size, dfa_id, fail_label]
-        emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id << 16) # Placeholder with dfa_id in upper bits
+        emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id << 14) # Placeholder with dfa_id in upper bits
       end
 
       # Emit MATCH_LITERAL_OR_JUMP with embedded fail_target
-      # Encoding: (const_id << 16) | fail_target
+      # Encoding: (const_id << 14) | fail_target (10+14 bits)
       def emit_match_literal_or_jump(const_id, fail_label)
         @pending_match_literal_or_jump << [@instructions.size, const_id, fail_label]
-        emit(IR::Opcode::MATCH_LITERAL_OR_JUMP, const_id << 16) # Placeholder with const_id in upper bits
+        emit(IR::Opcode::MATCH_LITERAL_OR_JUMP, const_id << 14) # Placeholder with const_id in upper bits
       end
 
       # Emit EMIT_AND_JUMP with embedded jump_target
-      # Encoding: (token_id << 16) | jump_target
+      # Encoding: (token_id << 14) | jump_target (10+14 bits)
       def emit_emit_and_jump(token_id, jump_target)
         @pending_emit_and_jump << [@instructions.size, token_id, jump_target]
-        emit(IR::Opcode::EMIT_AND_JUMP, token_id << 16) # Placeholder with token_id in upper bits
+        emit(IR::Opcode::EMIT_AND_JUMP, token_id << 14) # Placeholder with token_id in upper bits
+      end
+
+      # Emit SET_MATCH with embedded order and action_label
+      # Encoding: (order << 14) | action_ip (10+14 bits)
+      def emit_set_match(order, action_label)
+        @pending_set_match << [@instructions.size, order, action_label]
+        emit(IR::Opcode::SET_MATCH, order << 14) # Placeholder with order in upper bits
+      end
+
+      # Emit LITERAL_TRIE_COMMIT with embedded const_id and fail_target
+      # Encoding: (const_id << 14) | fail_target (10+14 bits)
+      def emit_literal_trie_commit(const_id, fail_label)
+        @pending_literal_trie_commit << [@instructions.size, const_id, fail_label]
+        emit(IR::Opcode::LITERAL_TRIE_COMMIT, const_id << 14) # Placeholder with const_id in upper bits
       end
 
       def add_literal_trie(literals, order_map, action_label_map)
@@ -603,31 +630,51 @@ module LexerKit
         end
 
         # Resolve DFA_RUN_IF_MATCH fail targets
-        # Encoding: (dfa_id << 16) | fail_target
+        # Encoding: (dfa_id << 14) | fail_target (10+14 bits)
         @pending_dfa_run_if_match.each do |instr_idx, dfa_id, fail_label|
           fail_offset = @labels[fail_label]
           raise Error, "unresolved label #{fail_label}" unless fail_offset
 
-          arg = (dfa_id << 16) | fail_offset
+          arg = (dfa_id << 14) | fail_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::DFA_RUN_IF_MATCH, arg)
         end
 
         # Resolve MATCH_LITERAL_OR_JUMP fail targets
-        # Encoding: (const_id << 16) | fail_target
+        # Encoding: (const_id << 14) | fail_target (10+14 bits)
         @pending_match_literal_or_jump.each do |instr_idx, const_id, fail_label|
           fail_offset = @labels[fail_label]
           raise Error, "unresolved label #{fail_label}" unless fail_offset
 
-          arg = (const_id << 16) | fail_offset
+          arg = (const_id << 14) | fail_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::MATCH_LITERAL_OR_JUMP, arg)
         end
 
         # Resolve EMIT_AND_JUMP targets
-        # Encoding: (token_id << 16) | jump_target
+        # Encoding: (token_id << 14) | jump_target (10+14 bits)
         # Note: jump_target is a direct offset (loop_start), not a label
         @pending_emit_and_jump.each do |instr_idx, token_id, jump_target|
-          arg = (token_id << 16) | jump_target
+          arg = (token_id << 14) | jump_target
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::EMIT_AND_JUMP, arg)
+        end
+
+        # Resolve SET_MATCH action targets
+        # Encoding: (order << 14) | action_ip (10+14 bits)
+        @pending_set_match.each do |instr_idx, order, action_label|
+          action_offset = @labels[action_label]
+          raise Error, "unresolved label #{action_label}" unless action_offset
+
+          arg = (order << 14) | action_offset
+          @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::SET_MATCH, arg)
+        end
+
+        # Resolve LITERAL_TRIE_COMMIT fail targets
+        # Encoding: (const_id << 14) | fail_target (10+14 bits)
+        @pending_literal_trie_commit.each do |instr_idx, const_id, fail_label|
+          fail_offset = @labels[fail_label]
+          raise Error, "unresolved label #{fail_label}" unless fail_offset
+
+          arg = (const_id << 14) | fail_offset
+          @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::LITERAL_TRIE_COMMIT, arg)
         end
       end
     end

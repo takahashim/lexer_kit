@@ -395,8 +395,8 @@ static inline void op_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) 
  *   - On failure: jump directly to fail_target
  */
 static inline int op_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
-    uint8_t dfa_id = (arg >> 16) & 0xFF;
-    uint16_t fail_target = arg & 0xFFFF;
+    uint16_t dfa_id = (arg >> 14) & 0x3FF;
+    uint16_t fail_target = arg & 0x3FFF;
 
     if (dfa_id >= prog->dfa_count) {
         vm->failed = 1;
@@ -563,8 +563,8 @@ static inline void op_advance_match(lkt_vm_t *vm) {
  *   - On failure: jump directly to fail_target
  */
 static inline int op_match_literal_or_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
-    uint8_t const_id = (arg >> 16) & 0xFF;
-    uint16_t fail_target = arg & 0xFFFF;
+    uint16_t const_id = (arg >> 14) & 0x3FF;
+    uint16_t fail_target = arg & 0x3FFF;
 
     if (const_id >= prog->constant_pool.count) {
         vm->failed = 1;
@@ -709,6 +709,41 @@ static inline void op_set_match_ip(lkt_vm_t *vm, uint32_t arg) {
     vm->ip++;
 }
 
+/*
+ * OP_SET_MATCH: Combined SET_MATCH_ORDER + SET_MATCH_IP with integrated UPDATE_BEST + RESET_POS.
+ *
+ * Argument encoding: (order << 14) | action_ip
+ * - upper 10 bits: match order (priority, 0-1023)
+ * - lower 14 bits: action IP (jump target on commit, 0-16383)
+ *
+ * This opcode:
+ * 1. Sets last_match_order from the upper 10 bits
+ * 2. Sets last_match_ip from the lower 14 bits
+ * 3. Updates best_match if the result is better
+ * 4. Resets position to mark for the next candidate
+ */
+static inline void op_set_match(lkt_vm_t *vm, uint32_t arg) {
+    uint16_t order = (arg >> 14) & 0x3FF;
+    uint16_t ip = arg & 0x3FFF;
+
+    vm->last_match_order = order;
+    vm->last_match_ip = ip;
+
+    /* UPDATE_BEST: update if longer or same length with earlier order */
+    if (vm->last_match_len > 0) {
+        if (vm->last_match_len > vm->best_match_len ||
+            (vm->last_match_len == vm->best_match_len &&
+             vm->last_match_order < vm->best_match_order)) {
+            vm->best_match_len = vm->last_match_len;
+            vm->best_match_order = vm->last_match_order;
+            vm->best_match_ip = vm->last_match_ip;
+        }
+    }
+    /* RESET_POS: reset to mark for next candidate */
+    vm->pos = vm->mark;
+    vm->ip++;
+}
+
 /* OP_CLEAR_BEST: Reset best match tracking */
 static inline void op_clear_best(lkt_vm_t *vm) {
     vm->best_match_len = 0;
@@ -747,6 +782,65 @@ static inline int op_commit_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t ar
     } else {
         if (validate_jump(arg, prog) == VM_HALT) return VM_HALT;
         vm->ip = arg;
+    }
+    return VM_CONTINUE;
+}
+
+/*
+ * OP_LITERAL_TRIE_COMMIT: Combined CLEAR_BEST + LITERAL_TRIE_RUN + COMMIT_BEST for literal-only matching.
+ *
+ * Argument encoding: (const_id << 14) | fail_target
+ * - upper 10 bits: constant pool ID for the literal trie (0-1023)
+ * - lower 14 bits: jump target on no match (0-16383)
+ *
+ * This opcode:
+ * 1. Clears best match state
+ * 2. Runs the literal trie (which also updates best_match)
+ * 3. If match found: advances position and jumps to best_match_ip
+ * 4. If no match: jumps to fail_target
+ */
+static inline int op_literal_trie_commit(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+    uint16_t const_id = (arg >> 14) & 0x3FF;
+    uint16_t fail_target = arg & 0x3FFF;
+
+    /* CLEAR_BEST */
+    vm->best_match_len = 0;
+    vm->best_match_order = 0xFFFF;
+    vm->best_match_ip = 0;
+
+    /* LITERAL_TRIE_RUN logic */
+    if (const_id >= prog->constant_pool.count) {
+        if (validate_jump(fail_target, prog) == VM_HALT) return VM_HALT;
+        vm->ip = fail_target;
+        return VM_CONTINUE;
+    }
+    const uint8_t *trie = prog->constant_pool.entries[const_id];
+    if (!trie) {
+        if (validate_jump(fail_target, prog) == VM_HALT) return VM_HALT;
+        vm->ip = fail_target;
+        return VM_CONTINUE;
+    }
+    size_t trie_len = prog->constant_pool.lengths[const_id];
+    size_t match_len = 0;
+    uint16_t match_order = 0xFFFF;
+    uint32_t match_ip = 0;
+
+    if (lkt_literal_trie_run(trie, trie_len, vm->bytes + vm->pos, vm->len - vm->pos,
+                             &match_len, &match_order, &match_ip)) {
+        /* Match found - update best_match (always better since we just cleared) */
+        vm->best_match_len = match_len;
+        vm->best_match_order = match_order;
+        vm->best_match_ip = match_ip;
+    }
+
+    /* COMMIT_BEST */
+    if (vm->best_match_len > 0) {
+        vm->pos = vm->mark + vm->best_match_len;
+        if (validate_jump(vm->best_match_ip, prog) == VM_HALT) return VM_HALT;
+        vm->ip = vm->best_match_ip;
+    } else {
+        if (validate_jump(fail_target, prog) == VM_HALT) return VM_HALT;
+        vm->ip = fail_target;
     }
     return VM_CONTINUE;
 }
@@ -852,14 +946,14 @@ static inline void op_emit_skip(lkt_vm_t *vm) {
  *
  * This is an optimization for the common EMIT + JUMP pattern.
  *
- * Argument encoding:
- *   - arg[23:16] = token_id (8bit, max 256 tokens)
- *   - arg[15:0]  = jump_target (16bit, max 65536 instructions)
+ * Argument encoding: (token_id << 14) | jump_target
+ *   - upper 10 bits: token_id (0-1023)
+ *   - lower 14 bits: jump_target (0-16383)
  */
 static inline int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg,
                                     uint16_t *tok, size_t *start, size_t *length) {
-    uint16_t token_id = (arg >> 16) & 0xFF;
-    uint16_t target = arg & 0xFFFF;
+    uint16_t token_id = (arg >> 14) & 0x3FF;
+    uint16_t target = arg & 0x3FFF;
 
     /* EMIT part */
     if (vm->has_pending_token) {
@@ -876,6 +970,23 @@ static inline int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t 
     if (validate_jump(target, prog) == VM_HALT) return VM_HALT;
     vm->ip = target;
     return VM_EMIT;
+}
+
+/*
+ * OP_EMIT_SKIP_AND_JUMP: Skip content and jump in one instruction.
+ *
+ * This is an optimization for the common EMIT_SKIP + JUMP pattern.
+ *
+ * Argument: jump_target (24 bits)
+ */
+static inline int op_emit_skip_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+    /* EMIT_SKIP part */
+    vm->mark = vm->pos;
+
+    /* JUMP part */
+    if (validate_jump(arg, prog) == VM_HALT) return VM_HALT;
+    vm->ip = arg;
+    return VM_CONTINUE;
 }
 
 /* OP_KEYWORD_LOOKUP: Look up matched text in keyword table */
@@ -1003,6 +1114,14 @@ int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length) {
             if (op_commit_best(vm, prog, arg) == VM_HALT) return VM_HALT;
             break;
 
+        case OP_SET_MATCH:
+            op_set_match(vm, arg);
+            break;
+
+        case OP_LITERAL_TRIE_COMMIT:
+            if (op_literal_trie_commit(vm, prog, arg) == VM_HALT) return VM_HALT;
+            break;
+
         case OP_PUSH_MODE:
             if (op_push_mode(vm, prog, arg) == VM_HALT) return VM_HALT;
             break;
@@ -1022,6 +1141,9 @@ int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length) {
         case OP_EMIT_SKIP:
             op_emit_skip(vm);
             break;
+
+        case OP_EMIT_SKIP_AND_JUMP:
+            return op_emit_skip_and_jump(vm, prog, arg);
 
         case OP_KEYWORD_LOOKUP:
             op_keyword_lookup(vm, prog, arg);
