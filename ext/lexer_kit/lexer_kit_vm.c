@@ -620,11 +620,21 @@ static inline void op_match_range(lkt_vm_t *vm, uint32_t arg) {
     vm->ip++;
 }
 
-/* OP_LITERAL_TRIE_RUN: Match literal trie */
+/*
+ * OP_LITERAL_TRIE_RUN: Match literal trie with integrated UPDATE_BEST + RESET_POS.
+ *
+ * This opcode runs the literal trie and automatically:
+ * 1. Updates best_match if the result is better (longer or earlier in order)
+ * 2. Resets position to mark for the next candidate
+ *
+ * Note: Old .lkt1 files may have explicit UPDATE_BEST + RESET_POS after this,
+ * which is redundant but harmless (idempotent operations).
+ */
 static inline void op_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
         vm->failed = 1;
         vm->last_match_len = 0;
+        vm->pos = vm->mark;  /* RESET_POS */
         vm->ip++;
         return;
     }
@@ -632,6 +642,7 @@ static inline void op_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint3
     if (!trie) {
         vm->failed = 1;
         vm->last_match_len = 0;
+        vm->pos = vm->mark;  /* RESET_POS */
         vm->ip++;
         return;
     }
@@ -647,10 +658,20 @@ static inline void op_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint3
         vm->last_match_len = match_len;
         vm->last_match_order = match_order;
         vm->last_match_ip = match_ip;
+
+        /* UPDATE_BEST: update if longer or same length with earlier order */
+        if (match_len > vm->best_match_len ||
+            (match_len == vm->best_match_len && match_order < vm->best_match_order)) {
+            vm->best_match_len = match_len;
+            vm->best_match_order = match_order;
+            vm->best_match_ip = match_ip;
+        }
     } else {
         vm->failed = 1;
         vm->last_match_len = 0;
     }
+    /* RESET_POS: reset to mark for next candidate */
+    vm->pos = vm->mark;
     vm->ip++;
 }
 
@@ -660,9 +681,31 @@ static inline void op_set_match_order(lkt_vm_t *vm, uint32_t arg) {
     vm->ip++;
 }
 
-/* OP_SET_MATCH_IP: Set last match action offset */
+/*
+ * OP_SET_MATCH_IP: Set last match action offset with integrated UPDATE_BEST + RESET_POS.
+ *
+ * This opcode sets last_match_ip and automatically:
+ * 1. Updates best_match if the result is better (longer or earlier in order)
+ * 2. Resets position to mark for the next candidate
+ *
+ * Note: Old .lkt1 files may have explicit UPDATE_BEST + RESET_POS after this,
+ * which is redundant but harmless (idempotent operations).
+ */
 static inline void op_set_match_ip(lkt_vm_t *vm, uint32_t arg) {
     vm->last_match_ip = arg;
+
+    /* UPDATE_BEST: update if longer or same length with earlier order */
+    if (vm->last_match_len > 0) {
+        if (vm->last_match_len > vm->best_match_len ||
+            (vm->last_match_len == vm->best_match_len &&
+             vm->last_match_order < vm->best_match_order)) {
+            vm->best_match_len = vm->last_match_len;
+            vm->best_match_order = vm->last_match_order;
+            vm->best_match_ip = vm->last_match_ip;
+        }
+    }
+    /* RESET_POS: reset to mark for next candidate */
+    vm->pos = vm->mark;
     vm->ip++;
 }
 

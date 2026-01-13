@@ -28,6 +28,8 @@ module LexerKit
       # Branch/control operations
       SWITCH_BYTE     = 0x20  # Branch on next byte, arg = jump_table_id
       JUMP            = 0x21  # Unconditional jump, arg = offset
+      # Obsolete: replaced by DFA_RUN_IF_MATCH / MATCH_LITERAL_OR_JUMP
+      # Kept for backward compatibility with old .lkt1 files
       JUMP_IF_FAIL    = 0x23  # Jump if last match failed, arg = offset
       JUMP_IF_EOF     = 0x24  # Jump if at EOF, arg = offset
 
@@ -48,9 +50,14 @@ module LexerKit
       SET_MATCH_ORDER = 0x47  # Set last match order, arg = order
       SET_MATCH_IP    = 0x48  # Set last match action offset, arg = offset
       CLEAR_BEST      = 0x49  # Clear best match tracking
+      # Obsolete: absorbed into LITERAL_TRIE_RUN and SET_MATCH_IP
+      # Kept for backward compatibility with old .lkt1 files
       UPDATE_BEST     = 0x4A  # Update best match from last match
       RESET_POS       = 0x4B  # Reset position to mark
       COMMIT_BEST     = 0x4C  # Commit best match, arg = default offset
+
+      # Obsolete opcodes (kept for backward compatibility with old .lkt1 files)
+      OBSOLETE = [JUMP_IF_FAIL, UPDATE_BEST, RESET_POS].freeze
 
       # Special
       HALT            = 0xFF # Stop execution

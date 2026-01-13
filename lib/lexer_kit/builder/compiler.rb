@@ -317,9 +317,8 @@ module LexerKit
           literal_tokens = candidates.select(&:literal?)
           if literal_tokens.any?
             trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
+            # LITERAL_TRIE_RUN now includes UPDATE_BEST + RESET_POS internally
             emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
-            emit(IR::Opcode::UPDATE_BEST)
-            emit(IR::Opcode::RESET_POS)
           end
 
           candidates.each do |token_def|
@@ -328,9 +327,8 @@ module LexerKit
             dfa_id = compile_regex_to_dfa(token_def.pattern)
             emit(IR::Opcode::DFA_RUN, dfa_id)
             emit(IR::Opcode::SET_MATCH_ORDER, order_map[token_def])
+            # SET_MATCH_IP now includes UPDATE_BEST + RESET_POS internally
             emit_label_arg(IR::Opcode::SET_MATCH_IP, action_label_map[token_def])
-            emit(IR::Opcode::UPDATE_BEST)
-            emit(IR::Opcode::RESET_POS)
           end
 
           emit_label_arg(IR::Opcode::COMMIT_BEST, default_label)

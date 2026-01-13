@@ -109,7 +109,7 @@ RSpec.describe LexerKit::Builder::Compiler do
 
     it "generates DFA_RUN for multiple-candidate regex tokens" do
       # When multiple regex tokens can match the same starting byte,
-      # the compiler uses DFA_RUN with UPDATE_BEST for longest-match semantics
+      # the compiler uses DFA_RUN with best-match tracking
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
         token :KEYWORD_IF, /if/
@@ -118,9 +118,10 @@ RSpec.describe LexerKit::Builder::Compiler do
 
       opcodes = compiled.instructions.map(&:opcode)
       # Multiple candidates use DFA_RUN (not DFA_RUN_IF_MATCH) with best-match tracking
+      # SET_MATCH_IP includes UPDATE_BEST + RESET_POS internally
       expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN)
       expect(opcodes).to include(LexerKit::IR::Opcode::CLEAR_BEST)
-      expect(opcodes).to include(LexerKit::IR::Opcode::UPDATE_BEST)
+      expect(opcodes).to include(LexerKit::IR::Opcode::SET_MATCH_IP)
     end
 
     it "generates SWITCH_BYTE for literal tokens" do
@@ -134,9 +135,153 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(opcodes).to include(LexerKit::IR::Opcode::SWITCH_BYTE)
     end
 
-    it "generates EMIT for non-skip tokens" do
+    it "generates MATCH_LITERAL_OR_JUMP for single literal candidate" do
+      # Each literal starts with a unique first byte, so each is a single candidate
+      compiled = LexerKit.build do
+        token :LBRACE, "{"
+        token :RBRACE, "}"
+        token :ARROW, "->"
+        error :INVALID
+      end.compile
+
+      opcodes = compiled.instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::MATCH_LITERAL_OR_JUMP)
+
+      # MATCH_LITERAL_OR_JUMP replaces MATCH_LITERAL + JUMP_IF_FAIL
+      # For single-candidate literals, we should use the optimized opcode
+      match_literal_or_jump_count = opcodes.count { |op| op == LexerKit::IR::Opcode::MATCH_LITERAL_OR_JUMP }
+      expect(match_literal_or_jump_count).to be >= 1
+    end
+
+    it "encodes MATCH_LITERAL_OR_JUMP with const_id and fail_target" do
+      compiled = LexerKit.build do
+        token :ARROW, "->"
+        error :INVALID
+      end.compile
+
+      match_literal_or_jump_instr = compiled.instructions.find do |i|
+        i.opcode == LexerKit::IR::Opcode::MATCH_LITERAL_OR_JUMP
+      end
+
+      expect(match_literal_or_jump_instr).not_to be_nil
+
+      # Verify encoding: (const_id << 16) | fail_target
+      const_id = (match_literal_or_jump_instr.arg >> 16) & 0xFF
+      fail_target = match_literal_or_jump_instr.arg & 0xFFFF
+
+      expect(const_id).to be_a(Integer)
+      expect(fail_target).to be > 0 # Valid jump target
+      expect(fail_target).to be < compiled.instructions.size # Within bounds
+    end
+
+    it "correctly tokenizes with MATCH_LITERAL_OR_JUMP optimization" do
+      compiled = LexerKit.build do
+        token :LBRACE, "{"
+        token :RBRACE, "}"
+        token :ARROW, "->"
+        error :INVALID
+      end.compile
+
+      compiled.load_native!
+      tokens = compiled.tokenize("{->}")
+      names = tokens.map(&:name)
+
+      expect(names).to eq([:LBRACE, :ARROW, :RBRACE])
+    end
+
+    it "generates EMIT_AND_JUMP for simple tokens without push/pop" do
       compiled = LexerKit.build do
         token :A, "a"
+        token :B, "b"
+        error :INVALID
+      end.compile
+
+      opcodes = compiled.instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::EMIT_AND_JUMP)
+
+      # EMIT_AND_JUMP replaces separate EMIT + JUMP, so the count should be lower
+      emit_count = opcodes.count { |op| op == LexerKit::IR::Opcode::EMIT }
+      emit_and_jump_count = opcodes.count { |op| op == LexerKit::IR::Opcode::EMIT_AND_JUMP }
+
+      # Simple tokens should use EMIT_AND_JUMP, not separate EMIT
+      expect(emit_and_jump_count).to be >= 2
+    end
+
+    it "encodes EMIT_AND_JUMP with token_id and jump_target" do
+      compiled = LexerKit.build do
+        token :A, "a"
+        error :INVALID
+      end.compile
+
+      emit_and_jump_instr = compiled.instructions.find do |i|
+        i.opcode == LexerKit::IR::Opcode::EMIT_AND_JUMP
+      end
+
+      expect(emit_and_jump_instr).not_to be_nil
+
+      # Verify encoding: (token_id << 16) | jump_target
+      token_id = (emit_and_jump_instr.arg >> 16) & 0xFF
+      jump_target = emit_and_jump_instr.arg & 0xFFFF
+
+      expect(token_id).to eq(compiled.token_id(:A))
+      expect(jump_target).to eq(0) # Should jump back to start (loop_start)
+    end
+
+    it "generates EMIT (not EMIT_AND_JUMP) for tokens with push" do
+      compiled = LexerKit.build do
+        token :OPEN, "{", push: :inner
+        mode :inner do
+          token :CLOSE, "}", pop: true
+        end
+        error :INVALID
+      end.compile
+
+      opcodes = compiled.instructions.map(&:opcode)
+      # Tokens with push need separate EMIT + PUSH_MODE, not EMIT_AND_JUMP
+      expect(opcodes).to include(LexerKit::IR::Opcode::EMIT)
+      expect(opcodes).to include(LexerKit::IR::Opcode::PUSH_MODE)
+    end
+
+    it "generates EMIT (not EMIT_AND_JUMP) for tokens with pop" do
+      compiled = LexerKit.build do
+        token :OPEN, "{", push: :inner
+        mode :inner do
+          token :CLOSE, "}", pop: true
+        end
+        error :INVALID
+      end.compile
+
+      # Find instructions in inner mode (after mode offset)
+      inner_offset = compiled.mode_offset(:inner)
+      inner_instrs = compiled.instructions[inner_offset..]
+
+      # pop tokens use separate EMIT + POP_MODE
+      inner_opcodes = inner_instrs.map(&:opcode)
+      expect(inner_opcodes).to include(LexerKit::IR::Opcode::EMIT)
+      expect(inner_opcodes).to include(LexerKit::IR::Opcode::POP_MODE)
+    end
+
+    it "correctly tokenizes with EMIT_AND_JUMP optimization" do
+      compiled = LexerKit.build do
+        token :A, "a"
+        token :B, "b"
+        token :C, "c"
+        error :INVALID
+      end.compile
+
+      compiled.load_native!
+      tokens = compiled.tokenize("abcabc")
+      names = tokens.map(&:name)
+
+      expect(names).to eq([:A, :B, :C, :A, :B, :C])
+    end
+
+    it "generates EMIT for non-skip tokens with push/pop" do
+      compiled = LexerKit.build do
+        token :A, "a", push: :inner
+        mode :inner do
+          token :B, "b", pop: true
+        end
         error :INVALID
       end.compile
 
