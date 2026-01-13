@@ -23,6 +23,8 @@ module LexerKit
         @label_counter = 0
         @pending_jumps = []
         @pending_dfa_run_if_match = []
+        @pending_match_literal_or_jump = []
+        @pending_emit_and_jump = []
         @pending_trie_entries = []
         @dfa_cache = {}      # pattern => dfa_id (cache for regex DFAs)
         @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
@@ -287,8 +289,8 @@ module LexerKit
             token_def = candidates.first
             if token_def.literal?
               const_id = @constant_pool.add(token_def.pattern)
-              emit(IR::Opcode::MATCH_LITERAL, const_id)
-              emit_jump(IR::Opcode::JUMP_IF_FAIL, default_label)
+              # MATCH_LITERAL_OR_JUMP has embedded fail_target, no separate JUMP_IF_FAIL needed
+              emit_match_literal_or_jump(const_id, default_label)
             elsif token_def.regex?
               dfa_id = compile_regex_to_dfa(token_def.pattern)
               # DFA_RUN_IF_MATCH has embedded fail_target, no separate JUMP_IF_FAIL needed
@@ -374,8 +376,15 @@ module LexerKit
 
         if token_def.skip
           emit(IR::Opcode::EMIT_SKIP)
-        else
+          # EMIT_SKIP doesn't emit a token, so we still need a separate JUMP
+          emit(IR::Opcode::JUMP, loop_start) unless token_def.push || token_def.pop
+        elsif token_def.push || token_def.pop
+          # When push/pop is involved, we need separate EMIT
           emit(IR::Opcode::EMIT, token_id)
+        else
+          # Optimize EMIT + JUMP into EMIT_AND_JUMP
+          emit_emit_and_jump(token_id, loop_start)
+          return
         end
 
         if token_def.push
@@ -383,8 +392,6 @@ module LexerKit
           emit(IR::Opcode::PUSH_MODE, mode_id)
         elsif token_def.pop
           emit(IR::Opcode::POP_MODE)
-        else
-          emit(IR::Opcode::JUMP, loop_start)
         end
       end
 
@@ -461,6 +468,20 @@ module LexerKit
       def emit_dfa_run_if_match(dfa_id, fail_label)
         @pending_dfa_run_if_match << [@instructions.size, dfa_id, fail_label]
         emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id << 16) # Placeholder with dfa_id in upper bits
+      end
+
+      # Emit MATCH_LITERAL_OR_JUMP with embedded fail_target
+      # Encoding: (const_id << 16) | fail_target
+      def emit_match_literal_or_jump(const_id, fail_label)
+        @pending_match_literal_or_jump << [@instructions.size, const_id, fail_label]
+        emit(IR::Opcode::MATCH_LITERAL_OR_JUMP, const_id << 16) # Placeholder with const_id in upper bits
+      end
+
+      # Emit EMIT_AND_JUMP with embedded jump_target
+      # Encoding: (token_id << 16) | jump_target
+      def emit_emit_and_jump(token_id, jump_target)
+        @pending_emit_and_jump << [@instructions.size, token_id, jump_target]
+        emit(IR::Opcode::EMIT_AND_JUMP, token_id << 16) # Placeholder with token_id in upper bits
       end
 
       def add_literal_trie(literals, order_map, action_label_map)
@@ -591,6 +612,24 @@ module LexerKit
 
           arg = (dfa_id << 16) | fail_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::DFA_RUN_IF_MATCH, arg)
+        end
+
+        # Resolve MATCH_LITERAL_OR_JUMP fail targets
+        # Encoding: (const_id << 16) | fail_target
+        @pending_match_literal_or_jump.each do |instr_idx, const_id, fail_label|
+          fail_offset = @labels[fail_label]
+          raise Error, "unresolved label #{fail_label}" unless fail_offset
+
+          arg = (const_id << 16) | fail_offset
+          @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::MATCH_LITERAL_OR_JUMP, arg)
+        end
+
+        # Resolve EMIT_AND_JUMP targets
+        # Encoding: (token_id << 16) | jump_target
+        # Note: jump_target is a direct offset (loop_start), not a label
+        @pending_emit_and_jump.each do |instr_idx, token_id, jump_target|
+          arg = (token_id << 16) | jump_target
+          @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::EMIT_AND_JUMP, arg)
         end
       end
     end

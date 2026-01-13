@@ -72,6 +72,11 @@ module LexerKit
         when IR::Opcode::MATCH_LITERAL
           literal = @program.constant_pool.get(instr.arg)
           "const=#{instr.arg} #{literal.inspect}"
+        when IR::Opcode::MATCH_LITERAL_OR_JUMP
+          const_id = (instr.arg >> 16) & 0xFF
+          fail_target = instr.arg & 0xFFFF
+          literal = @program.constant_pool.get(const_id)
+          "const=#{const_id} #{literal.inspect} fail->#{format('%04d', fail_target)}"
         when IR::Opcode::MATCH_RANGE
           min_byte = (instr.arg >> 8) & 0xFF
           max_byte = instr.arg & 0xFF
@@ -97,6 +102,11 @@ module LexerKit
         when IR::Opcode::EMIT_ERROR
           token_name = @program.token_name(instr.arg) || instr.arg
           "token=#{token_name}"
+        when IR::Opcode::EMIT_AND_JUMP
+          token_id = (instr.arg >> 16) & 0xFF
+          jump_target = instr.arg & 0xFFFF
+          token_name = @program.token_name(token_id) || token_id
+          "token=#{token_name} -> #{format('%04d', jump_target)}"
         when IR::Opcode::MARK
           ""
         when IR::Opcode::KEYWORD_LOOKUP

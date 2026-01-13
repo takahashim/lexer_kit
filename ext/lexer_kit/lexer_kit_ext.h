@@ -18,6 +18,8 @@
 #define OP_SCAN_UNTIL_ESCAPE 0x13
 #define OP_MATCH_RANGE     0x14
 #define OP_ADVANCE_MATCH   0x15  /* Advance pos by last_match_len */
+/* MATCH_LITERAL_OR_JUMP: arg encoding = (const_id << 16) | fail_target */
+#define OP_MATCH_LITERAL_OR_JUMP 0x16
 
 /* Branch/control operations */
 #define OP_SWITCH_BYTE     0x20
@@ -34,6 +36,8 @@
 #define OP_EMIT_SKIP       0x41
 #define OP_EMIT_ERROR      0x42
 #define OP_MARK            0x43
+/* EMIT_AND_JUMP: arg encoding = (token_id << 16) | jump_target */
+#define OP_EMIT_AND_JUMP   0x44
 #define OP_KEYWORD_LOOKUP  0x45
 #define OP_LITERAL_TRIE_RUN 0x46
 #define OP_SET_MATCH_ORDER  0x47

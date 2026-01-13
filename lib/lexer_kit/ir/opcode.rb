@@ -19,6 +19,11 @@ module LexerKit
       SCAN_UNTIL_ESCAPE = 0x13  # Scan until delimiter with escape, arg = config_id
       MATCH_RANGE     = 0x14  # Match byte range, arg = (min << 8) | max
       ADVANCE_MATCH   = 0x15  # Advance pos by last_match_len
+      # Optimized MATCH_LITERAL + JUMP_IF_FAIL for literal token matching.
+      # Argument encoding: (const_id << 16) | fail_target
+      # On success: advance position, move to next instruction
+      # On failure: jump directly to fail_target
+      MATCH_LITERAL_OR_JUMP = 0x16
 
       # Branch/control operations
       SWITCH_BYTE     = 0x20  # Branch on next byte, arg = jump_table_id
@@ -35,6 +40,9 @@ module LexerKit
       EMIT_SKIP       = 0x41  # Skip (advance without emit)
       EMIT_ERROR      = 0x42  # Emit error token, arg = error_id
       MARK            = 0x43  # Mark current position
+      # Optimized EMIT + JUMP for common token emission pattern.
+      # Argument encoding: (token_id << 16) | jump_target
+      EMIT_AND_JUMP   = 0x44
       KEYWORD_LOOKUP  = 0x45  # Keyword lookup, arg = keyword_table_id
       LITERAL_TRIE_RUN = 0x46 # Run literal trie, arg = const_id
       SET_MATCH_ORDER = 0x47  # Set last match order, arg = order
@@ -57,6 +65,7 @@ module LexerKit
         SCAN_UNTIL_ESCAPE => "SCAN_UNTIL_ESCAPE",
         MATCH_RANGE => "MATCH_RANGE",
         ADVANCE_MATCH => "ADVANCE_MATCH",
+        MATCH_LITERAL_OR_JUMP => "MATCH_LITERAL_OR_JUMP",
         SWITCH_BYTE => "SWITCH_BYTE",
         JUMP => "JUMP",
         JUMP_IF_FAIL => "JUMP_IF_FAIL",
@@ -67,6 +76,7 @@ module LexerKit
         EMIT_SKIP => "EMIT_SKIP",
         EMIT_ERROR => "EMIT_ERROR",
         MARK => "MARK",
+        EMIT_AND_JUMP => "EMIT_AND_JUMP",
         KEYWORD_LOOKUP => "KEYWORD_LOOKUP",
         LITERAL_TRIE_RUN => "LITERAL_TRIE_RUN",
         SET_MATCH_ORDER => "SET_MATCH_ORDER",

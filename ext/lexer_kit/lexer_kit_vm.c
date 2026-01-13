@@ -548,6 +548,54 @@ static inline void op_advance_match(lkt_vm_t *vm) {
     vm->ip++;
 }
 
+/*
+ * OP_MATCH_LITERAL_OR_JUMP: Match literal with integrated failure jump.
+ *
+ * This is an optimization for MATCH_LITERAL + JUMP_IF_FAIL pattern.
+ * The fail_target is embedded in the instruction argument.
+ *
+ * Argument encoding:
+ *   - arg[23:16] = const_id (8bit, max 256 constants)
+ *   - arg[15:0]  = fail_target (16bit, max 65536 instructions)
+ *
+ * Behavior:
+ *   - On success: advance position, move to next instruction (ip++)
+ *   - On failure: jump directly to fail_target
+ */
+static inline int op_match_literal_or_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+    uint8_t const_id = (arg >> 16) & 0xFF;
+    uint16_t fail_target = arg & 0xFFFF;
+
+    if (const_id >= prog->constant_pool.count) {
+        vm->failed = 1;
+        vm->last_match_len = 0;
+        vm->ip = fail_target;
+        return validate_jump(fail_target, prog);
+    }
+
+    const uint8_t *lit = prog->constant_pool.entries[const_id];
+    if (!lit) {
+        vm->failed = 1;
+        vm->last_match_len = 0;
+        vm->ip = fail_target;
+        return validate_jump(fail_target, prog);
+    }
+
+    size_t lit_len = prog->constant_pool.lengths[const_id];
+    if (lkt_match_literal(vm->bytes + vm->pos, vm->len - vm->pos, lit, lit_len)) {
+        vm->pos += lit_len;
+        vm->failed = 0;
+        vm->last_match_len = lit_len;
+        vm->ip++;
+        return VM_CONTINUE;
+    }
+
+    vm->failed = 1;
+    vm->last_match_len = 0;
+    vm->ip = fail_target;
+    return validate_jump(fail_target, prog);
+}
+
 /* OP_MATCH_RANGE: Match byte in range [lo, hi] */
 static inline void op_match_range(lkt_vm_t *vm, uint32_t arg) {
     uint8_t lo = (arg >> 8) & 0xFF;
@@ -756,6 +804,37 @@ static inline void op_emit_skip(lkt_vm_t *vm) {
     vm->ip++;
 }
 
+/*
+ * OP_EMIT_AND_JUMP: Emit token and jump in one instruction.
+ *
+ * This is an optimization for the common EMIT + JUMP pattern.
+ *
+ * Argument encoding:
+ *   - arg[23:16] = token_id (8bit, max 256 tokens)
+ *   - arg[15:0]  = jump_target (16bit, max 65536 instructions)
+ */
+static inline int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg,
+                                    uint16_t *tok, size_t *start, size_t *length) {
+    uint16_t token_id = (arg >> 16) & 0xFF;
+    uint16_t target = arg & 0xFFFF;
+
+    /* EMIT part */
+    if (vm->has_pending_token) {
+        *tok = vm->pending_token_id;
+        vm->has_pending_token = 0;
+    } else {
+        *tok = token_id;
+    }
+    *start = vm->mark;
+    *length = (vm->pos >= vm->mark) ? (vm->pos - vm->mark) : 0;
+    vm->mark = vm->pos;
+
+    /* JUMP part */
+    if (validate_jump(target, prog) == VM_HALT) return VM_HALT;
+    vm->ip = target;
+    return VM_EMIT;
+}
+
 /* OP_KEYWORD_LOOKUP: Look up matched text in keyword table */
 static inline void op_keyword_lookup(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->keyword_count) {
@@ -825,6 +904,9 @@ int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length) {
         case OP_MATCH_LITERAL:
             op_match_literal(vm, prog, arg);
             break;
+        case OP_MATCH_LITERAL_OR_JUMP:
+            if (op_match_literal_or_jump(vm, prog, arg) == VM_HALT) return VM_HALT;
+            break;
 
         case OP_ADVANCE_MATCH:
             op_advance_match(vm);
@@ -890,6 +972,9 @@ int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length) {
         case OP_EMIT_ERROR:
             op_emit(vm, arg, tok, start, length);
             return VM_EMIT;
+
+        case OP_EMIT_AND_JUMP:
+            return op_emit_and_jump(vm, prog, arg, tok, start, length);
 
         case OP_EMIT_SKIP:
             op_emit_skip(vm);
