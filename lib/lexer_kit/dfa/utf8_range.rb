@@ -77,7 +77,7 @@ module LexerKit
 
         if start_bytes[idx] + 1 <= end_bytes[idx] - 1
           middle = byte_range_node(start_bytes[idx] + 1, end_bytes[idx] - 1)
-          sequences << [middle] + full_range_nodes(min_bytes, max_bytes, idx + 1)
+          sequences << ([middle] + full_range_nodes(min_bytes, max_bytes, idx + 1))
         end
 
         start_last = min_bytes.dup
@@ -90,11 +90,9 @@ module LexerKit
       end
 
       def self.full_range_nodes(min_bytes, max_bytes, idx)
-        nodes = []
-        (idx...min_bytes.size).each do |pos|
-          nodes << byte_range_node(min_bytes[pos], max_bytes[pos])
+        (idx...min_bytes.size).map do |pos|
+          byte_range_node(min_bytes[pos], max_bytes[pos])
         end
-        nodes
       end
 
       def self.byte_node(byte)
