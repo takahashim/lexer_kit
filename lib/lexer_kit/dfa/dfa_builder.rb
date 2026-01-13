@@ -102,11 +102,20 @@ module LexerKit
         byte_class, class_count = build_byte_classes
         transitions = build_transition_table(byte_class, class_count)
 
-        IR::DFATable.new(
+        # Minimize DFA using Hopcroft's algorithm
+        minimizer = DFAMinimizer.new(
           state_count: @state_count,
-          byte_class: byte_class,
           transitions: transitions,
-          accept_states: @dfa_accept
+          accept_states: @dfa_accept,
+          class_count: class_count
+        )
+        minimized = minimizer.minimize
+
+        IR::DFATable.new(
+          state_count: minimized[:state_count],
+          byte_class: byte_class,
+          transitions: minimized[:transitions],
+          accept_states: minimized[:accept_states]
         )
       end
     end

@@ -3,6 +3,7 @@
 require_relative "dfa/regex_parser"
 require_relative "dfa/utf8_range"
 require_relative "dfa/nfa"
+require_relative "dfa/dfa_minimizer"
 require_relative "dfa/dfa_builder"
 
 module LexerKit
