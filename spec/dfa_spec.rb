@@ -7,14 +7,14 @@ RSpec.describe LexerKit::DFA do
     it "parses simple literals" do
       parser = LexerKit::DFA::RegexParser.new("abc")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Concat)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
       expect(ast.children.length).to eq(3)
     end
 
     it "parses character classes" do
       parser = LexerKit::DFA::RegexParser.new("[a-z]")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::CharClass)
       expect(ast.ranges).to eq([[97, 122]])
       expect(ast.negated).to be false
     end
@@ -22,14 +22,14 @@ RSpec.describe LexerKit::DFA do
     it "parses negated character classes" do
       parser = LexerKit::DFA::RegexParser.new("[^0-9]")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::CharClass)
       expect(ast.negated).to be true
     end
 
     it "parses quantifiers" do
       parser = LexerKit::DFA::RegexParser.new("a+")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Quantifier)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
       expect(ast.min).to eq(1)
       expect(ast.max).to be_nil
     end
@@ -37,42 +37,42 @@ RSpec.describe LexerKit::DFA do
     it "parses alternation" do
       parser = LexerKit::DFA::RegexParser.new("a|b")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Alternation)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Alternation)
       expect(ast.children.length).to eq(2)
     end
 
     it "parses groups" do
       parser = LexerKit::DFA::RegexParser.new("(ab)+")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Quantifier)
-      expect(ast.child).to be_a(LexerKit::DFA::RegexParser::Group)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
+      expect(ast.child).to be_a(LexerKit::DFA::RegexAST::Group)
     end
 
     it "parses escape sequences" do
       parser = LexerKit::DFA::RegexParser.new("\\d+")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Quantifier)
-      expect(ast.child).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
+      expect(ast.child).to be_a(LexerKit::DFA::RegexAST::CharClass)
     end
 
     it "parses non-capturing groups (?:...)" do
       parser = LexerKit::DFA::RegexParser.new("(?:ab)+")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Quantifier)
-      expect(ast.child).to be_a(LexerKit::DFA::RegexParser::Group)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
+      expect(ast.child).to be_a(LexerKit::DFA::RegexAST::Group)
     end
 
     it "parses complex pattern with non-capturing groups" do
       # JSON string pattern
       parser = LexerKit::DFA::RegexParser.new('"(?:[^"\\\\]|\\\\.)*"')
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Concat)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
     end
 
     it "parses nested non-capturing groups" do
       parser = LexerKit::DFA::RegexParser.new("(?:a(?:bc)?)+")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Quantifier)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
     end
 
     it "raises error for unsupported group extensions" do
@@ -205,17 +205,17 @@ RSpec.describe LexerKit::DFA do
 
     describe "Meta" do
       it "has to_s with span" do
-        meta = LexerKit::DFA::RegexParser::Meta.new(span: [0, 3])
+        meta = LexerKit::DFA::RegexAST::Meta.new(span: [0, 3], literal_text: nil, codepoint: nil, bytes: nil)
         expect(meta.to_s).to include("span=[0, 3]")
       end
 
       it "has to_s with literal_text" do
-        meta = LexerKit::DFA::RegexParser::Meta.new(span: [0, 3], literal_text: "abc")
+        meta = LexerKit::DFA::RegexAST::Meta.new(span: [0, 3], literal_text: "abc", codepoint: nil, bytes: nil)
         expect(meta.to_s).to include("text=\"abc\"")
       end
 
       it "has to_s with codepoint" do
-        meta = LexerKit::DFA::RegexParser::Meta.new(span: [0, 1], codepoint: 0x61)
+        meta = LexerKit::DFA::RegexAST::Meta.new(span: [0, 1], literal_text: nil, codepoint: 0x61, bytes: nil)
         expect(meta.to_s).to include("cp=U+61")
       end
     end
@@ -300,42 +300,42 @@ RSpec.describe LexerKit::DFA do
     it "handles \\n correctly" do
       parser = LexerKit::DFA::RegexParser.new("\\n")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x0A)
     end
 
     it "handles \\t correctly" do
       parser = LexerKit::DFA::RegexParser.new("\\t")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x09)
     end
 
     it "handles \\v correctly" do
       parser = LexerKit::DFA::RegexParser.new("\\v")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x0B)
     end
 
     it "handles \\f correctly" do
       parser = LexerKit::DFA::RegexParser.new("\\f")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x0C)
     end
 
     it "handles \\0 correctly" do
       parser = LexerKit::DFA::RegexParser.new("\\0")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x00)
     end
 
     it "handles escape sequences in character class" do
       parser = LexerKit::DFA::RegexParser.new("[\\t\\v\\f]")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::CharClass)
       expect(ast.ranges).to include([0x09, 0x09]) # \t
       expect(ast.ranges).to include([0x0B, 0x0B]) # \v
       expect(ast.ranges).to include([0x0C, 0x0C]) # \f
@@ -344,24 +344,24 @@ RSpec.describe LexerKit::DFA do
     it "handles \\uHHHH Unicode escape" do
       parser = LexerKit::DFA::RegexParser.new("\\u0041") # 'A'
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x41)
     end
 
     it "handles \\xHH hex escape" do
       parser = LexerKit::DFA::RegexParser.new("\\x41") # 'A'
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Literal)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Literal)
       expect(ast.byte).to eq(0x41)
     end
 
     it "handles Unicode escapes in character class" do
       parser = LexerKit::DFA::RegexParser.new("[\\u0020\\u00A0]") # space and NBSP
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Alternation)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Alternation)
       expect(ast.children.length).to eq(2)
-      ascii = ast.children.find { |child| child.is_a?(LexerKit::DFA::RegexParser::CharClass) }
-      utf8 = ast.children.find { |child| child.is_a?(LexerKit::DFA::RegexParser::Concat) }
+      ascii = ast.children.find { |child| child.is_a?(LexerKit::DFA::RegexAST::CharClass) }
+      utf8 = ast.children.find { |child| child.is_a?(LexerKit::DFA::RegexAST::Concat) }
       expect(ascii).not_to be_nil
       expect(ascii.ranges).to include([0x20, 0x20])
       expect(utf8).not_to be_nil
@@ -380,7 +380,7 @@ RSpec.describe LexerKit::DFA do
     it "attaches meta for multibyte literals" do
       parser = LexerKit::DFA::RegexParser.new("あ")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Concat)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
       expect(ast.meta.literal_text).to eq("あ")
       expect(ast.meta.codepoint).to eq("あ".ord)
       expect(ast.meta.bytes).to eq("あ".bytes)
@@ -390,7 +390,7 @@ RSpec.describe LexerKit::DFA do
     it "attaches meta for character class" do
       parser = LexerKit::DFA::RegexParser.new("[a]")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::CharClass)
       expect(ast.meta.literal_text).to eq("[a]")
       expect(ast.meta.span).to eq([0, 3])
     end
@@ -399,7 +399,7 @@ RSpec.describe LexerKit::DFA do
       parser = LexerKit::DFA::RegexParser.new("あ")
       ast = parser.parse
       # あ = U+3042 = 0xE3 0x81 0x82 in UTF-8
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Concat)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
       expect(ast.children.length).to eq(3)
       expect(ast.children.map(&:byte)).to eq([0xE3, 0x81, 0x82])
     end
@@ -408,7 +408,7 @@ RSpec.describe LexerKit::DFA do
       parser = LexerKit::DFA::RegexParser.new("😀")
       ast = parser.parse
       # 😀 = U+1F600 = 0xF0 0x9F 0x98 0x80 in UTF-8
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Concat)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
       expect(ast.children.length).to eq(4)
       expect(ast.children.map(&:byte)).to eq([0xF0, 0x9F, 0x98, 0x80])
     end
@@ -416,10 +416,10 @@ RSpec.describe LexerKit::DFA do
     it "handles multi-byte characters in character class" do
       parser = LexerKit::DFA::RegexParser.new("[あい]")
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Alternation)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Alternation)
       expect(ast.children.length).to eq(2)
       ast.children.each do |child|
-        expect(child).to be_a(LexerKit::DFA::RegexParser::Concat)
+        expect(child).to be_a(LexerKit::DFA::RegexAST::Concat)
         expect(child.children.length).to eq(3)
       end
     end
@@ -437,7 +437,7 @@ RSpec.describe LexerKit::DFA do
     it "handles multi-byte ranges in character class" do
       parser = LexerKit::DFA::RegexParser.new("[あ-い]")
       ast = parser.parse
-      expect([LexerKit::DFA::RegexParser::Alternation, LexerKit::DFA::RegexParser::Concat]).to include(ast.class)
+      expect([LexerKit::DFA::RegexAST::Alternation, LexerKit::DFA::RegexAST::Concat]).to include(ast.class)
     end
   end
 
@@ -445,9 +445,9 @@ RSpec.describe LexerKit::DFA do
     it "parses literal with case folding" do
       parser = LexerKit::DFA::RegexParser.new("abc", case_insensitive: true)
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::Concat)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
       # Each letter becomes a CharClass with both cases
-      expect(ast.children[0]).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast.children[0]).to be_a(LexerKit::DFA::RegexAST::CharClass)
       expect(ast.children[0].ranges).to include([0x41, 0x41]) # A
       expect(ast.children[0].ranges).to include([0x61, 0x61]) # a
     end
@@ -455,7 +455,7 @@ RSpec.describe LexerKit::DFA do
     it "parses character class range with case folding" do
       parser = LexerKit::DFA::RegexParser.new("[a-z]", case_insensitive: true)
       ast = parser.parse
-      expect(ast).to be_a(LexerKit::DFA::RegexParser::CharClass)
+      expect(ast).to be_a(LexerKit::DFA::RegexAST::CharClass)
       # Should include both a-z and A-Z
       expect(ast.ranges).to include([0x61, 0x7A]) # a-z
       expect(ast.ranges).to include([0x41, 0x5A]) # A-Z

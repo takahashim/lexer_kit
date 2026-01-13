@@ -9,10 +9,10 @@ module LexerKit
           build_range(start_cp, end_cp)
         end
 
-        return RegexParser::Literal.new(nil) if parts.empty?
+        return RegexAST::Literal.new(byte: nil, meta: nil) if parts.empty?
         return parts.first if parts.size == 1
 
-        RegexParser::Alternation.new(parts)
+        RegexAST::Alternation.new(children: parts, meta: nil)
       end
 
       def self.build_range(start_cp, end_cp)
@@ -52,7 +52,7 @@ module LexerKit
           end_bytes = utf8_bytes(seg_end)
           min_bytes, max_bytes = byte_bounds_for_lead(lead, length)
           segments.concat(build_sequences(start_bytes, end_bytes, min_bytes, max_bytes, 1).map do |seq|
-            RegexParser::Concat.new([byte_node(lead)] + seq)
+            RegexAST::Concat.new(children: [byte_node(lead)] + seq, meta: nil)
           end)
         end
 
@@ -98,14 +98,14 @@ module LexerKit
       end
 
       def self.byte_node(byte)
-        RegexParser::Literal.new(byte)
+        RegexAST::Literal.new(byte: byte, meta: nil)
       end
 
       def self.byte_range_node(min_byte, max_byte)
         if min_byte == max_byte
-          RegexParser::Literal.new(min_byte)
+          RegexAST::Literal.new(byte: min_byte, meta: nil)
         else
-          RegexParser::CharClass.new([[min_byte, max_byte]], false)
+          RegexAST::CharClass.new(ranges: [[min_byte, max_byte]], negated: false, meta: nil)
         end
       end
 

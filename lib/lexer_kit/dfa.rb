@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "dfa/regex_ast"
 require_relative "dfa/regex_parser"
 require_relative "dfa/utf8_range"
 require_relative "dfa/nfa"

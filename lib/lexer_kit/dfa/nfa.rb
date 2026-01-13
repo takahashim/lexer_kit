@@ -31,7 +31,7 @@ module LexerKit
       end
 
       # Build NFA from regex AST
-      # @param ast [RegexParser::*] AST node
+      # @param ast [RegexAST::*] AST node
       # @param token_id [Integer] token ID for accept state
       # @return [NFA]
       def self.from_ast(ast, token_id = 0)
@@ -51,19 +51,19 @@ module LexerKit
       # Returns [start_state, accept_state]
       def build(node)
         case node
-        when RegexParser::Literal
+        when RegexAST::Literal
           build_literal(node)
-        when RegexParser::CharClass
+        when RegexAST::CharClass
           build_char_class(node)
-        when RegexParser::Any
+        when RegexAST::Any
           build_any
-        when RegexParser::Concat
+        when RegexAST::Concat
           build_concat(node)
-        when RegexParser::Alternation
+        when RegexAST::Alternation
           build_alternation(node)
-        when RegexParser::Quantifier
+        when RegexAST::Quantifier
           build_quantifier(node)
-        when RegexParser::Group
+        when RegexAST::Group
           build(node.child)
         else
           raise "unknown AST node: #{node.class}"

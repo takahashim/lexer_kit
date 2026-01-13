@@ -1,0 +1,43 @@
+# frozen_string_literal: true
+
+module LexerKit
+  module DFA
+    # RegexAST contains immutable AST node types for parsed regular expressions.
+    # Uses Ruby's Data class for immutability and value semantics.
+    module RegexAST
+      # Metadata for AST nodes (source location, original text, etc.)
+      Meta = Data.define(:span, :literal_text, :codepoint, :bytes) do
+        def to_s
+          parts = []
+          parts << "span=#{span.inspect}" if span
+          parts << "text=#{literal_text.inspect}" if literal_text
+          parts << "cp=U+#{codepoint.to_s(16).upcase}" if codepoint
+          "{#{parts.join(', ')}}"
+        end
+      end
+
+      # Literal byte match
+      Literal = Data.define(:byte, :meta)
+
+      # Character class (e.g., [a-z], [^0-9])
+      # ranges: [[from, to], ...]
+      CharClass = Data.define(:ranges, :negated, :meta)
+
+      # Concatenation of patterns
+      Concat = Data.define(:children, :meta)
+
+      # Alternation (e.g., a|b|c)
+      Alternation = Data.define(:children, :meta)
+
+      # Quantifier (*, +, ?, {n,m})
+      # max = nil means unlimited
+      Quantifier = Data.define(:child, :min, :max, :greedy, :meta)
+
+      # Grouping (capturing or non-capturing)
+      Group = Data.define(:child, :meta)
+
+      # Any character (. pattern) - matches any byte except newline
+      Any = Data.define(:meta)
+    end
+  end
+end

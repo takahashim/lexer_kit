@@ -22,23 +22,8 @@ module LexerKit
         end
       end
 
-      # AST Node types
-      Meta = Struct.new(:span, :literal_text, :codepoint, :bytes, keyword_init: true) do
-        def to_s
-          parts = []
-          parts << "span=#{span.inspect}" if span
-          parts << "text=#{literal_text.inspect}" if literal_text
-          parts << "cp=U+#{codepoint.to_s(16).upcase}" if codepoint
-          "{#{parts.join(', ')}}"
-        end
-      end
-      Literal = Struct.new(:byte, :meta)
-      CharClass = Struct.new(:ranges, :negated, :meta) # ranges: [[from, to], ...]
-      Concat = Struct.new(:children, :meta)
-      Alternation = Struct.new(:children, :meta)
-      Quantifier = Struct.new(:child, :min, :max, :greedy, :meta) # max = nil means unlimited
-      Group = Struct.new(:child, :meta)
-      Any = Struct.new(:dummy, :meta) # matches any byte except newline
+      # Include AST types from RegexAST module
+      include RegexAST
 
       def initialize(source, case_insensitive: false)
         @source = source.is_a?(Regexp) ? source.source : source
@@ -71,7 +56,7 @@ module LexerKit
 
         return children[0] if children.length == 1
 
-        Alternation.new(children, meta_for_children(children, start_pos, @pos))
+        Alternation.new(children: children, meta: meta_for_children(children, start_pos, @pos))
       end
 
       def parse_concat
@@ -83,9 +68,9 @@ module LexerKit
         end
 
         case children.length
-        when 0 then Literal.new(nil, nil) # empty
+        when 0 then Literal.new(byte: nil, meta: nil) # empty
         when 1 then children[0]
-        else Concat.new(children, meta_for_children(children, start_pos, @pos))
+        else Concat.new(children: children, meta: meta_for_children(children, start_pos, @pos))
         end
       end
 
@@ -98,17 +83,17 @@ module LexerKit
           advance
           greedy = peek != "?"
           advance if peek == "?"
-          Quantifier.new(child, 0, nil, greedy, meta_for_span(start_pos, @pos))
+          Quantifier.new(child: child, min: 0, max: nil, greedy: greedy, meta: meta_for_span(start_pos, @pos))
         when "+"
           advance
           greedy = peek != "?"
           advance if peek == "?"
-          Quantifier.new(child, 1, nil, greedy, meta_for_span(start_pos, @pos))
+          Quantifier.new(child: child, min: 1, max: nil, greedy: greedy, meta: meta_for_span(start_pos, @pos))
         when "?"
           advance
           greedy = peek != "?"
           advance if peek == "?"
-          Quantifier.new(child, 0, 1, greedy, meta_for_span(start_pos, @pos))
+          Quantifier.new(child: child, min: 0, max: 1, greedy: greedy, meta: meta_for_span(start_pos, @pos))
         when "{"
           parse_counted_quantifier(child, start_pos)
         else
@@ -130,7 +115,7 @@ module LexerKit
         greedy = peek != "?"
         advance if peek == "?"
 
-        Quantifier.new(child, min, max, greedy, meta_for_span(start_pos, @pos))
+        Quantifier.new(child: child, min: min, max: max, greedy: greedy, meta: meta_for_span(start_pos, @pos))
       end
 
       def parse_number
@@ -153,7 +138,7 @@ module LexerKit
               advance
               result = parse_alternation
               expect(")")
-              Group.new(result, meta_for_span(start_pos, @pos))
+              Group.new(child: result, meta: meta_for_span(start_pos, @pos))
             else
               # Other extensions like (?=...), (?!...) etc - not supported
               error("unsupported group extension (?#{peek}) at position #{@pos}")
@@ -162,7 +147,7 @@ module LexerKit
             # Regular capturing group
             result = parse_alternation
             expect(")")
-            Group.new(result, meta_for_span(start_pos, @pos))
+            Group.new(child: result, meta: meta_for_span(start_pos, @pos))
           end
         when "["
           parse_char_class
@@ -170,11 +155,11 @@ module LexerKit
           parse_escape(start_pos)
         when "."
           advance
-          Any.new(nil, meta_for_span(start_pos, @pos, literal_text: "."))
+          Any.new(meta: meta_for_span(start_pos, @pos, literal_text: "."))
         when "^", "$"
           # Anchors - not supported in DFA, just skip
           advance
-          Literal.new(nil, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          Literal.new(byte: nil, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
         when nil, "|", ")", "*", "+", "?", "{"
           error("unexpected '#{peek}' at position #{@pos}")
         else
@@ -188,7 +173,7 @@ module LexerKit
             # Multi-byte UTF-8: create concatenation of literals
             # Note: case folding only applies to ASCII letters, so UTF-8 bytes are unchanged
             meta = meta_for_span(start_pos, @pos, literal_text: char, codepoint: char.ord, bytes: bytes)
-            Concat.new(bytes.map { |b| Literal.new(b, nil) }, meta)
+            Concat.new(children: bytes.map { |b| Literal.new(byte: b, meta: nil) }, meta: meta)
           end
         end
       end
@@ -238,19 +223,17 @@ module LexerKit
         end
 
         ascii_ast = nil
-        ascii_ast = CharClass.new(byte_ranges, negated, meta) if byte_ranges.any? || negated
+        ascii_ast = CharClass.new(ranges: byte_ranges, negated: negated, meta: meta) if byte_ranges.any? || negated
 
         if codepoint_ranges.any?
           utf8_ast = Utf8Range.ast_for_ranges(codepoint_ranges)
-          if utf8_ast.respond_to?(:meta=)
-            utf8_ast.meta = meta
-          end
+          utf8_ast = utf8_ast.with(meta: meta) if utf8_ast.respond_to?(:with)
           return utf8_ast unless ascii_ast
 
-          return Alternation.new([ascii_ast, utf8_ast], meta)
+          return Alternation.new(children: [ascii_ast, utf8_ast], meta: meta)
         end
 
-        ascii_ast || CharClass.new([], negated, meta)
+        ascii_ast || CharClass.new(ranges: [], negated: negated, meta: meta)
       end
 
       def parse_char_class_item
@@ -281,69 +264,69 @@ module LexerKit
         case peek
         when "d"
           advance
-          CharClass.new([[0x30, 0x39]], false, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          CharClass.new(ranges: [[0x30, 0x39]], negated: false, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
         when "D"
           advance
-          CharClass.new([[0x30, 0x39]], true, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          CharClass.new(ranges: [[0x30, 0x39]], negated: true, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
         when "w"
           advance
-          CharClass.new([[0x30, 0x39], [0x41, 0x5A], [0x61, 0x7A], [0x5F, 0x5F]], false,
-                        meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          CharClass.new(ranges: [[0x30, 0x39], [0x41, 0x5A], [0x61, 0x7A], [0x5F, 0x5F]], negated: false,
+                        meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
         when "W"
           advance
-          CharClass.new([[0x30, 0x39], [0x41, 0x5A], [0x61, 0x7A], [0x5F, 0x5F]], true,
-                        meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          CharClass.new(ranges: [[0x30, 0x39], [0x41, 0x5A], [0x61, 0x7A], [0x5F, 0x5F]], negated: true,
+                        meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
         when "s"
           advance
-          CharClass.new([[0x09, 0x0D], [0x20, 0x20]], false,
-                        meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos])) # \t\n\v\f\r and space
+          CharClass.new(ranges: [[0x09, 0x0D], [0x20, 0x20]], negated: false,
+                        meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos])) # \t\n\v\f\r and space
         when "S"
           advance
-          CharClass.new([[0x09, 0x0D], [0x20, 0x20]], true,
-                        meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          CharClass.new(ranges: [[0x09, 0x0D], [0x20, 0x20]], negated: true,
+                        meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
         when "n"
           advance
-          Literal.new(0x0A, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0A, bytes: [0x0A])) # newline
+          Literal.new(byte: 0x0A, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0A, bytes: [0x0A])) # newline
         when "r"
           advance
-          Literal.new(0x0D, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0D, bytes: [0x0D])) # carriage return
+          Literal.new(byte: 0x0D, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0D, bytes: [0x0D])) # carriage return
         when "t"
           advance
-          Literal.new(0x09, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x09, bytes: [0x09])) # tab
+          Literal.new(byte: 0x09, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x09, bytes: [0x09])) # tab
         when "v"
           advance
-          Literal.new(0x0B, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0B, bytes: [0x0B])) # vertical tab
+          Literal.new(byte: 0x0B, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0B, bytes: [0x0B])) # vertical tab
         when "f"
           advance
-          Literal.new(0x0C, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0C, bytes: [0x0C])) # form feed
+          Literal.new(byte: 0x0C, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x0C, bytes: [0x0C])) # form feed
         when "0"
           advance
-          Literal.new(0x00, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x00, bytes: [0x00])) # null
+          Literal.new(byte: 0x00, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x00, bytes: [0x00])) # null
         when "b"
           advance
-          Literal.new(0x08, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x08, bytes: [0x08])) # backspace
+          Literal.new(byte: 0x08, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x08, bytes: [0x08])) # backspace
         when "x"
           advance
           hex = consume_hex_digits(2)
-          Literal.new(hex, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: hex, bytes: [hex]))
+          Literal.new(byte: hex, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: hex, bytes: [hex]))
         when "u"
           advance
           codepoint = consume_hex_digits(4)
           # Convert Unicode codepoint to UTF-8 byte sequence
           utf8_bytes = [codepoint].pack("U").bytes
           if utf8_bytes.size == 1
-            Literal.new(utf8_bytes[0], meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: codepoint, bytes: utf8_bytes))
+            Literal.new(byte: utf8_bytes[0], meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: codepoint, bytes: utf8_bytes))
           else
             # Multi-byte UTF-8: create concatenation of literals
             meta = meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: codepoint, bytes: utf8_bytes)
-            Concat.new(utf8_bytes.map { |b| Literal.new(b, nil) }, meta)
+            Concat.new(children: utf8_bytes.map { |b| Literal.new(byte: b, meta: nil) }, meta: meta)
           end
         when nil
           error("unexpected end of pattern after \\")
         else
           byte = peek.ord
           advance
-          Literal.new(byte, meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: byte, bytes: [byte]))
+          Literal.new(byte: byte, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: byte, bytes: [byte]))
         end
       end
 
@@ -421,9 +404,9 @@ module LexerKit
       def make_literal_node(byte, meta)
         if @case_insensitive && ascii_letter?(byte)
           bytes = case_fold_byte(byte)
-          CharClass.new(bytes.map { |b| [b, b] }, false, meta)
+          CharClass.new(ranges: bytes.map { |b| [b, b] }, negated: false, meta: meta)
         else
-          Literal.new(byte, meta)
+          Literal.new(byte: byte, meta: meta)
         end
       end
 
