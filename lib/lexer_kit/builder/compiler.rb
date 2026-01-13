@@ -282,6 +282,24 @@ module LexerKit
             next
           end
 
+          if candidates.size == 1
+            token_def = candidates.first
+            if token_def.literal?
+              const_id = @constant_pool.add(token_def.pattern)
+              emit(IR::Opcode::MATCH_LITERAL, const_id)
+            elsif token_def.regex?
+              dfa_id = compile_regex_to_dfa(token_def.pattern)
+              emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id)
+            else
+              emit_jump(IR::Opcode::JUMP, default_label)
+              next
+            end
+
+            emit_jump(IR::Opcode::JUMP_IF_FAIL, default_label)
+            compile_token_action(token_def, loop_start)
+            next
+          end
+
           action_labels = []
           action_label_map = {}
           candidates.each do |token_def|

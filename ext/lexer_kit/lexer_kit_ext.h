@@ -8,6 +8,7 @@
 /* Opcode definitions - must match lib/lexer_kit/ir/opcode.rb */
 /* DFA operations */
 #define OP_DFA_RUN         0x01
+#define OP_DFA_RUN_IF_MATCH 0x02
 
 /* Delimiter/literal operations */
 #define OP_SCAN_UNTIL      0x10

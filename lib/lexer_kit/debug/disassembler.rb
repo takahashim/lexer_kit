@@ -57,7 +57,7 @@ module LexerKit
 
       def format_arg(instr)
         case instr.opcode
-        when IR::Opcode::DFA_RUN
+        when IR::Opcode::DFA_RUN, IR::Opcode::DFA_RUN_IF_MATCH
           "dfa=#{instr.arg}"
         when IR::Opcode::SCAN_UNTIL
           literal = @program.constant_pool.get(instr.arg)

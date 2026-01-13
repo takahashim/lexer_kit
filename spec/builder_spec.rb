@@ -81,14 +81,40 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(default_offset).not_to eq(inner_offset)
     end
 
-    it "generates DFA_RUN for regex tokens" do
+    it "generates DFA_RUN_IF_MATCH for single-candidate regex token" do
+      # When there's only one regex candidate starting with a given byte,
+      # the compiler uses the optimized DFA_RUN_IF_MATCH opcode
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
         error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN_IF_MATCH)
+      # DFA_RUN_IF_MATCH must be followed by JUMP_IF_FAIL
+      dfa_run_if_match_indices = compiled.instructions.each_index.select do |i|
+        compiled.instructions[i].opcode == LexerKit::IR::Opcode::DFA_RUN_IF_MATCH
+      end
+      dfa_run_if_match_indices.each do |i|
+        next_instr = compiled.instructions[i + 1]
+        expect(next_instr&.opcode).to eq(LexerKit::IR::Opcode::JUMP_IF_FAIL)
+      end
+    end
+
+    it "generates DFA_RUN for multiple-candidate regex tokens" do
+      # When multiple regex tokens can match the same starting byte,
+      # the compiler uses DFA_RUN with UPDATE_BEST for longest-match semantics
+      compiled = LexerKit.build do
+        token :IDENT, /[a-z]+/
+        token :KEYWORD_IF, /if/
+        error :INVALID
+      end.compile
+
+      opcodes = compiled.instructions.map(&:opcode)
+      # Multiple candidates use DFA_RUN (not DFA_RUN_IF_MATCH) with best-match tracking
       expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN)
+      expect(opcodes).to include(LexerKit::IR::Opcode::CLEAR_BEST)
+      expect(opcodes).to include(LexerKit::IR::Opcode::UPDATE_BEST)
     end
 
     it "generates SWITCH_BYTE for literal tokens" do

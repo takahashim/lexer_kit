@@ -380,6 +380,53 @@ static inline void op_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) 
     vm->ip++;
 }
 
+/*
+ * OP_DFA_RUN_IF_MATCH: Run DFA with integrated failure jump.
+ *
+ * This is an optimization for single-candidate regex tokens.
+ * IMPORTANT: The compiler must emit JUMP_IF_FAIL immediately after this opcode.
+ *
+ * Behavior:
+ *   - On success: advance position, skip the following JUMP_IF_FAIL (ip += 2)
+ *   - On failure: read next JUMP_IF_FAIL's target and jump directly to it
+ *
+ * This saves one instruction fetch and conditional check compared to
+ * separate DFA_RUN + JUMP_IF_FAIL sequence.
+ */
+static inline int op_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+    if (arg >= prog->dfa_count) {
+        vm->failed = 1;
+        vm->last_match_len = 0;
+    } else {
+        lkt_dfa_table_t *dfa = &prog->dfa_tables[arg];
+        uint16_t token;
+        size_t matched = lkt_dfa_run(dfa, vm->bytes + vm->pos, vm->len - vm->pos, &token);
+        if (matched > 0) {
+            vm->pos += matched;
+            vm->failed = 0;
+            vm->last_match_len = matched;
+            vm->ip += 2; /* Skip following JUMP_IF_FAIL */
+            return VM_CONTINUE;
+        }
+        vm->failed = 1;
+        vm->last_match_len = 0;
+    }
+
+    /* Failure path: read next instruction if it's JUMP_IF_FAIL */
+    if (vm->ip + 1 < prog->instr_count) {
+        lkt_instruction_t *next = &prog->instructions[vm->ip + 1];
+        if (next->opcode == OP_JUMP_IF_FAIL) {
+            uint32_t target = INSTR_ARG(next);
+            if (validate_jump(target, prog) == VM_HALT) return VM_HALT;
+            vm->ip = target;
+            return VM_CONTINUE;
+        }
+    }
+
+    vm->ip++;
+    return VM_CONTINUE;
+}
+
 /* OP_SCAN_UNTIL: Scan until delimiter found */
 static inline void op_scan_until(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
@@ -764,6 +811,9 @@ int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length) {
 
         case OP_DFA_RUN:
             op_dfa_run(vm, prog, arg);
+            break;
+        case OP_DFA_RUN_IF_MATCH:
+            if (op_dfa_run_if_match(vm, prog, arg) == VM_HALT) return VM_HALT;
             break;
 
         case OP_SCAN_UNTIL:

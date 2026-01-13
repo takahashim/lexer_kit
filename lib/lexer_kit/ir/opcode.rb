@@ -6,6 +6,10 @@ module LexerKit
     module Opcode
       # DFA operations
       DFA_RUN         = 0x01 # Run DFA table, arg = table_id
+      # Optimized DFA run for single-candidate regex tokens.
+      # Must be followed by JUMP_IF_FAIL. On success, skips the JUMP_IF_FAIL.
+      # On failure, reads the JUMP_IF_FAIL's target and jumps directly.
+      DFA_RUN_IF_MATCH = 0x02
 
       # Delimiter/literal operations
       SCAN_UNTIL      = 0x10  # Scan until delimiter, arg = const_id
@@ -45,6 +49,7 @@ module LexerKit
       # Opcode metadata
       NAMES = {
         DFA_RUN => "DFA_RUN",
+        DFA_RUN_IF_MATCH => "DFA_RUN_IF_MATCH",
         SCAN_UNTIL => "SCAN_UNTIL",
         SCAN_INDENTED_DELIM => "SCAN_INDENTED_DELIM",
         MATCH_LITERAL => "MATCH_LITERAL",
