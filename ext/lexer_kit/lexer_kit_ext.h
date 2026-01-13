@@ -8,6 +8,7 @@
 /* Opcode definitions - must match lib/lexer_kit/ir/opcode.rb */
 /* DFA operations */
 #define OP_DFA_RUN         0x01
+/* DFA_RUN_IF_MATCH: arg encoding = (dfa_id << 16) | fail_target */
 #define OP_DFA_RUN_IF_MATCH 0x02
 
 /* Delimiter/literal operations */

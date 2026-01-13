@@ -81,9 +81,9 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(default_offset).not_to eq(inner_offset)
     end
 
-    it "generates DFA_RUN_IF_MATCH for single-candidate regex token" do
+    it "generates DFA_RUN_IF_MATCH with embedded fail target for single-candidate regex" do
       # When there's only one regex candidate starting with a given byte,
-      # the compiler uses the optimized DFA_RUN_IF_MATCH opcode
+      # the compiler uses the optimized DFA_RUN_IF_MATCH opcode with embedded fail target
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
         error :INVALID
@@ -91,14 +91,20 @@ RSpec.describe LexerKit::Builder::Compiler do
 
       opcodes = compiled.instructions.map(&:opcode)
       expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN_IF_MATCH)
-      # DFA_RUN_IF_MATCH must be followed by JUMP_IF_FAIL
-      dfa_run_if_match_indices = compiled.instructions.each_index.select do |i|
-        compiled.instructions[i].opcode == LexerKit::IR::Opcode::DFA_RUN_IF_MATCH
+
+      # DFA_RUN_IF_MATCH encodes both dfa_id and fail_target in arg
+      # No separate JUMP_IF_FAIL needed after regex-based DFA_RUN_IF_MATCH
+      dfa_run_if_match_instr = compiled.instructions.find do |i|
+        i.opcode == LexerKit::IR::Opcode::DFA_RUN_IF_MATCH
       end
-      dfa_run_if_match_indices.each do |i|
-        next_instr = compiled.instructions[i + 1]
-        expect(next_instr&.opcode).to eq(LexerKit::IR::Opcode::JUMP_IF_FAIL)
-      end
+
+      # Verify encoding: (dfa_id << 16) | fail_target
+      dfa_id = (dfa_run_if_match_instr.arg >> 16) & 0xFF
+      fail_target = dfa_run_if_match_instr.arg & 0xFFFF
+
+      expect(dfa_id).to eq(0) # First DFA
+      expect(fail_target).to be > 0 # Valid jump target
+      expect(fail_target).to be < compiled.instructions.size # Within bounds
     end
 
     it "generates DFA_RUN for multiple-candidate regex tokens" do
@@ -147,6 +153,70 @@ RSpec.describe LexerKit::Builder::Compiler do
 
       opcodes = compiled.instructions.map(&:opcode)
       expect(opcodes).to include(LexerKit::IR::Opcode::EMIT_SKIP)
+    end
+
+    it "shares handler for bytes with same candidate set" do
+      # When a regex like /[a-z]+/ has 26 first bytes, all pointing to the same
+      # candidate set, they should share a single handler instead of 26 copies
+      compiled = LexerKit.build do
+        token :LOWER, /[a-z]+/
+        error :INVALID
+      end.compile
+
+      # All 26 bytes (a-z) should point to the same offset in the jump table
+      jump_table = compiled.jump_tables.first
+      offsets_for_lower = (("a".ord)..("z".ord)).map { |b| jump_table.entries[b] }
+      expect(offsets_for_lower.uniq.size).to eq(1) # All same offset
+    end
+
+    it "groups bytes with different candidate sets separately" do
+      # When candidate sets differ, they should have different handlers
+      compiled = LexerKit.build do
+        token :LOWER, /[a-z]+/
+        token :DIGIT, /[0-9]+/
+        error :INVALID
+      end.compile
+
+      jump_table = compiled.jump_tables.first
+
+      # a-z should all share one offset
+      offsets_for_lower = (("a".ord)..("z".ord)).map { |b| jump_table.entries[b] }
+      expect(offsets_for_lower.uniq.size).to eq(1)
+
+      # 0-9 should all share one offset (different from a-z)
+      offsets_for_digit = (("0".ord)..("9".ord)).map { |b| jump_table.entries[b] }
+      expect(offsets_for_digit.uniq.size).to eq(1)
+
+      # The two groups should have different offsets
+      expect(offsets_for_lower.first).not_to eq(offsets_for_digit.first)
+    end
+
+    it "separates overlapping candidate sets correctly" do
+      # When some bytes have overlapping candidates, they form different groups
+      compiled = LexerKit.build do
+        token :LOWER, /[a-z]+/
+        token :HEX, /[a-f0-9]+/
+        error :INVALID
+      end.compile
+
+      jump_table = compiled.jump_tables.first
+
+      # a-f have both LOWER and HEX as candidates (one group)
+      offsets_for_af = (("a".ord)..("f".ord)).map { |b| jump_table.entries[b] }
+      expect(offsets_for_af.uniq.size).to eq(1)
+
+      # g-z have only LOWER as candidate (another group)
+      offsets_for_gz = (("g".ord)..("z".ord)).map { |b| jump_table.entries[b] }
+      expect(offsets_for_gz.uniq.size).to eq(1)
+
+      # 0-9 have only HEX as candidate (third group)
+      offsets_for_digit = (("0".ord)..("9".ord)).map { |b| jump_table.entries[b] }
+      expect(offsets_for_digit.uniq.size).to eq(1)
+
+      # All three groups should have different offsets
+      expect(offsets_for_af.first).not_to eq(offsets_for_gz.first)
+      expect(offsets_for_af.first).not_to eq(offsets_for_digit.first)
+      expect(offsets_for_gz.first).not_to eq(offsets_for_digit.first)
     end
   end
 

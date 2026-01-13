@@ -7,8 +7,9 @@ module LexerKit
       # DFA operations
       DFA_RUN         = 0x01 # Run DFA table, arg = table_id
       # Optimized DFA run for single-candidate regex tokens.
-      # Must be followed by JUMP_IF_FAIL. On success, skips the JUMP_IF_FAIL.
-      # On failure, reads the JUMP_IF_FAIL's target and jumps directly.
+      # Argument encoding: (dfa_id << 16) | fail_target
+      # On success: advance position, move to next instruction
+      # On failure: jump directly to fail_target
       DFA_RUN_IF_MATCH = 0x02
 
       # Delimiter/literal operations

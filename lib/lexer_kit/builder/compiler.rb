@@ -22,6 +22,7 @@ module LexerKit
         @labels = {}
         @label_counter = 0
         @pending_jumps = []
+        @pending_dfa_run_if_match = []
         @pending_trie_entries = []
         @dfa_cache = {}      # pattern => dfa_id (cache for regex DFAs)
         @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
@@ -256,10 +257,11 @@ module LexerKit
         jump_table_id = @jump_tables.size
         jump_table_entries = {}
 
-        # Collect all bytes that need specific handling
-        all_bytes = candidates_by_byte.keys
-        all_bytes.each do |byte|
-          jump_table_entries[byte] = new_label
+        # Group bytes by candidate sets - bytes with same candidates share one handler
+        groups = group_bytes_by_candidates(candidates_by_byte)
+        groups.each do |_candidates, bytes|
+          common_label = new_label
+          bytes.each { |byte| jump_table_entries[byte] = common_label }
         end
 
         # Default: error handling
@@ -270,12 +272,11 @@ module LexerKit
         # Emit SWITCH_BYTE
         emit(IR::Opcode::SWITCH_BYTE, jump_table_id)
 
-        # Compile branches for each byte
-        all_bytes.each do |byte|
-          label = jump_table_entries[byte]
-          set_label(label)
-
-          candidates = candidates_by_byte[byte] || []
+        # Compile branches for each group (bytes with same candidates share handler)
+        groups.each do |candidates, bytes|
+          # All bytes in this group point to the same label
+          common_label = jump_table_entries[bytes.first]
+          set_label(common_label)
 
           if candidates.empty?
             emit_jump(IR::Opcode::JUMP, default_label)
@@ -287,15 +288,16 @@ module LexerKit
             if token_def.literal?
               const_id = @constant_pool.add(token_def.pattern)
               emit(IR::Opcode::MATCH_LITERAL, const_id)
+              emit_jump(IR::Opcode::JUMP_IF_FAIL, default_label)
             elsif token_def.regex?
               dfa_id = compile_regex_to_dfa(token_def.pattern)
-              emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id)
+              # DFA_RUN_IF_MATCH has embedded fail_target, no separate JUMP_IF_FAIL needed
+              emit_dfa_run_if_match(dfa_id, default_label)
             else
               emit_jump(IR::Opcode::JUMP, default_label)
               next
             end
 
-            emit_jump(IR::Opcode::JUMP_IF_FAIL, default_label)
             compile_token_action(token_def, loop_start)
             next
           end
@@ -454,6 +456,13 @@ module LexerKit
         emit(opcode, 0) # Placeholder
       end
 
+      # Emit DFA_RUN_IF_MATCH with embedded fail_target
+      # Encoding: (dfa_id << 16) | fail_target
+      def emit_dfa_run_if_match(dfa_id, fail_label)
+        @pending_dfa_run_if_match << [@instructions.size, dfa_id, fail_label]
+        emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id << 16) # Placeholder with dfa_id in upper bits
+      end
+
       def add_literal_trie(literals, order_map, action_label_map)
         trie = build_literal_trie(literals, order_map, action_label_map)
         const_id = @constant_pool.add_uninterned("".b)
@@ -534,6 +543,27 @@ module LexerKit
         parts.join
       end
 
+      # Group bytes by their candidate sets.
+      # Returns array of [candidates, bytes] pairs where all bytes in a group
+      # share the exact same candidate set.
+      def group_bytes_by_candidates(candidates_by_byte)
+        grouped = Hash.new { |h, k| h[k] = [] }
+
+        candidates_by_byte.each do |byte, candidates|
+          # Use object_id array as key to identify same candidate set
+          key = candidates.map(&:object_id).sort
+          grouped[key] << byte
+        end
+
+        result = []
+        grouped.each do |_key, bytes|
+          candidates = candidates_by_byte[bytes.first]
+          result << [candidates, bytes.sort]
+        end
+
+        result
+      end
+
       def new_label
         label = @label_counter
         @label_counter += 1
@@ -551,6 +581,16 @@ module LexerKit
 
           instr = @instructions[instr_idx]
           @instructions[instr_idx] = IR::Instruction.new(instr.opcode, offset)
+        end
+
+        # Resolve DFA_RUN_IF_MATCH fail targets
+        # Encoding: (dfa_id << 16) | fail_target
+        @pending_dfa_run_if_match.each do |instr_idx, dfa_id, fail_label|
+          fail_offset = @labels[fail_label]
+          raise Error, "unresolved label #{fail_label}" unless fail_offset
+
+          arg = (dfa_id << 16) | fail_offset
+          @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::DFA_RUN_IF_MATCH, arg)
         end
       end
     end
