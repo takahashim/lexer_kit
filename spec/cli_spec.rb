@@ -60,7 +60,7 @@ RSpec.describe LexerKit::CLI do
       Tempfile.create(["test", ".rb"]) do |f|
         f.write("test")
         f.flush
-        expect { LexerKit::CLI.load_lexer(f.path) }.to raise_error(ArgumentError, /Expected .lkt1 file/)
+        expect { LexerKit::CLI.load_lexer(f.path) }.to raise_error(ArgumentError, /Expected .lkt1 or .lkb1 file/)
       end
     end
 

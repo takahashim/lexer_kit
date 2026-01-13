@@ -3,7 +3,7 @@
 module LexerKit
   module CLI
     module Commands
-      # Compile DSL to .lkt1 binary format
+      # Compile DSL to .lkt1 or .lkb1 binary format
       module Compile
         def self.run(argv)
           options = { output: nil, verbose: false, dry_run: false }
@@ -68,10 +68,14 @@ module LexerKit
           # Compile
           compiled = builder.compile
 
-          # Write .lkt1
+          # Write output
           output_path = options[:output] || path.sub(/\.rb$/, ".lkt1")
           generator = Generator.new(compiled)
-          generator.write_lkt(output_path)
+          if output_path.end_with?(".lkb1")
+            generator.write_lkb(output_path)
+          else
+            generator.write_lkt(output_path)
+          end
           warn "Compiled: #{output_path}"
 
           0
@@ -271,7 +275,7 @@ module LexerKit
           options = { dfa: nil, jump: nil, keyword: nil }
 
           parser = OptionParser.new do |opts|
-            opts.banner = "Usage: lexer_kit disasm [options] <file.lkt1>"
+            opts.banner = "Usage: lexer_kit disasm [options] <file.lkt1|file.lkb1>"
 
             opts.on("--dfa INDEX", Integer, "Show DFA table at INDEX") do |v|
               options[:dfa] = v
@@ -333,7 +337,7 @@ module LexerKit
           options = { dfa: 0, output: nil }
 
           parser = OptionParser.new do |opts|
-            opts.banner = "Usage: lexer_kit visualize [options] <file.lkt1>"
+            opts.banner = "Usage: lexer_kit visualize [options] <file.lkt1|file.lkb1>"
 
             opts.on("--dfa INDEX", Integer, "DFA table index (default: 0)") do |v|
               options[:dfa] = v

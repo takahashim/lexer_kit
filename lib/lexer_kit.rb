@@ -6,6 +6,7 @@ require_relative "lexer_kit/ir"
 require_relative "lexer_kit/dfa"
 require_relative "lexer_kit/builder"
 require_relative "lexer_kit/generator"
+require_relative "lexer_kit/lkb1"
 
 # Load LexStream base class first (before C extension)
 require_relative "lexer_kit/lex_stream"

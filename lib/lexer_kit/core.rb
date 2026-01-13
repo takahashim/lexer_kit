@@ -60,5 +60,24 @@ module LexerKit
       program.load_native! if LexerKit.native?
       program
     end
+
+    # Load a compiled lexer from a .lkb1 file (binary container)
+    # @param path [String] path to .lkb1 file
+    # @return [IR::CompiledProgram] compiled lexer program
+    def self.load_lkb(path)
+      bytes = File.binread(path)
+      decoded = BinaryContainer::LKB1.decode(bytes)
+      header = decoded[:header]
+
+      unless header[:format_version] == IR::Serializer::FORMAT_VERSION
+        raise IntegrityError, "Unsupported format version: #{header[:format_version]}"
+      end
+
+      program = IR::CompiledProgram.from_binary(decoded[:payload])
+      program.load_native! if LexerKit.native?
+      program
+    rescue ArgumentError => e
+      raise IntegrityError, e.message
+    end
   end
 end

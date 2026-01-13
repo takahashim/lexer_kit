@@ -55,10 +55,10 @@ module LexerKit
           Usage: lexer_kit <command> [options] [arguments]
 
           Commands:
-            compile   Compile DSL file to .lkt1
+            compile   Compile DSL file to .lkt1 or .lkb1
             lex       Tokenize input with a lexer
             info      Show lexer information
-            disasm    Disassemble a .lkt1 file
+            disasm    Disassemble a .lkt1 or .lkb1 file
             visualize Output DFA as Graphviz DOT format
 
           Options:
@@ -71,18 +71,24 @@ module LexerKit
             lexer_kit compile json_lexer.rb --dry-run  # check conflicts only
             lexer_kit lex json_lexer.lkt1 data.json
             lexer_kit info json_lexer.lkt1
+            lexer_kit lex json_lexer.lkb1 data.json
+            lexer_kit info json_lexer.lkb1
             lexer_kit visualize json_lexer.lkt1 | dot -Tpng -o dfa.png
         HELP
       end
     end
 
-    # Load lexer from .lkt1 file
+    # Load lexer from .lkt1 or .lkb1 file
     def self.load_lexer(path)
       raise ArgumentError, "File not found: #{path}" unless File.exist?(path)
 
-      raise ArgumentError, "Expected .lkt1 file: #{path}" unless path.end_with?(".lkt1")
-
-      Core.load_lkt(path)
+      if path.end_with?(".lkt1")
+        Core.load_lkt(path)
+      elsif path.end_with?(".lkb1")
+        Core.load_lkb(path)
+      else
+        raise ArgumentError, "Expected .lkt1 or .lkb1 file: #{path}"
+      end
     end
 
     # Load builder from DSL file
