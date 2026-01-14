@@ -28,7 +28,7 @@ static void lkt_stream_mark(void *ptr) {
     if (!stream) return;
     rb_gc_mark(stream->program);
     rb_gc_mark(stream->token_names);
-    rb_gc_mark(stream->input);
+    rb_gc_mark(stream->original_input);
     rb_gc_mark(stream->source);
 }
 
@@ -78,12 +78,11 @@ static VALUE lkt_stream_initialize(VALUE self, VALUE program, VALUE input) {
     stream->program = program;
     stream->token_names = rb_ivar_get(program, id_token_names);
 
-    /* Convert input to binary (ASCII-8BIT) */
-    VALUE input_b = rb_str_new(RSTRING_PTR(input), RSTRING_LEN(input));
-    stream->input = input_b;
+    /* Store original input to preserve encoding */
+    stream->original_input = input;
 
-    /* Create Source */
-    stream->source = rb_class_new_instance(1, &input_b, cSource);
+    /* Create Source with original input (Source handles both encodings) */
+    stream->source = rb_class_new_instance(1, &input, cSource);
 
     /* Get error token ID */
     VALUE invalid_sym = ID2SYM(rb_intern("INVALID"));
@@ -103,8 +102,8 @@ static VALUE lkt_stream_initialize(VALUE self, VALUE program, VALUE input) {
     }
 
     /* Lex input directly into C array - no Ruby boundary crossing */
-    const uint8_t *bytes = (const uint8_t *)RSTRING_PTR(input_b);
-    size_t len = (size_t)RSTRING_LEN(input_b);
+    const uint8_t *bytes = (const uint8_t *)RSTRING_PTR(input);
+    size_t len = (size_t)RSTRING_LEN(input);
 
     int32_t *data;
     size_t count;
@@ -262,7 +261,7 @@ static VALUE lkt_stream_peek_text(int argc, VALUE *argv, VALUE self) {
     if (i >= stream->count) return Qnil;
     int32_t start = stream->data[i * STRIDE + 1];
     int32_t len = stream->data[i * STRIDE + 2];
-    return rb_str_subseq(stream->input, start, len);
+    return rb_str_subseq(stream->original_input, start, len);
 }
 
 /* advance */
@@ -337,7 +336,7 @@ static VALUE lkt_stream_text(VALUE self) {
     int32_t start = stream->data[idx + 1];
     int32_t len = stream->data[idx + 2];
 
-    return rb_str_subseq(stream->input, start, len);
+    return rb_str_subseq(stream->original_input, start, len);
 }
 
 /* line_col */

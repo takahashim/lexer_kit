@@ -10,7 +10,7 @@ typedef struct {
     size_t index;         /* Current token index */
     VALUE program;        /* Reference to CompiledProgram */
     VALUE token_names;    /* Cached token name array */
-    VALUE input;          /* Reference to input string */
+    VALUE original_input; /* Original input (preserves encoding) */
     VALUE source;         /* Reference to Core::Source */
     int error_token_id;   /* Error token ID for quick check */
 } lkt_stream_t;
