@@ -10,4 +10,5 @@ group :development, :test do
   gem "rake-compiler", "~> 1.2"
   gem "rspec", "~> 3.12"
   gem "rubocop", "~> 1.60"
+  gem "stackprof"
 end
