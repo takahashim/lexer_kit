@@ -24,12 +24,10 @@ module LexerKit
 
       # Include AST types from RegexAST module
       include RegexAST
-      include CaseFolding
 
-      def initialize(source, case_insensitive: false)
+      def initialize(source)
         @source = source.is_a?(Regexp) ? source.source : source
         @pos = 0
-        @case_insensitive = case_insensitive
       end
 
       def parse
@@ -185,7 +183,7 @@ module LexerKit
         negated = peek == "^"
         advance if negated
 
-        collector = CharClassCollector.new(case_insensitive: @case_insensitive)
+        collector = CharClassCollector.new
 
         while peek && peek != "]"
           start_item = parse_char_class_item
@@ -358,14 +356,9 @@ module LexerKit
         @pos >= @source.length
       end
 
-      # Create a node that matches a byte with case folding
+      # Create a literal node for a single byte
       def make_literal_node(byte, meta)
-        if @case_insensitive && ascii_letter?(byte)
-          bytes = case_fold_byte(byte)
-          CharClass.new(ranges: bytes.map { |b| [b, b] }, negated: false, meta: meta)
-        else
-          Literal.new(byte: byte, meta: meta)
-        end
+        Literal.new(byte: byte, meta: meta)
       end
 
       def meta_for_span(start_pos, end_pos, literal_text: nil, codepoint: nil, bytes: nil)

@@ -4,13 +4,17 @@ module LexerKit
   module DFA
     # NFA represents a Non-deterministic Finite Automaton.
     # Built using Thompson's construction from regex AST.
+    # Case folding is applied during NFA construction, not parsing.
     class NFA
+      include CaseFolding
+
       # Epsilon transition marker
       EPSILON = :epsilon
 
       attr_reader :start_state, :accept_state, :transitions, :token_id
 
-      def initialize
+      def initialize(case_insensitive: false)
+        @case_insensitive = case_insensitive
         @states = 0
         @transitions = Hash.new { |h, k| h[k] = [] }
         @start_state = nil
@@ -33,12 +37,21 @@ module LexerKit
       # Build NFA from regex AST
       # @param ast [RegexAST::*] AST node
       # @param token_id [Integer] token ID for accept state
+      # @param case_insensitive [Boolean] whether to apply case folding
       # @return [NFA]
-      def self.from_ast(ast, token_id = 0)
-        nfa = new
+      def self.from_ast(ast, token_id = 0, case_insensitive: false)
+        nfa = new(case_insensitive: case_insensitive)
         start, accept = nfa.build(ast)
         nfa.finalize!(start_state: start, accept_state: accept, token_id: token_id)
         nfa
+      end
+
+      # Build NFA from Regex (AST with flags)
+      # @param regex [RegexAST::Regex] regex pattern with flags
+      # @param token_id [Integer] token ID for accept state
+      # @return [NFA]
+      def self.from_regex(regex, token_id = 0)
+        from_ast(regex.ast, token_id, case_insensitive: regex.case_insensitive)
       end
 
       def finalize!(start_state:, accept_state:, token_id:)
@@ -110,7 +123,7 @@ module LexerKit
         result = Set.new
 
         closure.each do |state|
-          @transitions[state].each do |input, _target|
+          @transitions[state].each do |input, _target| # rubocop:disable Style/HashEachMethods
             result << input if input.is_a?(Integer)
           end
         end
@@ -125,7 +138,12 @@ module LexerKit
 
         start = new_state
         accept = new_state
-        add_transition(start, accept, node.byte)
+
+        # Apply case folding if enabled
+        case_fold_byte(node.byte).each do |byte|
+          add_transition(start, accept, byte)
+        end
+
         [start, accept]
       end
 
@@ -133,10 +151,15 @@ module LexerKit
         start = new_state
         accept = new_state
 
+        # Expand ranges with case folding
+        expanded_ranges = node.ranges.flat_map do |from, to|
+          case_fold_range(from, to)
+        end
+
         if node.negated
           # Negated: add transitions for all bytes NOT in the class
           included = Set.new
-          node.ranges.each do |from, to|
+          expanded_ranges.each do |from, to|
             (from..to).each { |b| included << b }
           end
           (0..255).each do |byte|
@@ -144,7 +167,7 @@ module LexerKit
           end
         else
           # Normal: add transitions for all bytes in the class
-          node.ranges.each do |from, to|
+          expanded_ranges.each do |from, to|
             (from..to).each do |byte|
               add_transition(start, accept, byte)
             end

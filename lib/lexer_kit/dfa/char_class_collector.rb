@@ -3,14 +3,12 @@
 module LexerKit
   module DFA
     # CharClassCollector collects character class items and builds appropriate AST.
-    # Separates character class semantics (byte/codepoint handling, case folding)
-    # from parsing control flow.
+    # Separates byte/codepoint handling from parsing control flow.
+    # Case folding is handled at the NFA layer, not here.
     class CharClassCollector
       include RegexAST
-      include CaseFolding
 
-      def initialize(case_insensitive:)
-        @case_insensitive = case_insensitive
+      def initialize
         @byte_ranges = []
         @codepoint_ranges = []
       end
@@ -18,7 +16,7 @@ module LexerKit
       # Add a single item (byte or codepoint)
       def add_item(item)
         if item[:type] == :byte
-          case_fold_byte(item[:value]).each { |b| @byte_ranges << [b, b] }
+          @byte_ranges << [item[:value], item[:value]]
         else
           @codepoint_ranges << [item[:value], item[:value]]
         end
@@ -29,9 +27,7 @@ module LexerKit
         raise ArgumentError, "mixed byte and multibyte range in char class" if start_item[:type] != end_item[:type]
 
         if start_item[:type] == :byte
-          case_fold_range(start_item[:value], end_item[:value]).each do |r|
-            @byte_ranges << r
-          end
+          @byte_ranges << [start_item[:value], end_item[:value]]
         else
           start_cp = start_item[:value]
           end_cp = end_item[:value]

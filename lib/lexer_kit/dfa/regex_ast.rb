@@ -38,6 +38,10 @@ module LexerKit
 
       # Any character (. pattern) - matches any byte except newline
       Any = Data.define(:meta)
+
+      # Complete regex pattern with flags
+      # Wraps an AST node with pattern-level settings
+      Regex = Data.define(:ast, :case_insensitive)
     end
   end
 end

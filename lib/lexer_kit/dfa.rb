@@ -14,34 +14,39 @@ module LexerKit
   # DFA module provides regex to DFA compilation.
   module DFA
     # Compile a single regex pattern to DFA
-    # @param pattern [Regexp, String] regex pattern
+    # @param pattern [Regexp, String, RegexAST::Regex] regex pattern
     # @param token_id [Integer] token ID for accepting state
     # @return [IR::DFATable]
     def self.compile_regex(pattern, token_id = 0)
-      ast = if pattern.is_a?(RegexAstProvider)
-              pattern.to_regex_ast
-            else
-              source = pattern.is_a?(Regexp) ? pattern.source : pattern
-              case_insensitive = pattern.is_a?(Regexp) && pattern.casefold?
-              RegexParser.new(source, case_insensitive: case_insensitive).parse
-            end
-      nfa = NFA.from_ast(ast, token_id)
+      regex = to_regex(pattern)
+      nfa = NFA.from_regex(regex, token_id)
       DFABuilder.new(nfa).build
     end
 
     # Compute the set of possible first bytes for a regex pattern
-    # @param pattern [Regexp, String] regex pattern
+    # @param pattern [Regexp, String, RegexAST::Regex] regex pattern
     # @return [Set<Integer>] set of bytes (0-255)
     def self.first_byte_set(pattern)
-      ast = if pattern.is_a?(RegexAstProvider)
-              pattern.to_regex_ast
-            else
-              source = pattern.is_a?(Regexp) ? pattern.source : pattern
-              case_insensitive = pattern.is_a?(Regexp) && pattern.casefold?
-              RegexParser.new(source, case_insensitive: case_insensitive).parse
-            end
-      nfa = NFA.from_ast(ast)
+      regex = to_regex(pattern)
+      nfa = NFA.from_regex(regex, 0)
       nfa.first_byte_set
+    end
+
+    # Convert various pattern types to RegexAST::Regex
+    # @param pattern [Regexp, String, RegexAST::Regex, RegexAstProvider]
+    # @return [RegexAST::Regex]
+    def self.to_regex(pattern)
+      case pattern
+      when RegexAST::Regex
+        pattern
+      when RegexAstProvider
+        pattern.to_regex
+      else
+        source = pattern.is_a?(Regexp) ? pattern.source : pattern
+        case_insensitive = pattern.is_a?(Regexp) && pattern.casefold?
+        ast = RegexParser.new(source).parse
+        RegexAST::Regex.new(ast: ast, case_insensitive: case_insensitive)
+      end
     end
   end
 end

@@ -442,23 +442,27 @@ RSpec.describe LexerKit::DFA do
   end
 
   describe "case-insensitive matching" do
-    it "parses literal with case folding" do
-      parser = LexerKit::DFA::RegexParser.new("abc", case_insensitive: true)
+    it "parses literal without case folding (AST is source-faithful)" do
+      parser = LexerKit::DFA::RegexParser.new("abc")
       ast = parser.parse
       expect(ast).to be_a(LexerKit::DFA::RegexAST::Concat)
-      # Each letter becomes a CharClass with both cases
-      expect(ast.children[0]).to be_a(LexerKit::DFA::RegexAST::CharClass)
-      expect(ast.children[0].ranges).to include([0x41, 0x41]) # A
-      expect(ast.children[0].ranges).to include([0x61, 0x61]) # a
+      # Each letter is a Literal node (not CharClass)
+      expect(ast.children[0]).to be_a(LexerKit::DFA::RegexAST::Literal)
+      expect(ast.children[0].byte).to eq(0x61) # 'a'
     end
 
-    it "parses character class range with case folding" do
-      parser = LexerKit::DFA::RegexParser.new("[a-z]", case_insensitive: true)
+    it "applies case folding at NFA construction" do
+      parser = LexerKit::DFA::RegexParser.new("[a-z]")
       ast = parser.parse
       expect(ast).to be_a(LexerKit::DFA::RegexAST::CharClass)
-      # Should include both a-z and A-Z
-      expect(ast.ranges).to include([0x61, 0x7A]) # a-z
-      expect(ast.ranges).to include([0x41, 0x5A]) # A-Z
+      # AST contains only a-z (source-faithful)
+      expect(ast.ranges).to eq([[0x61, 0x7A]])
+
+      # NFA with case_insensitive expands to include A-Z
+      nfa = LexerKit::DFA::NFA.from_ast(ast, 0, case_insensitive: true)
+      first_bytes = nfa.first_byte_set
+      expect(first_bytes).to include(0x61) # a
+      expect(first_bytes).to include(0x41) # A
     end
 
     it "compiles case-insensitive regex via /i flag" do
