@@ -17,8 +17,8 @@ module LexerKit
       def detect
         @conflicts = []
 
-        @builder.mode_defs.each do |mode_name, mode_def|
-          detect_mode_conflicts(mode_name, mode_def)
+        @builder.mode_defs.each do |_mode_name, mode_def|
+          detect_mode_conflicts(mode_def)
         end
 
         @conflicts
@@ -26,18 +26,18 @@ module LexerKit
 
       private
 
-      def detect_mode_conflicts(mode_name, mode_def)
+      def detect_mode_conflicts(mode_def)
         tokens = mode_def.tokens
 
         # Check each pair of tokens
         tokens.each_with_index do |token1, i|
           tokens[(i + 1)..].each do |token2|
-            check_pair(mode_name, token1, token2)
+            check_pair(token1, token2)
           end
         end
       end
 
-      def check_pair(mode_name, token1, token2)
+      def check_pair(token1, token2)
         # Skip if both have the same name (same token defined multiple times is ok)
         return if token1.name == token2.name
 
@@ -45,17 +45,17 @@ module LexerKit
         pattern2 = token2.pattern
 
         if pattern1.is_a?(String) && pattern2.is_a?(String)
-          check_literal_pair(mode_name, token1, token2)
+          check_literal_pair(token1, token2)
         elsif pattern1.is_a?(String) && pattern2.is_a?(Regexp)
-          check_literal_regex_pair(mode_name, token1, token2)
+          check_literal_regex_pair(token1, token2)
         elsif pattern1.is_a?(Regexp) && pattern2.is_a?(String)
-          check_literal_regex_pair(mode_name, token2, token1)
+          check_literal_regex_pair(token2, token1)
         else
-          check_regex_pair(mode_name, token1, token2)
+          check_regex_pair(token1, token2)
         end
       end
 
-      def check_literal_pair(mode_name, token1, token2)
+      def check_literal_pair(token1, token2)
         lit1 = token1.pattern
         lit2 = token2.pattern
 
@@ -85,23 +85,23 @@ module LexerKit
         end
       end
 
-      def check_literal_regex_pair(mode_name, literal_token, regex_token)
+      def check_literal_regex_pair(literal_token, regex_token)
         literal = literal_token.pattern
         regex = regex_token.pattern
 
         # Check if the literal matches the regex
-        if regex.match?(literal)
-          @conflicts << Conflict.new(
-            type: :literal_matches_regex,
-            token1: literal_token.name,
-            token2: regex_token.name,
-            description: "'#{literal}' matches regex /#{regex.source}/ " \
-                         "(definition order determines winner: #{literal_token.name} if defined first)"
-          )
-        end
+        return unless regex.match?(literal)
+
+        @conflicts << Conflict.new(
+          type: :literal_matches_regex,
+          token1: literal_token.name,
+          token2: regex_token.name,
+          description: "'#{literal}' matches regex /#{regex.source}/ " \
+                       "(definition order determines winner: #{literal_token.name} if defined first)"
+        )
       end
 
-      def check_regex_pair(mode_name, token1, token2)
+      def check_regex_pair(token1, token2)
         # For regex pairs, we need to check if they can match the same string
         # We do this by building a combined DFA and checking for states
         # that accept both patterns
@@ -110,8 +110,10 @@ module LexerKit
         pattern2 = token2.pattern
 
         # Check first byte overlap
-        first_bytes1 = DFA.first_byte_set(pattern1)
-        first_bytes2 = DFA.first_byte_set(pattern2)
+        regex1 = DFA::RegexAST::Regex.parse(pattern1)
+        regex2 = DFA::RegexAST::Regex.parse(pattern2)
+        first_bytes1 = DFA.first_byte_set(regex1)
+        first_bytes2 = DFA.first_byte_set(regex2)
         common_bytes = first_bytes1 & first_bytes2
 
         return if common_bytes.empty?
@@ -156,8 +158,10 @@ module LexerKit
         examples = []
 
         # Build DFA for each pattern
-        dfa1 = DFA.compile_regex(pattern1, 1)
-        dfa2 = DFA.compile_regex(pattern2, 2)
+        regex1 = DFA::RegexAST::Regex.parse(pattern1)
+        regex2 = DFA::RegexAST::Regex.parse(pattern2)
+        dfa1 = DFA.compile_regex(regex1, 1)
+        dfa2 = DFA.compile_regex(regex2, 2)
 
         # BFS to find accepting strings
         # State: [dfa1_state, dfa2_state, accumulated_string]
@@ -187,7 +191,11 @@ module LexerKit
             # Both must have valid transitions
             next if next_state1.zero? || next_state2.zero?
 
-            char = byte.chr rescue next
+            char = begin
+              byte.chr
+            rescue StandardError
+              next
+            end
             next unless char.valid_encoding?
 
             queue << [next_state1, next_state2, str + char]

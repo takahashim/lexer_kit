@@ -41,7 +41,24 @@ module LexerKit
 
       # Complete regex pattern with flags
       # Wraps an AST node with pattern-level settings
-      Regex = Data.define(:ast, :case_insensitive)
+      Regex = Data.define(:ast, :case_insensitive) do
+        # Parse a pattern into Regex
+        # @param pattern [Regexp, String, Regex, RegexAstProvider]
+        # @return [Regex]
+        def self.parse(pattern)
+          case pattern
+          when self
+            pattern
+          when LexerKit::RegexAstProvider
+            pattern.to_regex
+          else
+            source = pattern.is_a?(Regexp) ? pattern.source : pattern
+            case_insensitive = pattern.is_a?(Regexp) && pattern.casefold?
+            ast = RegexParser.new(source).parse
+            new(ast: ast, case_insensitive: case_insensitive)
+          end
+        end
+      end
     end
   end
 end

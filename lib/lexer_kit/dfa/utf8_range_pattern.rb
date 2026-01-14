@@ -9,7 +9,7 @@ module LexerKit
         @ranges = ranges
       end
 
-      def to_regex_ast
+      def to_ast
         Utf8Range.ast_for_ranges(@ranges)
       end
     end

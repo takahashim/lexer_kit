@@ -23,6 +23,13 @@ module LexerKit
   class Error < StandardError; end
 
   module RegexAstProvider
+    def to_ast
+      raise NotImplementedError
+    end
+
+    def to_regex
+      DFA::RegexAST::Regex.new(ast: to_ast, case_insensitive: false)
+    end
   end
 
   # Create a UTF-8 range pattern for the LexerKit regex engine.
@@ -101,9 +108,8 @@ module LexerKit
 
     # eval等で実ファイルがない場合はdir:必須
     if caller_path.nil? || caller_path.start_with?("(") || !File.exist?(caller_path)
-      if dir.nil?
-        raise ArgumentError, "Cannot auto-detect directory from eval context. Use dir: parameter."
-      end
+      raise ArgumentError, "Cannot auto-detect directory from eval context. Use dir: parameter." if dir.nil?
+
       # dir: が指定されていればカレントディレクトリからの相対パスとして扱う
       caller_dir = Dir.pwd
     else
@@ -112,6 +118,7 @@ module LexerKit
 
     if dir
       raise ArgumentError, "Absolute path not allowed: #{dir}" if dir.start_with?("/")
+
       dir = File.expand_path(dir, caller_dir)
     else
       dir = caller_dir
@@ -119,7 +126,7 @@ module LexerKit
 
     path = File.join(dir, name)
     raise ArgumentError, "Lexer not found: #{path}" unless File.exist?(path)
+
     Core.load_lkt(path)
   end
-
 end

@@ -250,7 +250,8 @@ module LexerKit
             byte = token_def.pattern.getbyte(0)
             (candidates_by_byte[byte] ||= []) << token_def
           else
-            first_bytes = first_bytes_cache[token_def.pattern] ||= DFA.first_byte_set(token_def.pattern)
+            regex = DFA::RegexAST::Regex.parse(token_def.pattern)
+            first_bytes = first_bytes_cache[token_def.pattern] ||= DFA.first_byte_set(regex)
             first_bytes.each do |byte|
               (candidates_by_byte[byte] ||= []) << token_def
             end
@@ -440,7 +441,8 @@ module LexerKit
         dfa_id = @dfa_tables.size
 
         # Use proper regex→DFA compilation
-        dfa_table = DFA.compile_regex(pattern, 0)
+        regex = DFA::RegexAST::Regex.parse(pattern)
+        dfa_table = DFA.compile_regex(regex, 0)
         @dfa_tables << dfa_table
 
         @dfa_cache[cache_key] = dfa_id

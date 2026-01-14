@@ -241,25 +241,25 @@ RSpec.describe LexerKit::DFA do
 
   describe "compile_regex" do
     it "compiles simple pattern" do
-      dfa = LexerKit::DFA.compile_regex(/abc/, 1)
+      dfa = LexerKit::DFA.compile_regex(LexerKit::DFA::RegexAST::Regex.parse(/abc/), 1)
       expect(dfa).to be_a(LexerKit::IR::DFATable)
       expect(dfa.state_count).to be > 0
     end
 
     it "compiles pattern with quantifiers" do
-      dfa = LexerKit::DFA.compile_regex(/[a-z]+/, 1)
+      dfa = LexerKit::DFA.compile_regex(LexerKit::DFA::RegexAST::Regex.parse(/[a-z]+/), 1)
       expect(dfa).to be_a(LexerKit::IR::DFATable)
     end
 
     it "compiles pattern with alternation" do
-      dfa = LexerKit::DFA.compile_regex(/foo|bar/, 1)
+      dfa = LexerKit::DFA.compile_regex(LexerKit::DFA::RegexAST::Regex.parse(/foo|bar/), 1)
       expect(dfa).to be_a(LexerKit::IR::DFATable)
     end
   end
 
   describe "DFA execution" do
     it "matches simple pattern" do
-      dfa = LexerKit::DFA.compile_regex(/abc/, 0)
+      dfa = LexerKit::DFA.compile_regex(LexerKit::DFA::RegexAST::Regex.parse(/abc/), 0)
 
       # Test state transitions
       state = 1 # Start state (not 0, which is dead state)
@@ -271,7 +271,7 @@ RSpec.describe LexerKit::DFA do
     end
 
     it "matches identifier pattern" do
-      dfa = LexerKit::DFA.compile_regex(/[a-z][a-z0-9]*/, 0)
+      dfa = LexerKit::DFA.compile_regex(LexerKit::DFA::RegexAST::Regex.parse(/[a-z][a-z0-9]*/), 0)
 
       state = 1
       "hello123".each_byte do |byte|
@@ -384,7 +384,7 @@ RSpec.describe LexerKit::DFA do
       expect(ast.meta.literal_text).to eq("あ")
       expect(ast.meta.codepoint).to eq("あ".ord)
       expect(ast.meta.bytes).to eq("あ".bytes)
-      expect(ast.meta.span).to eq([0, 3])  # byte span: "あ" = 3 bytes
+      expect(ast.meta.span).to eq([0, 3]) # byte span: "あ" = 3 bytes
     end
 
     it "attaches meta for character class" do
@@ -466,11 +466,11 @@ RSpec.describe LexerKit::DFA do
     end
 
     it "compiles case-insensitive regex via /i flag" do
-      dfa = LexerKit::DFA.compile_regex(/abc/i, 0)
+      dfa = LexerKit::DFA.compile_regex(LexerKit::DFA::RegexAST::Regex.parse(/abc/i), 0)
       expect(dfa).to be_a(LexerKit::IR::DFATable)
 
       # Should match both lowercase and uppercase
-      test_match = ->(str) {
+      test_match = lambda { |str|
         state = 1
         str.each_byte { |b| state = dfa.transition(state, b) }
         dfa.accept(state) == 0
@@ -489,9 +489,12 @@ RSpec.describe LexerKit::DFA do
         error :INVALID
       end.compile
 
-      test_input = ->(str) {
+      test_input = lambda { |str|
         result = nil
-        lexer.lowlevel_each(str) { |tok, _, _| result = lexer.token_name(tok); break }
+        lexer.lowlevel_each(str) do |tok, _, _|
+          result = lexer.token_name(tok)
+          break
+        end
         result
       }
 
@@ -504,22 +507,22 @@ RSpec.describe LexerKit::DFA do
 
   describe "first_byte_set" do
     it "computes first bytes for simple literal pattern" do
-      first_bytes = LexerKit::DFA.first_byte_set("abc")
+      first_bytes = LexerKit::DFA.first_byte_set(LexerKit::DFA::RegexAST::Regex.parse("abc"))
       expect(first_bytes).to eq(Set[97]) # 'a'
     end
 
     it "computes first bytes for character class" do
-      first_bytes = LexerKit::DFA.first_byte_set(/[abc]/)
+      first_bytes = LexerKit::DFA.first_byte_set(LexerKit::DFA::RegexAST::Regex.parse(/[abc]/))
       expect(first_bytes).to eq(Set[97, 98, 99]) # a, b, c
     end
 
     it "computes first bytes for alternation" do
-      first_bytes = LexerKit::DFA.first_byte_set(/abc|xyz/)
+      first_bytes = LexerKit::DFA.first_byte_set(LexerKit::DFA::RegexAST::Regex.parse(/abc|xyz/))
       expect(first_bytes).to eq(Set[97, 120]) # 'a', 'x'
     end
 
     it "computes first bytes for pattern starting with slash" do
-      first_bytes = LexerKit::DFA.first_byte_set(%r{//[^\n]*})
+      first_bytes = LexerKit::DFA.first_byte_set(LexerKit::DFA::RegexAST::Regex.parse(%r{//[^\n]*}))
       expect(first_bytes).to eq(Set[47]) # '/'
     end
   end
@@ -579,7 +582,7 @@ RSpec.describe LexerKit::DFA do
       end.compile
 
       tokens = []
-      lexer.lowlevel_each("/* comment */ a * b / c") do |tok, start, len|
+      lexer.lowlevel_each("/* comment */ a * b / c") do |tok, _start, _len|
         tokens << lexer.token_name(tok)
       end
 

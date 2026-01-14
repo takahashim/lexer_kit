@@ -4,7 +4,8 @@ require_relative "../lib/lexer_kit"
 
 RSpec.describe LexerKit::DFA::DFAMinimizer do
   def build_dfa(pattern, token_id: 0)
-    LexerKit::DFA.compile_regex(pattern, token_id)
+    regex = LexerKit::DFA::RegexAST::Regex.parse(pattern)
+    LexerKit::DFA.compile_regex(regex, token_id)
   end
 
   describe "#minimize" do

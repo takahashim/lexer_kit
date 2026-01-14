@@ -69,7 +69,8 @@ RSpec.describe "Serialization" do
 
   describe "DFATable binary format" do
     it "round-trips correctly" do
-      dfa = LexerKit::DFA.compile_regex(/[a-z]+/, 1)
+      regex = LexerKit::DFA::RegexAST::Regex.parse(/[a-z]+/)
+      dfa = LexerKit::DFA.compile_regex(regex, 1)
 
       binary = dfa.to_binary
       restored, _consumed = LexerKit::IR::DFATable.from_binary(binary)
