@@ -7,6 +7,12 @@
 #include "lexer_kit_ext.h"
 
 /*
+ * Note: Opcode handlers are now accessed via function pointer table
+ * (lkt_opcode_handlers[]) for table-driven dispatch. This enables
+ * direct opcode testing via lkt_execute_opcode() without debug builds.
+ */
+
+/*
  * VM Initialization
  */
 
@@ -29,6 +35,9 @@ void lkt_vm_init(lkt_vm_t *vm, lkt_compiled_t *prog, const uint8_t *bytes, size_
     vm->failed = 0;
     vm->pending_token_id = 0;
     vm->has_pending_token = 0;
+    /* Zero-progress detection */
+    vm->last_emit_pos = 0;
+    vm->zero_progress_count = 0;
 }
 
 /*
@@ -47,46 +56,56 @@ static uint32_t lkt_find_mode_offset(lkt_compiled_t *prog, uint16_t mode_idx) {
     return (offset < prog->instr_count) ? offset : 0;
 }
 
-/* DFA execution - returns number of bytes matched, 0 on failure */
-static size_t lkt_dfa_run(lkt_dfa_table_t *dfa, const uint8_t *bytes, size_t len, uint16_t *token_out) {
+/* DFA execution - returns number of bytes matched, or -1 on no match.
+ * Supports zero-length matches (e.g., "a*" matching empty string).
+ * Returns: match length (0+) on success, -1 on no match. */
+static ssize_t lkt_dfa_run(lkt_dfa_table_t *dfa, const uint8_t *bytes, size_t len, uint16_t *token_out) {
     uint16_t state = 1; /* Start state (0 is dead state) */
     uint16_t last_accept_token = DFA_NO_ACCEPT;
     size_t last_accept_pos = 0;
+    int has_match = 0;
 
     /* Safety check: verify DFA has valid dimensions and non-NULL arrays */
     if (dfa->state_count == 0 || dfa->class_count == 0) {
-        return 0;
+        return -1;
     }
     if (!dfa->byte_class || !dfa->transitions || !dfa->accept_tokens) {
-        return 0;
+        return -1;
+    }
+    /* Validate start state is within bounds */
+    if (state >= dfa->state_count) {
+        return -1;
+    }
+
+    /* Check if start state is accepting (handles zero-length matches like "a*") */
+    if (dfa->accept_tokens[state] != DFA_NO_ACCEPT) {
+        has_match = 1;
+        last_accept_token = dfa->accept_tokens[state];
+        last_accept_pos = 0;
     }
 
     for (size_t i = 0; i < len && state != DFA_DEAD_STATE; i++) {
-        /* Validate state is within bounds before accessing transition table */
-        if (state >= dfa->state_count) {
-            return 0;  /* Invalid state - return no match */
-        }
-
         uint8_t byte = bytes[i];
         uint8_t cls = dfa->byte_class[byte];
         state = dfa->transitions[state * dfa->class_count + cls];
 
         if (state == DFA_DEAD_STATE || state >= dfa->state_count) break;
 
-        /* Check if accepting state (state is bounds-checked above) */
+        /* Check if accepting state */
         uint16_t token = dfa->accept_tokens[state];
         if (token != DFA_NO_ACCEPT) {
+            has_match = 1;
             last_accept_token = token;
             last_accept_pos = i + 1;
         }
     }
 
-    if (last_accept_pos > 0) {
+    if (has_match) {
         *token_out = last_accept_token;
-        return last_accept_pos;
+        return (ssize_t)last_accept_pos;
     }
 
-    return 0;
+    return -1;
 }
 
 /* Scan until delimiter (using memchr for SIMD optimization) */
@@ -202,7 +221,7 @@ static int lkt_literal_trie_run(
 }
 
 /* Scan for indented delimiter close (line-start aware, indent-aware) */
-static inline void op_scan_indented_delim(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static void op_scan_indented_delim(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
         vm->failed = 1;
         vm->ip++;
@@ -345,6 +364,7 @@ static inline void op_scan_indented_delim(lkt_vm_t *vm, lkt_compiled_t *prog, ui
  */
 
 static inline int validate_jump(uint32_t target, lkt_compiled_t *prog) {
+    if (prog == NULL) return VM_CONTINUE;  /* Testing mode: skip validation */
     return (target < prog->instr_count) ? VM_CONTINUE : VM_HALT;
 }
 
@@ -353,13 +373,14 @@ static inline int validate_jump(uint32_t target, lkt_compiled_t *prog) {
  */
 
 /* OP_MARK: Set mark position */
-static inline void op_mark(lkt_vm_t *vm) {
+static void op_mark(lkt_vm_t *vm) {
     vm->mark = vm->pos;
     vm->ip++;
 }
 
-/* OP_DFA_RUN: Execute DFA and advance position */
-static inline void op_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+/* OP_DFA_RUN: Execute DFA and advance position.
+ * Supports zero-length matches (matched == 0 is success if DFA accepts). */
+static void op_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->dfa_count) {
         vm->failed = 1;
         vm->last_match_len = 0;
@@ -368,11 +389,11 @@ static inline void op_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) 
     }
     lkt_dfa_table_t *dfa = &prog->dfa_tables[arg];
     uint16_t token;
-    size_t matched = lkt_dfa_run(dfa, vm->bytes + vm->pos, vm->len - vm->pos, &token);
-    if (matched > 0) {
-        vm->pos += matched;
+    ssize_t matched = lkt_dfa_run(dfa, vm->bytes + vm->pos, vm->len - vm->pos, &token);
+    if (matched >= 0) {
+        vm->pos += (size_t)matched;
         vm->failed = 0;
-        vm->last_match_len = matched;
+        vm->last_match_len = (size_t)matched;
     } else {
         vm->failed = 1;
         vm->last_match_len = 0;
@@ -385,16 +406,17 @@ static inline void op_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) 
  *
  * This is an optimization for single-candidate regex tokens.
  * The fail_target is embedded in the instruction argument.
+ * Supports zero-length matches (matched == 0 is success if DFA accepts).
  *
  * Argument encoding:
  *   - arg[23:16] = dfa_id (8bit, max 256 DFAs)
  *   - arg[15:0]  = fail_target (16bit, max 65536 instructions)
  *
  * Behavior:
- *   - On success: advance position, move to next instruction (ip++)
- *   - On failure: jump directly to fail_target
+ *   - On success (matched >= 0): advance position, move to next instruction (ip++)
+ *   - On failure (matched == -1): jump directly to fail_target
  */
-static inline int op_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     uint16_t dfa_id = (arg >> 14) & 0x3FF;
     uint16_t fail_target = arg & 0x3FFF;
 
@@ -407,12 +429,12 @@ static inline int op_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32
 
     lkt_dfa_table_t *dfa = &prog->dfa_tables[dfa_id];
     uint16_t token;
-    size_t matched = lkt_dfa_run(dfa, vm->bytes + vm->pos, vm->len - vm->pos, &token);
+    ssize_t matched = lkt_dfa_run(dfa, vm->bytes + vm->pos, vm->len - vm->pos, &token);
 
-    if (matched > 0) {
-        vm->pos += matched;
+    if (matched >= 0) {
+        vm->pos += (size_t)matched;
         vm->failed = 0;
-        vm->last_match_len = matched;
+        vm->last_match_len = (size_t)matched;
         vm->ip++;
         return VM_CONTINUE;
     }
@@ -424,7 +446,7 @@ static inline int op_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32
 }
 
 /* OP_SCAN_UNTIL: Scan until delimiter found */
-static inline void op_scan_until(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static void op_scan_until(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
         vm->failed = 1;
         vm->ip++;
@@ -446,7 +468,7 @@ static inline void op_scan_until(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t ar
 
 /* OP_SCAN_UNTIL_ESCAPE: Scan until delimiter found, skipping escape sequences */
 /* Config format: [2bytes: close_len] [2bytes: escape_len] [close bytes] [escape bytes] */
-static inline void op_scan_until_escape(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static void op_scan_until_escape(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
         vm->failed = 1;
         vm->ip++;
@@ -516,7 +538,7 @@ static inline void op_scan_until_escape(lkt_vm_t *vm, lkt_compiled_t *prog, uint
 }
 
 /* OP_MATCH_LITERAL: Match literal string */
-static inline void op_match_literal(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static void op_match_literal(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
         vm->failed = 1;
         vm->last_match_len = 0;
@@ -543,7 +565,7 @@ static inline void op_match_literal(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t
 }
 
 /* OP_ADVANCE_MATCH: Advance position by last_match_len */
-static inline void op_advance_match(lkt_vm_t *vm) {
+static void op_advance_match(lkt_vm_t *vm) {
     vm->pos += vm->last_match_len;
     vm->ip++;
 }
@@ -562,7 +584,7 @@ static inline void op_advance_match(lkt_vm_t *vm) {
  *   - On success: advance position, move to next instruction (ip++)
  *   - On failure: jump directly to fail_target
  */
-static inline int op_match_literal_or_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_match_literal_or_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     uint16_t const_id = (arg >> 14) & 0x3FF;
     uint16_t fail_target = arg & 0x3FFF;
 
@@ -597,7 +619,7 @@ static inline int op_match_literal_or_jump(lkt_vm_t *vm, lkt_compiled_t *prog, u
 }
 
 /* OP_MATCH_RANGE: Match byte in range [lo, hi] */
-static inline void op_match_range(lkt_vm_t *vm, uint32_t arg) {
+static void op_match_range(lkt_vm_t *vm, uint32_t arg) {
     uint8_t lo = (arg >> 8) & 0xFF;
     uint8_t hi = arg & 0xFF;
     if (lo > hi) {
@@ -630,7 +652,7 @@ static inline void op_match_range(lkt_vm_t *vm, uint32_t arg) {
  * Note: Old .lkt1 files may have explicit UPDATE_BEST + RESET_POS after this,
  * which is redundant but harmless (idempotent operations).
  */
-static inline void op_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static void op_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->constant_pool.count) {
         vm->failed = 1;
         vm->last_match_len = 0;
@@ -676,7 +698,7 @@ static inline void op_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint3
 }
 
 /* OP_SET_MATCH_ORDER: Set last match order */
-static inline void op_set_match_order(lkt_vm_t *vm, uint32_t arg) {
+static void op_set_match_order(lkt_vm_t *vm, uint32_t arg) {
     vm->last_match_order = (uint16_t)arg;
     vm->ip++;
 }
@@ -691,7 +713,7 @@ static inline void op_set_match_order(lkt_vm_t *vm, uint32_t arg) {
  * Note: Old .lkt1 files may have explicit UPDATE_BEST + RESET_POS after this,
  * which is redundant but harmless (idempotent operations).
  */
-static inline void op_set_match_ip(lkt_vm_t *vm, uint32_t arg) {
+static void op_set_match_ip(lkt_vm_t *vm, uint32_t arg) {
     vm->last_match_ip = arg;
 
     /* UPDATE_BEST: update if longer or same length with earlier order */
@@ -722,7 +744,7 @@ static inline void op_set_match_ip(lkt_vm_t *vm, uint32_t arg) {
  * 3. Updates best_match if the result is better
  * 4. Resets position to mark for the next candidate
  */
-static inline void op_set_match(lkt_vm_t *vm, uint32_t arg) {
+static void op_set_match(lkt_vm_t *vm, uint32_t arg) {
     uint16_t order = (arg >> 14) & 0x3FF;
     uint16_t ip = arg & 0x3FFF;
 
@@ -745,7 +767,7 @@ static inline void op_set_match(lkt_vm_t *vm, uint32_t arg) {
 }
 
 /* OP_CLEAR_BEST: Reset best match tracking */
-static inline void op_clear_best(lkt_vm_t *vm) {
+static void op_clear_best(lkt_vm_t *vm) {
     vm->best_match_len = 0;
     vm->best_match_order = 0xFFFF;
     vm->best_match_ip = 0;
@@ -753,7 +775,7 @@ static inline void op_clear_best(lkt_vm_t *vm) {
 }
 
 /* OP_UPDATE_BEST: Record best match if longer or earlier in order */
-static inline void op_update_best(lkt_vm_t *vm) {
+static void op_update_best(lkt_vm_t *vm) {
     if (vm->last_match_len == 0) {
         vm->ip++;
         return;
@@ -768,13 +790,13 @@ static inline void op_update_best(lkt_vm_t *vm) {
 }
 
 /* OP_RESET_POS: Reset position to mark */
-static inline void op_reset_pos(lkt_vm_t *vm) {
+static void op_reset_pos(lkt_vm_t *vm) {
     vm->pos = vm->mark;
     vm->ip++;
 }
 
 /* OP_COMMIT_BEST: Jump to best match action or default */
-static inline int op_commit_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_commit_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (vm->best_match_len > 0) {
         vm->pos = vm->mark + vm->best_match_len;
         if (validate_jump(vm->best_match_ip, prog) == VM_HALT) return VM_HALT;
@@ -799,7 +821,7 @@ static inline int op_commit_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t ar
  * 3. If match found: advances position and jumps to best_match_ip
  * 4. If no match: jumps to fail_target
  */
-static inline int op_literal_trie_commit(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_literal_trie_commit(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     uint16_t const_id = (arg >> 14) & 0x3FF;
     uint16_t fail_target = arg & 0x3FFF;
 
@@ -846,7 +868,7 @@ static inline int op_literal_trie_commit(lkt_vm_t *vm, lkt_compiled_t *prog, uin
 }
 
 /* OP_SWITCH_BYTE: Jump based on current byte - O(1) lookup */
-static inline int op_switch_byte(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_switch_byte(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->jump_count) {
         vm->ip++;
         return VM_CONTINUE;
@@ -868,14 +890,14 @@ static inline int op_switch_byte(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t ar
 }
 
 /* OP_JUMP: Unconditional jump */
-static inline int op_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (validate_jump(arg, prog) == VM_HALT) return VM_HALT;
     vm->ip = arg;
     return VM_CONTINUE;
 }
 
 /* OP_JUMP_IF_EOF: Jump if at end of input */
-static inline int op_jump_if_eof(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_jump_if_eof(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (vm->pos >= vm->len) {
         if (validate_jump(arg, prog) == VM_HALT) return VM_HALT;
         vm->ip = arg;
@@ -886,7 +908,7 @@ static inline int op_jump_if_eof(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t ar
 }
 
 /* OP_JUMP_IF_FAIL: Jump if last match failed */
-static inline int op_jump_if_fail(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_jump_if_fail(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (vm->failed) {
         if (validate_jump(arg, prog) == VM_HALT) return VM_HALT;
         vm->ip = arg;
@@ -897,7 +919,7 @@ static inline int op_jump_if_fail(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t a
 }
 
 /* OP_PUSH_MODE: Push current mode and switch to new mode */
-static inline int op_push_mode(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_push_mode(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (vm->mode_sp >= MAX_MODE_STACK) {
         rb_raise(rb_eRuntimeError, "mode stack overflow: exceeded maximum depth of %d", MAX_MODE_STACK);
     }
@@ -910,7 +932,7 @@ static inline int op_push_mode(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg)
 }
 
 /* OP_POP_MODE: Pop mode from stack and return to it */
-static inline int op_pop_mode(lkt_vm_t *vm, lkt_compiled_t *prog) {
+static int op_pop_mode(lkt_vm_t *vm, lkt_compiled_t *prog) {
     if (vm->mode_sp > 0) {
         vm->mode = vm->mode_stack[--vm->mode_sp];
     }
@@ -921,7 +943,21 @@ static inline int op_pop_mode(lkt_vm_t *vm, lkt_compiled_t *prog) {
 }
 
 /* OP_EMIT / OP_EMIT_ERROR: Emit token */
-static inline void op_emit(lkt_vm_t *vm, uint32_t arg, uint16_t *tok, size_t *start, size_t *length) {
+/* Check for zero-progress after emit (infinite loop detection).
+ * Returns VM_HALT if MAX_ZERO_PROGRESS_TOKENS consecutive zero-length operations. */
+static int check_zero_progress(lkt_vm_t *vm) {
+    if (vm->pos == vm->last_emit_pos) {
+        if (++vm->zero_progress_count >= MAX_ZERO_PROGRESS_TOKENS) {
+            return VM_HALT;
+        }
+    } else {
+        vm->zero_progress_count = 0;
+        vm->last_emit_pos = vm->pos;
+    }
+    return VM_CONTINUE;
+}
+
+static int op_emit(lkt_vm_t *vm, uint32_t arg, uint16_t *tok, size_t *start, size_t *length) {
     if (vm->has_pending_token) {
         *tok = vm->pending_token_id;
         vm->has_pending_token = 0;
@@ -933,12 +969,17 @@ static inline void op_emit(lkt_vm_t *vm, uint32_t arg, uint16_t *tok, size_t *st
     *length = (vm->pos >= vm->mark) ? (vm->pos - vm->mark) : 0;
     vm->mark = vm->pos;
     vm->ip++;
+
+    /* Check for infinite loop from zero-length matches */
+    return check_zero_progress(vm);
 }
 
 /* OP_EMIT_SKIP: Skip matched content without emitting */
-static inline void op_emit_skip(lkt_vm_t *vm) {
+static int op_emit_skip(lkt_vm_t *vm) {
     vm->mark = vm->pos;
     vm->ip++;
+    /* Check for infinite loop from zero-length skips */
+    return check_zero_progress(vm);
 }
 
 /*
@@ -950,7 +991,7 @@ static inline void op_emit_skip(lkt_vm_t *vm) {
  *   - upper 10 bits: token_id (0-1023)
  *   - lower 14 bits: jump_target (0-16383)
  */
-static inline int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg,
+static int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg,
                                     uint16_t *tok, size_t *start, size_t *length) {
     uint16_t token_id = (arg >> 14) & 0x3FF;
     uint16_t target = arg & 0x3FFF;
@@ -966,6 +1007,9 @@ static inline int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t 
     *length = (vm->pos >= vm->mark) ? (vm->pos - vm->mark) : 0;
     vm->mark = vm->pos;
 
+    /* Check for infinite loop from zero-length matches */
+    if (check_zero_progress(vm) == VM_HALT) return VM_HALT;
+
     /* JUMP part */
     if (validate_jump(target, prog) == VM_HALT) return VM_HALT;
     vm->ip = target;
@@ -979,9 +1023,12 @@ static inline int op_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t 
  *
  * Argument: jump_target (24 bits)
  */
-static inline int op_emit_skip_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static int op_emit_skip_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     /* EMIT_SKIP part */
     vm->mark = vm->pos;
+
+    /* Check for infinite loop from zero-length skips */
+    if (check_zero_progress(vm) == VM_HALT) return VM_HALT;
 
     /* JUMP part */
     if (validate_jump(arg, prog) == VM_HALT) return VM_HALT;
@@ -990,7 +1037,7 @@ static inline int op_emit_skip_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint
 }
 
 /* OP_KEYWORD_LOOKUP: Look up matched text in keyword table */
-static inline void op_keyword_lookup(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
+static void op_keyword_lookup(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg) {
     if (arg >= prog->keyword_count) {
         vm->ip++;
         return;
@@ -1017,141 +1064,48 @@ static inline void op_keyword_lookup(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_
 }
 
 /*
- * VM Main Execution Loop
+ * VM Main Execution Loop (table-driven dispatch)
  */
 
 int lkt_vm_step(lkt_vm_t *vm, uint16_t *tok, size_t *start, size_t *length) {
     lkt_compiled_t *prog = vm->prog;
     int step_count = 0;
+    lkt_emit_result_t emit_result;
 
     while (vm->ip < prog->instr_count) {
         lkt_instruction_t *instr = &prog->instructions[vm->ip];
         uint32_t arg = INSTR_ARG(instr);
+        uint8_t opcode = instr->opcode;
 
         if (++step_count > MAX_STEPS_PER_TOKEN) return VM_HALT;
 
-        switch (instr->opcode) {
-        case OP_HALT:
-            return VM_HALT;
-
-        case OP_MARK:
-            op_mark(vm);
-            break;
-
-        case OP_DFA_RUN:
-            op_dfa_run(vm, prog, arg);
-            break;
-        case OP_DFA_RUN_IF_MATCH:
-            if (op_dfa_run_if_match(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_SCAN_UNTIL:
-            op_scan_until(vm, prog, arg);
-            break;
-        case OP_SCAN_UNTIL_ESCAPE:
-            op_scan_until_escape(vm, prog, arg);
-            break;
-        case OP_SCAN_INDENTED_DELIM:
-            op_scan_indented_delim(vm, prog, arg);
-            break;
-
-        case OP_MATCH_LITERAL:
-            op_match_literal(vm, prog, arg);
-            break;
-        case OP_MATCH_LITERAL_OR_JUMP:
-            if (op_match_literal_or_jump(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_ADVANCE_MATCH:
-            op_advance_match(vm);
-            break;
-
-        case OP_MATCH_RANGE:
-            op_match_range(vm, arg);
-            break;
-
-        case OP_LITERAL_TRIE_RUN:
-            op_literal_trie_run(vm, prog, arg);
-            break;
-
-        case OP_SWITCH_BYTE:
-            if (op_switch_byte(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_JUMP:
-            if (op_jump(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_JUMP_IF_EOF:
-            if (op_jump_if_eof(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_JUMP_IF_FAIL:
-            if (op_jump_if_fail(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_SET_MATCH_ORDER:
-            op_set_match_order(vm, arg);
-            break;
-
-        case OP_SET_MATCH_IP:
-            op_set_match_ip(vm, arg);
-            break;
-
-        case OP_CLEAR_BEST:
-            op_clear_best(vm);
-            break;
-
-        case OP_UPDATE_BEST:
-            op_update_best(vm);
-            break;
-
-        case OP_RESET_POS:
-            op_reset_pos(vm);
-            break;
-
-        case OP_COMMIT_BEST:
-            if (op_commit_best(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_SET_MATCH:
-            op_set_match(vm, arg);
-            break;
-
-        case OP_LITERAL_TRIE_COMMIT:
-            if (op_literal_trie_commit(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_PUSH_MODE:
-            if (op_push_mode(vm, prog, arg) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_POP_MODE:
-            if (op_pop_mode(vm, prog) == VM_HALT) return VM_HALT;
-            break;
-
-        case OP_EMIT:
-        case OP_EMIT_ERROR:
-            op_emit(vm, arg, tok, start, length);
-            return VM_EMIT;
-
-        case OP_EMIT_AND_JUMP:
-            return op_emit_and_jump(vm, prog, arg, tok, start, length);
-
-        case OP_EMIT_SKIP:
-            op_emit_skip(vm);
-            break;
-
-        case OP_EMIT_SKIP_AND_JUMP:
-            return op_emit_skip_and_jump(vm, prog, arg);
-
-        case OP_KEYWORD_LOOKUP:
-            op_keyword_lookup(vm, prog, arg);
-            break;
-
-        default:
+        /* Handle OP_HALT specially (outside table range) */
+        if (opcode == OP_HALT) {
             return VM_HALT;
         }
+
+        /* Table-driven dispatch */
+        if (opcode >= OP_COUNT) {
+            return VM_HALT;  /* Unknown opcode */
+        }
+        lkt_opcode_handler_t handler = lkt_opcode_handlers[opcode];
+        if (!handler) {
+            return VM_HALT;
+        }
+
+        int result = handler(vm, prog, arg, &emit_result);
+
+        if (result == VM_EMIT) {
+            /* Copy emit result to output parameters */
+            *tok = emit_result.token_id;
+            *start = emit_result.start;
+            *length = emit_result.length;
+            return VM_EMIT;
+        }
+        if (result == VM_HALT) {
+            return VM_HALT;
+        }
+        /* VM_CONTINUE: continue to next instruction */
     }
 
     return VM_HALT;
@@ -1228,7 +1182,7 @@ int lkt_lex_collect(
  * Standalone VM helper functions (for LexerKit::VM module)
  */
 
-size_t lkt_standalone_dfa_run(
+ssize_t lkt_standalone_dfa_run(
     uint16_t state_count,
     uint16_t class_count,
     const uint8_t *byte_class,
@@ -1238,15 +1192,20 @@ size_t lkt_standalone_dfa_run(
     size_t input_len
 ) {
     uint16_t state = 1; /* Start state (0 is dead state) */
-    uint16_t last_accept_token = DFA_NO_ACCEPT;
+    int has_match = 0;
     size_t last_accept_pos = 0;
 
-    if (state_count == 0 || class_count == 0) return 0;
-    if (!byte_class || !transitions || !accept_tokens) return 0;
+    if (state_count == 0 || class_count == 0) return -1;
+    if (!byte_class || !transitions || !accept_tokens) return -1;
+    if (state >= state_count) return -1;
+
+    /* Check if start state is accepting (handles zero-length matches like a*) */
+    if (accept_tokens[state] != DFA_NO_ACCEPT) {
+        has_match = 1;
+        last_accept_pos = 0;
+    }
 
     for (size_t i = 0; i < input_len && state != DFA_DEAD_STATE; i++) {
-        if (state >= state_count) return 0;
-
         uint8_t byte = input[i];
         uint8_t cls = byte_class[byte];
         state = transitions[state * class_count + cls];
@@ -1255,12 +1214,12 @@ size_t lkt_standalone_dfa_run(
 
         uint16_t token = accept_tokens[state];
         if (token != DFA_NO_ACCEPT) {
-            last_accept_token = token;
+            has_match = 1;
             last_accept_pos = i + 1;
         }
     }
 
-    return last_accept_pos;
+    return has_match ? (ssize_t)last_accept_pos : -1;
 }
 
 int lkt_standalone_trie_run(
@@ -1321,4 +1280,314 @@ int lkt_standalone_scan_until_escape(
     }
 
     return 0;
+}
+
+/*
+ * =========================================================================
+ * Opcode Handler Wrappers (unified signature for table-driven dispatch)
+ * =========================================================================
+ *
+ * Each wrapper has the signature:
+ *   int handler(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out)
+ *
+ * Return values:
+ *   VM_CONTINUE (0) - continue to next instruction
+ *   VM_EMIT (1)     - token emitted (emit_out filled)
+ *   VM_HALT (-1)    - halt execution
+ */
+
+/* Individual handler wrappers */
+
+/* OP_HALT (0xFF) is handled specially outside the handler table */
+
+/* OP_MARK */
+static int handler_mark(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)arg; (void)emit_out;
+    op_mark(vm);
+    return VM_CONTINUE;
+}
+
+/* OP_DFA_RUN */
+static int handler_dfa_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_dfa_run(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_DFA_RUN_IF_MATCH */
+static int handler_dfa_run_if_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_dfa_run_if_match(vm, prog, arg);
+}
+
+/* OP_SCAN_UNTIL */
+static int handler_scan_until(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_scan_until(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_SCAN_UNTIL_ESCAPE */
+static int handler_scan_until_escape(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_scan_until_escape(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_SCAN_INDENTED_DELIM */
+static int handler_scan_indented_delim(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_scan_indented_delim(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_MATCH_LITERAL */
+static int handler_match_literal(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_match_literal(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_MATCH_LITERAL_OR_JUMP */
+static int handler_match_literal_or_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_match_literal_or_jump(vm, prog, arg);
+}
+
+/* OP_ADVANCE_MATCH */
+static int handler_advance_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)arg; (void)emit_out;
+    op_advance_match(vm);
+    return VM_CONTINUE;
+}
+
+/* OP_MATCH_RANGE */
+static int handler_match_range(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)emit_out;
+    op_match_range(vm, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_LITERAL_TRIE_RUN */
+static int handler_literal_trie_run(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_literal_trie_run(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_SWITCH_BYTE */
+static int handler_switch_byte(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_switch_byte(vm, prog, arg);
+}
+
+/* OP_JUMP */
+static int handler_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_jump(vm, prog, arg);
+}
+
+/* OP_JUMP_IF_EOF */
+static int handler_jump_if_eof(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_jump_if_eof(vm, prog, arg);
+}
+
+/* OP_JUMP_IF_FAIL */
+static int handler_jump_if_fail(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_jump_if_fail(vm, prog, arg);
+}
+
+/* OP_SET_MATCH_ORDER */
+static int handler_set_match_order(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)emit_out;
+    op_set_match_order(vm, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_SET_MATCH_IP */
+static int handler_set_match_ip(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)emit_out;
+    op_set_match_ip(vm, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_CLEAR_BEST */
+static int handler_clear_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)arg; (void)emit_out;
+    op_clear_best(vm);
+    return VM_CONTINUE;
+}
+
+/* OP_UPDATE_BEST */
+static int handler_update_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)arg; (void)emit_out;
+    op_update_best(vm);
+    return VM_CONTINUE;
+}
+
+/* OP_RESET_POS */
+static int handler_reset_pos(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)arg; (void)emit_out;
+    op_reset_pos(vm);
+    return VM_CONTINUE;
+}
+
+/* OP_COMMIT_BEST */
+static int handler_commit_best(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_commit_best(vm, prog, arg);
+}
+
+/* OP_SET_MATCH */
+static int handler_set_match(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)emit_out;
+    op_set_match(vm, arg);
+    return VM_CONTINUE;
+}
+
+/* OP_LITERAL_TRIE_COMMIT */
+static int handler_literal_trie_commit(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_literal_trie_commit(vm, prog, arg);
+}
+
+/* OP_PUSH_MODE */
+static int handler_push_mode(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_push_mode(vm, prog, arg);
+}
+
+/* OP_POP_MODE */
+static int handler_pop_mode(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)arg; (void)emit_out;
+    return op_pop_mode(vm, prog);
+}
+
+/* OP_EMIT / OP_EMIT_ERROR */
+static int handler_emit(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog;
+    uint16_t tok;
+    size_t start, length;
+    int result = op_emit(vm, arg, &tok, &start, &length);
+    if (result == VM_HALT) return VM_HALT;
+    if (emit_out) {
+        emit_out->token_id = tok;
+        emit_out->start = start;
+        emit_out->length = length;
+    }
+    return VM_EMIT;
+}
+
+/* OP_EMIT_AND_JUMP */
+static int handler_emit_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    uint16_t tok;
+    size_t start, length;
+    int result = op_emit_and_jump(vm, prog, arg, &tok, &start, &length);
+    if (result == VM_HALT) return VM_HALT;
+    if (emit_out) {
+        emit_out->token_id = tok;
+        emit_out->start = start;
+        emit_out->length = length;
+    }
+    return VM_EMIT;
+}
+
+/* OP_EMIT_SKIP */
+static int handler_emit_skip(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)prog; (void)arg; (void)emit_out;
+    return op_emit_skip(vm);
+}
+
+/* OP_EMIT_SKIP_AND_JUMP */
+static int handler_emit_skip_and_jump(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    return op_emit_skip_and_jump(vm, prog, arg);
+}
+
+/* OP_KEYWORD_LOOKUP */
+static int handler_keyword_lookup(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out) {
+    (void)emit_out;
+    op_keyword_lookup(vm, prog, arg);
+    return VM_CONTINUE;
+}
+
+/*
+ * =========================================================================
+ * Opcode Handler Table
+ * =========================================================================
+ */
+
+const lkt_opcode_handler_t lkt_opcode_handlers[OP_COUNT] = {
+    /* 0x00 - 0x0F: DFA operations */
+    [OP_DFA_RUN]             = handler_dfa_run,
+    [OP_DFA_RUN_IF_MATCH]    = handler_dfa_run_if_match,
+
+    /* 0x10 - 0x1F: Delimiter/literal operations */
+    [OP_SCAN_UNTIL]          = handler_scan_until,
+    [OP_SCAN_INDENTED_DELIM] = handler_scan_indented_delim,
+    [OP_MATCH_LITERAL]       = handler_match_literal,
+    [OP_SCAN_UNTIL_ESCAPE]   = handler_scan_until_escape,
+    [OP_MATCH_RANGE]         = handler_match_range,
+    [OP_ADVANCE_MATCH]       = handler_advance_match,
+    [OP_MATCH_LITERAL_OR_JUMP] = handler_match_literal_or_jump,
+
+    /* 0x20 - 0x2F: Branch/control operations */
+    [OP_SWITCH_BYTE]         = handler_switch_byte,
+    [OP_JUMP]                = handler_jump,
+    [OP_JUMP_IF_FAIL]        = handler_jump_if_fail,
+    [OP_JUMP_IF_EOF]         = handler_jump_if_eof,
+
+    /* 0x30 - 0x3F: Mode operations */
+    [OP_PUSH_MODE]           = handler_push_mode,
+    [OP_POP_MODE]            = handler_pop_mode,
+
+    /* 0x40 - 0x5F: Token operations */
+    [OP_EMIT]                = handler_emit,
+    [OP_EMIT_SKIP]           = handler_emit_skip,
+    [OP_EMIT_ERROR]          = handler_emit,  /* Same as EMIT */
+    [OP_MARK]                = handler_mark,
+    [OP_EMIT_AND_JUMP]       = handler_emit_and_jump,
+    [OP_KEYWORD_LOOKUP]      = handler_keyword_lookup,
+    [OP_LITERAL_TRIE_RUN]    = handler_literal_trie_run,
+    [OP_SET_MATCH_ORDER]     = handler_set_match_order,
+    [OP_SET_MATCH_IP]        = handler_set_match_ip,
+    [OP_CLEAR_BEST]          = handler_clear_best,
+    [OP_UPDATE_BEST]         = handler_update_best,
+    [OP_RESET_POS]           = handler_reset_pos,
+    [OP_COMMIT_BEST]         = handler_commit_best,
+    [OP_SET_MATCH]           = handler_set_match,
+    [OP_LITERAL_TRIE_COMMIT] = handler_literal_trie_commit,
+    [OP_EMIT_SKIP_AND_JUMP]  = handler_emit_skip_and_jump,
+
+    /* OP_HALT (0xFF) is handled specially outside the table */
+
+    /* All other entries are NULL (unhandled opcodes) */
+};
+
+/*
+ * Execute a single opcode (for testing)
+ */
+int lkt_execute_opcode(
+    lkt_vm_t *vm,
+    lkt_compiled_t *prog,
+    uint8_t opcode,
+    uint32_t arg,
+    lkt_emit_result_t *emit_out
+) {
+    /* Handle OP_HALT specially (outside table range) */
+    if (opcode == OP_HALT) {
+        return VM_HALT;
+    }
+
+    if (opcode >= OP_COUNT) {
+        return VM_HALT;  /* Unknown opcode */
+    }
+
+    lkt_opcode_handler_t handler = lkt_opcode_handlers[opcode];
+    if (!handler) {
+        return VM_HALT;
+    }
+    return handler(vm, prog, arg, emit_out);
 }

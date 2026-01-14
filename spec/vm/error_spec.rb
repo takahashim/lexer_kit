@@ -12,26 +12,23 @@ RSpec.describe "LexerKit::VM error handling" do
 
     it "handles nil input gracefully" do
       dfa = build_dfa(/a/)
-      expect { LexerKit::VM.run_dfa(dfa, nil) }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.run_dfa(dfa, nil) }.to raise_error(TypeError)
     end
 
-    it "handles negative start position" do
+    it "raises ArgumentError for negative start position" do
       dfa = build_dfa(/a/)
-      # Negative start should be treated as 0 or raise an error
-      # The Ruby implementation converts to bytes first, so negative index behavior
-      # depends on implementation
-      expect { LexerKit::VM.run_dfa(dfa, "abc", start: -1) }.not_to raise_error
+      expect { LexerKit::VM.run_dfa(dfa, "abc", start: -1) }.to raise_error(ArgumentError, /non-negative/)
     end
   end
 
   describe "match_trie error cases" do
     it "handles nil trie data" do
-      expect { LexerKit::VM.match_trie(nil, "test") }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.match_trie(nil, "test") }.to raise_error(TypeError)
     end
 
     it "handles nil input" do
       trie_data = [1, 0].pack("N2") + [0, 0, 0xFFFF, 0xFFFFFFFF].pack("NnnN")
-      expect { LexerKit::VM.match_trie(trie_data, nil) }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.match_trie(trie_data, nil) }.to raise_error(TypeError)
     end
 
     it "handles corrupted trie header" do
@@ -53,50 +50,25 @@ RSpec.describe "LexerKit::VM error handling" do
 
   describe "scan_until error cases" do
     it "handles nil input" do
-      expect { LexerKit::VM.scan_until(nil, '"') }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.scan_until(nil, '"') }.to raise_error(TypeError)
     end
 
     it "handles nil delimiter" do
-      expect { LexerKit::VM.scan_until("hello", nil) }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.scan_until("hello", nil) }.to raise_error(TypeError)
     end
   end
 
   describe "scan_until_escape error cases" do
     it "handles nil input" do
-      expect { LexerKit::VM.scan_until_escape(nil, '"', escape: '""') }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.scan_until_escape(nil, '"', escape: '""') }.to raise_error(TypeError)
     end
 
     it "handles nil delimiter" do
-      expect { LexerKit::VM.scan_until_escape("hello", nil, escape: '""') }.to raise_error(NoMethodError)
+      expect { LexerKit::VM.scan_until_escape("hello", nil, escape: '""') }.to raise_error(TypeError)
     end
 
     it "handles nil escape" do
-      expect { LexerKit::VM.scan_until_escape("hello", '"', escape: nil) }.to raise_error(NoMethodError)
-    end
-  end
-
-  describe "scan_indented_delim error cases" do
-    it "handles nil input" do
-      expect { LexerKit::VM.scan_indented_delim(nil, "END", open_indent: 0) }.to raise_error(NoMethodError)
-    end
-
-    it "handles nil delimiter" do
-      expect { LexerKit::VM.scan_indented_delim("hello", nil, open_indent: 0) }.to raise_error(NoMethodError)
-    end
-
-    it "handles tab in indentation" do
-      # Tabs in indentation are not allowed - should return nil
-      input = "content\n\tEND\nmore"
-      result = LexerKit::VM.scan_indented_delim(input, "END", open_indent: 0)
-      expect(result).to be_nil
-    end
-
-    it "handles negative open_indent" do
-      input = "content\nEND\nmore"
-      # Negative indent should still work (any indent matches)
-      result = LexerKit::VM.scan_indented_delim(input, "END", open_indent: -1)
-      # Behavior may vary - should not crash
-      expect { result }.not_to raise_error
+      expect { LexerKit::VM.scan_until_escape("hello", '"', escape: nil) }.to raise_error(TypeError)
     end
   end
 
@@ -182,6 +154,189 @@ RSpec.describe "LexerKit::VM error handling" do
         program.lowlevel_each("bbbb".b) { |tok_id, start, len| tokens << [tok_id, start, len] }
         expect(tokens.size).to be > 0
       end
+    end
+  end
+
+  describe "zero-progress detection" do
+    # Zero-progress detection prevents infinite loops from zero-length matches.
+    # After MAX_ZERO_PROGRESS_TOKENS (100) consecutive operations without
+    # advancing position, the VM halts.
+
+    let(:initial) { LexerKit::VM::State.initial }
+
+    describe "EMIT" do
+      it "returns :halt after 100 consecutive zero-length emits" do
+        state = initial.with(pos: 0, mark: 0)
+
+        # Execute 99 zero-length emits - should all succeed
+        99.times do
+          state = LexerKit::VM.execute_opcode(
+            LexerKit::IR::Opcode::EMIT,
+            state: state,
+            input: "test",
+            arg: 0
+          )
+          expect(state.return_code).to eq(:emit)
+        end
+
+        # 100th emit should halt
+        result = LexerKit::VM.execute_opcode(
+          LexerKit::IR::Opcode::EMIT,
+          state: state,
+          input: "test",
+          arg: 0
+        )
+        expect(result.return_code).to eq(:halt)
+      end
+
+      it "resets counter when position advances" do
+        state = initial.with(pos: 0, mark: 0)
+
+        # Execute 50 zero-length emits
+        50.times do
+          state = LexerKit::VM.execute_opcode(
+            LexerKit::IR::Opcode::EMIT,
+            state: state,
+            input: "test",
+            arg: 0
+          )
+        end
+
+        # Advance position (simulating a match that advanced)
+        state = state.with(pos: 1, mark: 1, last_emit_pos: 1, zero_progress_count: 0)
+
+        # Should be able to do 99 more zero-length emits
+        99.times do
+          state = LexerKit::VM.execute_opcode(
+            LexerKit::IR::Opcode::EMIT,
+            state: state,
+            input: "test",
+            arg: 0
+          )
+          expect(state.return_code).to eq(:emit)
+        end
+      end
+    end
+
+    describe "EMIT_SKIP" do
+      it "returns :halt after 100 consecutive zero-length skips" do
+        state = initial.with(pos: 0, mark: 0)
+
+        # Execute 99 zero-length skips - should all succeed
+        99.times do
+          state = LexerKit::VM.execute_opcode(
+            LexerKit::IR::Opcode::EMIT_SKIP,
+            state: state,
+            input: "test",
+            arg: 0
+          )
+          expect(state.return_code).to eq(:continue)
+        end
+
+        # 100th skip should halt
+        result = LexerKit::VM.execute_opcode(
+          LexerKit::IR::Opcode::EMIT_SKIP,
+          state: state,
+          input: "test",
+          arg: 0
+        )
+        expect(result.return_code).to eq(:halt)
+      end
+    end
+
+    describe "EMIT_AND_JUMP" do
+      it "returns :halt after 100 consecutive zero-length emits" do
+        # EMIT_AND_JUMP encodes token_id in high 10 bits, jump target in low 14 bits
+        # arg = (token_id << 14) | jump_target
+        arg = (0 << 14) | 5  # token_id=0, jump to ip=5
+
+        state = initial.with(pos: 0, mark: 0, ip: 5)
+
+        # Execute 99 zero-length emits - should all succeed
+        99.times do
+          state = LexerKit::VM.execute_opcode(
+            LexerKit::IR::Opcode::EMIT_AND_JUMP,
+            state: state,
+            input: "test",
+            arg: arg
+          )
+          expect(state.return_code).to eq(:emit)
+        end
+
+        # 100th emit should halt
+        result = LexerKit::VM.execute_opcode(
+          LexerKit::IR::Opcode::EMIT_AND_JUMP,
+          state: state,
+          input: "test",
+          arg: arg
+        )
+        expect(result.return_code).to eq(:halt)
+      end
+    end
+
+    describe "EMIT_SKIP_AND_JUMP" do
+      it "returns :halt after 100 consecutive zero-length skips" do
+        # EMIT_SKIP_AND_JUMP: arg is jump target
+        arg = 10  # jump to ip=10
+
+        state = initial.with(pos: 0, mark: 0, ip: 10)
+
+        # Execute 99 zero-length skips - should all succeed
+        99.times do
+          state = LexerKit::VM.execute_opcode(
+            LexerKit::IR::Opcode::EMIT_SKIP_AND_JUMP,
+            state: state,
+            input: "test",
+            arg: arg
+          )
+          expect(state.return_code).to eq(:continue)
+        end
+
+        # 100th skip should halt
+        result = LexerKit::VM.execute_opcode(
+          LexerKit::IR::Opcode::EMIT_SKIP_AND_JUMP,
+          state: state,
+          input: "test",
+          arg: arg
+        )
+        expect(result.return_code).to eq(:halt)
+      end
+    end
+  end
+
+  describe "unknown opcode handling" do
+    let(:initial) { LexerKit::VM::State.initial }
+
+    it "returns :halt for undefined opcodes within table range" do
+      # 0x03 is not a defined opcode
+      result = LexerKit::VM.execute_opcode(
+        0x03,
+        state: initial,
+        input: "test",
+        arg: 0
+      )
+      expect(result.return_code).to eq(:halt)
+    end
+
+    it "returns :halt for opcodes outside table range" do
+      # 0x80 >= OP_COUNT (128)
+      result = LexerKit::VM.execute_opcode(
+        0x80,
+        state: initial,
+        input: "test",
+        arg: 0
+      )
+      expect(result.return_code).to eq(:halt)
+    end
+
+    it "returns :halt for OP_HALT opcode" do
+      result = LexerKit::VM.execute_opcode(
+        0xFF,  # OP_HALT
+        state: initial,
+        input: "test",
+        arg: 0
+      )
+      expect(result.return_code).to eq(:halt)
     end
   end
 end

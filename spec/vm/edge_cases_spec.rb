@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../lib/lexer_kit"
+require_relative "../support/trie_builder"
 
 RSpec.describe "LexerKit::VM edge cases" do
   describe "run_dfa edge cases" do
@@ -15,13 +16,18 @@ RSpec.describe "LexerKit::VM edge cases" do
       expect(LexerKit::VM.run_dfa(dfa, "b")).to be_nil
     end
 
-    it "handles empty input" do
+    it "returns 0 for zero-length match on empty input" do
       dfa = build_dfa(/a*/)
-      # Empty input with a* pattern - what does DFA do?
-      # a* can match zero characters, but only if start state is accepting
+      # a* can match zero characters - returns 0 for zero-length match
       result = LexerKit::VM.run_dfa(dfa, "")
-      # Empty string: DFA starts at state 1, may or may not be accepting
-      expect(result).to satisfy { |v| v.nil? || v == 0 }
+      expect(result).to eq(0)
+    end
+
+    it "returns nil for no match on empty input" do
+      dfa = build_dfa(/a+/)
+      # a+ requires at least one character - returns nil for no match
+      result = LexerKit::VM.run_dfa(dfa, "")
+      expect(result).to be_nil
     end
 
     it "handles start position at end of input" do
@@ -55,48 +61,7 @@ RSpec.describe "LexerKit::VM edge cases" do
 
   describe "match_trie edge cases" do
     def build_trie(literals)
-      nodes = [{ edges: [], order: 0xFFFF, action: 0xFFFFFFFF }]
-      literals.each_with_index do |(literal, action_ip), order|
-        node_idx = 0
-        literal.each_byte.with_index do |byte, i|
-          existing_edge = nodes[node_idx][:edges].find { |e| e[:byte] == byte }
-          if existing_edge
-            node_idx = existing_edge[:child]
-          else
-            child_idx = nodes.size
-            nodes << { edges: [], order: 0xFFFF, action: 0xFFFFFFFF }
-            nodes[node_idx][:edges] << { byte: byte, child: child_idx }
-            node_idx = child_idx
-          end
-          if i == literal.bytesize - 1
-            nodes[node_idx][:order] = order
-            nodes[node_idx][:action] = action_ip
-          end
-        end
-      end
-
-      edge_offset = 0
-      serialized_nodes = nodes.map do |node|
-        result = {
-          edge_start: edge_offset,
-          edge_len: node[:edges].size,
-          order: node[:order],
-          action: node[:action]
-        }
-        edge_offset += node[:edges].size
-        result
-      end
-      serialized_edges = nodes.flat_map { |n| n[:edges] }
-
-      data = [nodes.size, serialized_edges.size].pack("N2")
-      serialized_nodes.each do |n|
-        data << [n[:edge_start], n[:edge_len], n[:order], n[:action]].pack("NnnN")
-      end
-      serialized_edges.each do |e|
-        data << [e[:byte]].pack("C")
-        data << [e[:child]].pack("N")
-      end
-      data
+      LexerKit::TestSupport::TrieBuilder.build(literals)
     end
 
     it "handles empty input" do

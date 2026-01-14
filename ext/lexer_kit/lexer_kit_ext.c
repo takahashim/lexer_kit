@@ -365,38 +365,64 @@ static VALUE load_from_ruby_internal(VALUE arg) {
 
 static VALUE mVM;
 
-/* VM.run_dfa(dfa_table, input, start) -> Integer or nil */
-static VALUE rb_vm_run_dfa(VALUE self, VALUE rb_dfa, VALUE rb_input, VALUE rb_start) {
-    /* Extract DFA table attributes */
-    VALUE rb_state_count = rb_funcall(rb_dfa, rb_intern("state_count"), 0);
-    VALUE rb_class_count = rb_funcall(rb_dfa, rb_intern("class_count"), 0);
-    VALUE rb_byte_class = rb_funcall(rb_dfa, rb_intern("byte_class"), 0);
-    VALUE rb_transitions = rb_funcall(rb_dfa, rb_intern("transitions"), 0);
-    VALUE rb_accept_states = rb_funcall(rb_dfa, rb_intern("accept_states"), 0);
+/* Context for rb_vm_run_dfa with rb_protect */
+typedef struct {
+    VALUE rb_dfa;
+    VALUE rb_input;
+    VALUE rb_start;
+    uint16_t *transitions;
+    uint16_t *accept_tokens;
+    uint16_t state_count;
+    uint16_t class_count;
+    uint8_t byte_class[256];
+    size_t trans_size;
+    const uint8_t *input;
+    size_t input_len;
+    size_t start;
+    ssize_t match_len;
+} run_dfa_context_t;
 
-    uint16_t state_count = (uint16_t)NUM2INT(rb_state_count);
-    uint16_t class_count = (uint16_t)NUM2INT(rb_class_count);
+/* Internal function - may raise exceptions */
+static VALUE run_dfa_internal(VALUE arg) {
+    run_dfa_context_t *ctx = (run_dfa_context_t *)arg;
+
+    /* Check for negative start */
+    if (rb_respond_to(ctx->rb_start, rb_intern("negative?"))) {
+        VALUE is_neg = rb_funcall(ctx->rb_start, rb_intern("negative?"), 0);
+        if (RTEST(is_neg)) {
+            rb_raise(rb_eArgError, "start must be non-negative");
+        }
+    }
+
+    /* Extract DFA table attributes */
+    VALUE rb_state_count = rb_funcall(ctx->rb_dfa, rb_intern("state_count"), 0);
+    VALUE rb_class_count = rb_funcall(ctx->rb_dfa, rb_intern("class_count"), 0);
+    VALUE rb_byte_class = rb_funcall(ctx->rb_dfa, rb_intern("byte_class"), 0);
+    VALUE rb_transitions = rb_funcall(ctx->rb_dfa, rb_intern("transitions"), 0);
+    VALUE rb_accept_states = rb_funcall(ctx->rb_dfa, rb_intern("accept_states"), 0);
+
+    ctx->state_count = (uint16_t)NUM2INT(rb_state_count);
+    ctx->class_count = (uint16_t)NUM2INT(rb_class_count);
 
     /* Convert byte_class array to C array */
     Check_Type(rb_byte_class, T_ARRAY);
-    uint8_t byte_class[256];
     for (int i = 0; i < 256; i++) {
-        byte_class[i] = (uint8_t)NUM2INT(rb_ary_entry(rb_byte_class, i));
+        ctx->byte_class[i] = (uint8_t)NUM2INT(rb_ary_entry(rb_byte_class, i));
     }
 
-    /* Convert transitions array to C array */
+    /* Allocate and convert transitions array */
     Check_Type(rb_transitions, T_ARRAY);
-    size_t trans_size = (size_t)state_count * class_count;
-    uint16_t *transitions = ALLOC_N(uint16_t, trans_size > 0 ? trans_size : 1);
-    for (size_t i = 0; i < trans_size; i++) {
-        transitions[i] = (uint16_t)NUM2INT(rb_ary_entry(rb_transitions, (long)i));
+    ctx->trans_size = (size_t)ctx->state_count * ctx->class_count;
+    ctx->transitions = ALLOC_N(uint16_t, ctx->trans_size > 0 ? ctx->trans_size : 1);
+    for (size_t i = 0; i < ctx->trans_size; i++) {
+        ctx->transitions[i] = (uint16_t)NUM2INT(rb_ary_entry(rb_transitions, (long)i));
     }
 
-    /* Convert accept_states hash to dense array */
+    /* Allocate and convert accept_states hash to dense array */
     Check_Type(rb_accept_states, T_HASH);
-    uint16_t *accept_tokens = ALLOC_N(uint16_t, state_count > 0 ? state_count : 1);
-    for (uint16_t i = 0; i < state_count; i++) {
-        accept_tokens[i] = DFA_NO_ACCEPT;
+    ctx->accept_tokens = ALLOC_N(uint16_t, ctx->state_count > 0 ? ctx->state_count : 1);
+    for (uint16_t i = 0; i < ctx->state_count; i++) {
+        ctx->accept_tokens[i] = DFA_NO_ACCEPT;
     }
     VALUE rb_keys = rb_funcall(rb_accept_states, rb_intern("keys"), 0);
     long keys_len = RARRAY_LEN(rb_keys);
@@ -404,33 +430,58 @@ static VALUE rb_vm_run_dfa(VALUE self, VALUE rb_dfa, VALUE rb_input, VALUE rb_st
         VALUE rb_key = rb_ary_entry(rb_keys, i);
         VALUE rb_val = rb_hash_aref(rb_accept_states, rb_key);
         uint16_t state = (uint16_t)NUM2INT(rb_key);
-        if (state < state_count) {
-            accept_tokens[state] = (uint16_t)NUM2INT(rb_val);
+        if (state < ctx->state_count) {
+            ctx->accept_tokens[state] = (uint16_t)NUM2INT(rb_val);
         }
     }
 
     /* Get input and start */
-    StringValue(rb_input);
-    const uint8_t *input = (const uint8_t *)RSTRING_PTR(rb_input);
-    size_t input_len = (size_t)RSTRING_LEN(rb_input);
-    size_t start = NUM2SIZET(rb_start);
+    StringValue(ctx->rb_input);
+    ctx->input = (const uint8_t *)RSTRING_PTR(ctx->rb_input);
+    ctx->input_len = (size_t)RSTRING_LEN(ctx->rb_input);
+    ctx->start = NUM2SIZET(ctx->rb_start);
 
-    if (start >= input_len) {
-        xfree(transitions);
-        xfree(accept_tokens);
+    return Qnil;
+}
+
+/* VM.run_dfa(dfa_table, input, start) -> Integer or nil */
+static VALUE rb_vm_run_dfa(VALUE self, VALUE rb_dfa, VALUE rb_input, VALUE rb_start) {
+    run_dfa_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.rb_dfa = rb_dfa;
+    ctx.rb_input = rb_input;
+    ctx.rb_start = rb_start;
+
+    /* Execute with exception protection */
+    int state = 0;
+    rb_protect(run_dfa_internal, (VALUE)&ctx, &state);
+
+    if (state != 0) {
+        /* Exception occurred - free allocated memory */
+        if (ctx.transitions) xfree(ctx.transitions);
+        if (ctx.accept_tokens) xfree(ctx.accept_tokens);
+        rb_jump_tag(state);
+    }
+
+    /* Check bounds */
+    if (ctx.start > ctx.input_len) {
+        xfree(ctx.transitions);
+        xfree(ctx.accept_tokens);
         return Qnil;
     }
 
     /* Run DFA */
-    size_t match_len = lkt_standalone_dfa_run(
-        state_count, class_count, byte_class, transitions, accept_tokens,
-        input + start, input_len - start
+    ssize_t match_len = lkt_standalone_dfa_run(
+        ctx.state_count, ctx.class_count, ctx.byte_class,
+        ctx.transitions, ctx.accept_tokens,
+        ctx.input + ctx.start, ctx.input_len - ctx.start
     );
 
-    xfree(transitions);
-    xfree(accept_tokens);
+    xfree(ctx.transitions);
+    xfree(ctx.accept_tokens);
 
-    return match_len > 0 ? SIZET2NUM(match_len) : Qnil;
+    /* -1 means no match, 0 means zero-length match */
+    return match_len < 0 ? Qnil : SIZET2NUM((size_t)match_len);
 }
 
 /* VM.match_trie(trie_data, input, start) -> Hash or nil */
@@ -528,6 +579,201 @@ static VALUE rb_vm_scan_until_escape(VALUE self, VALUE rb_input, VALUE rb_delim,
     return SIZET2NUM(start + result_pos);
 }
 
+/*
+ * VM Execute Opcode Support
+ *
+ * Provides ability to execute individual opcodes for testing.
+ * Uses table-driven dispatch via lkt_execute_opcode().
+ */
+
+/* Convert lkt_vm_t to Ruby Hash with emission info */
+static VALUE vm_state_to_hash_with_emission(lkt_vm_t *vm, int return_code,
+                                             lkt_emit_result_t *emit_result) {
+    VALUE h = rb_hash_new();
+    rb_hash_aset(h, ID2SYM(rb_intern("pos")), SIZET2NUM(vm->pos));
+    rb_hash_aset(h, ID2SYM(rb_intern("mark")), SIZET2NUM(vm->mark));
+    rb_hash_aset(h, ID2SYM(rb_intern("ip")), UINT2NUM(vm->ip));
+    rb_hash_aset(h, ID2SYM(rb_intern("mode")), UINT2NUM(vm->mode));
+    rb_hash_aset(h, ID2SYM(rb_intern("mode_sp")), UINT2NUM(vm->mode_sp));
+    rb_hash_aset(h, ID2SYM(rb_intern("failed")), vm->failed ? Qtrue : Qfalse);
+    rb_hash_aset(h, ID2SYM(rb_intern("last_match_len")), SIZET2NUM(vm->last_match_len));
+    rb_hash_aset(h, ID2SYM(rb_intern("last_match_order")), UINT2NUM(vm->last_match_order));
+    rb_hash_aset(h, ID2SYM(rb_intern("last_match_ip")), UINT2NUM(vm->last_match_ip));
+    rb_hash_aset(h, ID2SYM(rb_intern("best_match_len")), SIZET2NUM(vm->best_match_len));
+    rb_hash_aset(h, ID2SYM(rb_intern("best_match_order")), UINT2NUM(vm->best_match_order));
+    rb_hash_aset(h, ID2SYM(rb_intern("best_match_ip")), UINT2NUM(vm->best_match_ip));
+    rb_hash_aset(h, ID2SYM(rb_intern("pending_token_id")), UINT2NUM(vm->pending_token_id));
+    rb_hash_aset(h, ID2SYM(rb_intern("has_pending_token")), vm->has_pending_token ? Qtrue : Qfalse);
+
+    /* Zero-progress detection state */
+    rb_hash_aset(h, ID2SYM(rb_intern("last_emit_pos")), SIZET2NUM(vm->last_emit_pos));
+    rb_hash_aset(h, ID2SYM(rb_intern("zero_progress_count")), UINT2NUM(vm->zero_progress_count));
+
+    /* Mode stack as array */
+    VALUE mode_stack = rb_ary_new_capa(MAX_MODE_STACK);
+    for (int i = 0; i < MAX_MODE_STACK; i++) {
+        rb_ary_push(mode_stack, UINT2NUM(vm->mode_stack[i]));
+    }
+    rb_hash_aset(h, ID2SYM(rb_intern("mode_stack")), mode_stack);
+
+    /* Emission info */
+    if (return_code == VM_EMIT && emit_result) {
+        rb_hash_aset(h, ID2SYM(rb_intern("emitted_token_id")), UINT2NUM(emit_result->token_id));
+        rb_hash_aset(h, ID2SYM(rb_intern("emitted_start")), SIZET2NUM(emit_result->start));
+        rb_hash_aset(h, ID2SYM(rb_intern("emitted_length")), SIZET2NUM(emit_result->length));
+    } else {
+        rb_hash_aset(h, ID2SYM(rb_intern("emitted_token_id")), Qnil);
+        rb_hash_aset(h, ID2SYM(rb_intern("emitted_start")), Qnil);
+        rb_hash_aset(h, ID2SYM(rb_intern("emitted_length")), Qnil);
+    }
+
+    /* Return code */
+    VALUE rc_sym;
+    switch (return_code) {
+        case VM_EMIT: rc_sym = ID2SYM(rb_intern("emit")); break;
+        case VM_HALT: rc_sym = ID2SYM(rb_intern("halt")); break;
+        default:      rc_sym = ID2SYM(rb_intern("continue")); break;
+    }
+    rb_hash_aset(h, ID2SYM(rb_intern("return_code")), rc_sym);
+
+    return h;
+}
+
+/* Restore lkt_vm_t from Ruby Hash */
+static void hash_to_vm_state(VALUE h, lkt_vm_t *vm) {
+    VALUE v;
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("pos")));
+    if (!NIL_P(v)) vm->pos = NUM2SIZET(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("mark")));
+    if (!NIL_P(v)) vm->mark = NUM2SIZET(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("ip")));
+    if (!NIL_P(v)) vm->ip = NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("mode")));
+    if (!NIL_P(v)) vm->mode = (uint16_t)NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("mode_sp")));
+    if (!NIL_P(v)) vm->mode_sp = (uint16_t)NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("failed")));
+    if (!NIL_P(v)) vm->failed = RTEST(v) ? 1 : 0;
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("last_match_len")));
+    if (!NIL_P(v)) vm->last_match_len = NUM2SIZET(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("last_match_order")));
+    if (!NIL_P(v)) vm->last_match_order = (uint16_t)NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("last_match_ip")));
+    if (!NIL_P(v)) vm->last_match_ip = NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("best_match_len")));
+    if (!NIL_P(v)) vm->best_match_len = NUM2SIZET(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("best_match_order")));
+    if (!NIL_P(v)) vm->best_match_order = (uint16_t)NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("best_match_ip")));
+    if (!NIL_P(v)) vm->best_match_ip = NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("pending_token_id")));
+    if (!NIL_P(v)) vm->pending_token_id = (uint16_t)NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("has_pending_token")));
+    if (!NIL_P(v)) vm->has_pending_token = RTEST(v) ? 1 : 0;
+
+    /* Zero-progress detection state */
+    v = rb_hash_aref(h, ID2SYM(rb_intern("last_emit_pos")));
+    if (!NIL_P(v)) vm->last_emit_pos = NUM2SIZET(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("zero_progress_count")));
+    if (!NIL_P(v)) vm->zero_progress_count = (uint16_t)NUM2UINT(v);
+
+    v = rb_hash_aref(h, ID2SYM(rb_intern("mode_stack")));
+    if (!NIL_P(v) && RB_TYPE_P(v, T_ARRAY)) {
+        long len = RARRAY_LEN(v);
+        if (len > MAX_MODE_STACK) len = MAX_MODE_STACK;
+        for (long i = 0; i < len; i++) {
+            vm->mode_stack[i] = (uint16_t)NUM2UINT(rb_ary_entry(v, i));
+        }
+    }
+}
+
+/* Extract lkt_compiled_t* from Ruby CompiledProgram object */
+static lkt_compiled_t* get_program_ptr(VALUE rb_program) {
+    if (NIL_P(rb_program)) return NULL;
+
+    /* Get __lkt__ instance variable which holds TypedData (same as id_native_handle) */
+    VALUE handle = rb_ivar_get(rb_program, id_native_handle);
+    if (NIL_P(handle)) return NULL;
+
+    lkt_compiled_t *prog;
+    TypedData_Get_Struct(handle, lkt_compiled_t, &lkt_compiled_type, prog);
+    return prog;
+}
+
+/* VM.execute_opcode(opcode, state_hash, input, arg, program) -> Hash */
+static VALUE rb_vm_execute_opcode(VALUE self, VALUE rb_opcode, VALUE state_hash,
+                                   VALUE rb_input, VALUE rb_arg, VALUE rb_program) {
+    (void)self;
+    Check_Type(state_hash, T_HASH);
+    StringValue(rb_input);
+
+    lkt_vm_t vm;
+    memset(&vm, 0, sizeof(lkt_vm_t));
+    hash_to_vm_state(state_hash, &vm);
+
+    /* Set input */
+    vm.bytes = (const uint8_t *)RSTRING_PTR(rb_input);
+    vm.len = (size_t)RSTRING_LEN(rb_input);
+
+    /* Get opcode as integer */
+    int opcode = NUM2INT(rb_opcode);
+    if (opcode < 0 || opcode > 255) {
+        rb_raise(rb_eArgError, "Opcode must be in range 0-255, got %d", opcode);
+    }
+
+    uint32_t arg = NIL_P(rb_arg) ? 0 : NUM2UINT(rb_arg);
+
+    /* Get program if provided */
+    lkt_compiled_t *prog = get_program_ptr(rb_program);
+    vm.prog = prog;
+
+    /* Check if opcode requires a program */
+    int requires_program = 0;
+    switch (opcode) {
+        case OP_DFA_RUN:
+        case OP_DFA_RUN_IF_MATCH:
+        case OP_SCAN_UNTIL:
+        case OP_SCAN_INDENTED_DELIM:
+        case OP_MATCH_LITERAL:
+        case OP_SCAN_UNTIL_ESCAPE:
+        case OP_MATCH_LITERAL_OR_JUMP:
+        case OP_SWITCH_BYTE:
+        case OP_KEYWORD_LOOKUP:
+        case OP_LITERAL_TRIE_RUN:
+        case OP_LITERAL_TRIE_COMMIT:
+            requires_program = 1;
+            break;
+        default:
+            break;
+    }
+
+    if (requires_program && !prog) {
+        rb_raise(rb_eArgError, "Opcode 0x%02X requires a compiled program with load_native!",
+                 (unsigned int)opcode);
+    }
+
+    /* Execute via table-driven dispatch */
+    lkt_emit_result_t emit_result = {0, 0, 0};
+    int return_code = lkt_execute_opcode(&vm, prog, (uint8_t)opcode, arg, &emit_result);
+
+    return vm_state_to_hash_with_emission(&vm, return_code, &emit_result);
+}
+
 /* VM.keyword_lookup(keyword_table, matched_str) -> Integer */
 static VALUE rb_vm_keyword_lookup(VALUE self, VALUE rb_table, VALUE rb_str) {
     VALUE rb_base_token_id = rb_funcall(rb_table, rb_intern("base_token_id"), 0);
@@ -608,6 +854,9 @@ void Init_lexer_kit_ext(void) {
     rb_define_module_function(mVM, "native_scan_until", rb_vm_scan_until, 3);
     rb_define_module_function(mVM, "native_scan_until_escape", rb_vm_scan_until_escape, 4);
     rb_define_module_function(mVM, "native_keyword_lookup", rb_vm_keyword_lookup, 2);
+
+    /* VM opcode testing support (always available with table-driven dispatch) */
+    rb_define_module_function(mVM, "native_execute_opcode", rb_vm_execute_opcode, 5);
 
     /* Initialize LexStreamNative */
     Init_lex_stream(mLexerKit);

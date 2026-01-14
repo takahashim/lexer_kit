@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../lib/lexer_kit"
+require_relative "../support/trie_builder"
 
 RSpec.describe LexerKit::VM do
   describe ".run_dfa" do
@@ -65,63 +66,7 @@ RSpec.describe LexerKit::VM do
 
   describe ".match_trie" do
     def build_trie(literals)
-      # Build a simple trie structure for testing
-      # Format: [4B node_count][4B edge_count][nodes...][edges...]
-      # Node: [4B edge_start][2B edge_len][2B order][4B action]
-      # Edge: [1B byte][4B child_idx]
-
-      nodes = [{ edges: [], order: 0xFFFF, action: 0xFFFFFFFF }] # root
-      edges = []
-
-      literals.each_with_index do |(literal, action_ip), order|
-        node_idx = 0
-        literal.each_byte.with_index do |byte, i|
-          # Find existing edge
-          existing_edge = nodes[node_idx][:edges].find { |e| e[:byte] == byte }
-          if existing_edge
-            node_idx = existing_edge[:child]
-          else
-            # Create new node
-            child_idx = nodes.size
-            nodes << { edges: [], order: 0xFFFF, action: 0xFFFFFFFF }
-            nodes[node_idx][:edges] << { byte: byte, child: child_idx }
-            node_idx = child_idx
-          end
-
-          # Mark accepting state at end of literal
-          if i == literal.bytesize - 1
-            nodes[node_idx][:order] = order
-            nodes[node_idx][:action] = action_ip
-          end
-        end
-      end
-
-      # Serialize
-      edge_offset = 0
-      serialized_nodes = nodes.map do |node|
-        result = {
-          edge_start: edge_offset,
-          edge_len: node[:edges].size,
-          order: node[:order],
-          action: node[:action]
-        }
-        edge_offset += node[:edges].size
-        result
-      end
-
-      serialized_edges = nodes.flat_map { |n| n[:edges] }
-
-      # Pack binary data
-      data = [nodes.size, serialized_edges.size].pack("N2")
-      serialized_nodes.each do |n|
-        data << [n[:edge_start], n[:edge_len], n[:order], n[:action]].pack("NnnN")
-      end
-      serialized_edges.each do |e|
-        data << [e[:byte]].pack("C")
-        data << [e[:child]].pack("N")
-      end
-
-      data
+      LexerKit::TestSupport::TrieBuilder.build(literals)
     end
 
     it "matches single literal" do

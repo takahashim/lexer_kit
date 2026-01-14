@@ -4,6 +4,7 @@
 #include <ruby.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/types.h>  /* for ssize_t */
 
 /* Opcode definitions - must match lib/lexer_kit/ir/opcode.rb */
 /* DFA operations */
@@ -53,7 +54,7 @@
 /* EMIT_SKIP_AND_JUMP: arg = jump_target (24 bits) */
 #define OP_EMIT_SKIP_AND_JUMP 0x4F  /* Combined EMIT_SKIP + JUMP */
 
-/* Special */
+/* Special (outside handler table range for backward compatibility) */
 #define OP_HALT            0xFF
 
 /* DFA special values */
@@ -70,6 +71,25 @@
 #define VM_CONTINUE  0
 #define VM_EMIT      1
 #define VM_HALT     -1
+
+/* Forward declarations for handler types */
+struct lkt_vm;
+struct lkt_compiled;
+
+/* Emit result structure (filled by emit handlers) */
+typedef struct {
+    uint16_t token_id;
+    size_t start;
+    size_t length;
+} lkt_emit_result_t;
+
+/* Unified opcode handler function type */
+typedef int (*lkt_opcode_handler_t)(
+    struct lkt_vm *vm,
+    struct lkt_compiled *prog,
+    uint32_t arg,
+    lkt_emit_result_t *emit_out  /* NULL for non-emit opcodes */
+);
 
 /* Instruction: 4 bytes packed */
 typedef struct {
@@ -123,7 +143,7 @@ typedef struct {
 } lkt_mode_t;
 
 /* Compiled program */
-typedef struct {
+typedef struct lkt_compiled {
     uint32_t instr_count;
     lkt_instruction_t *instructions;
 
@@ -145,7 +165,7 @@ typedef struct {
 } lkt_compiled_t;
 
 /* VM execution state */
-typedef struct {
+typedef struct lkt_vm {
     lkt_compiled_t *prog;
     const uint8_t *bytes;
     size_t len;
@@ -164,7 +184,13 @@ typedef struct {
     int failed;         /* last match failed */
     uint16_t pending_token_id; /* keyword lookup result */
     int has_pending_token;     /* whether pending_token_id is valid */
+    /* Zero-progress detection for infinite loop prevention */
+    size_t last_emit_pos;      /* position at last emit */
+    uint16_t zero_progress_count; /* consecutive emits without position advance */
 } lkt_vm_t;
+
+/* Maximum consecutive zero-length tokens before halting */
+#define MAX_ZERO_PROGRESS_TOKENS 100
 
 /* Function declarations */
 void Init_lexer_kit_ext(void);
@@ -200,8 +226,9 @@ extern const rb_data_type_t lkt_compiled_type;
  * These are wrappers around internal functions for testing.
  */
 
-/* Run DFA on input, returns match length or 0 */
-size_t lkt_standalone_dfa_run(
+/* Run DFA on input, returns match length or -1 if no match.
+ * Returns 0 for zero-length matches (e.g., a* matching empty string). */
+ssize_t lkt_standalone_dfa_run(
     uint16_t state_count,
     uint16_t class_count,
     const uint8_t *byte_class,
@@ -239,6 +266,41 @@ int lkt_standalone_scan_until_escape(
     const uint8_t *escape,
     size_t escape_len,
     size_t *result_pos
+);
+
+/*
+ * Opcode handler table (table-driven dispatch)
+ *
+ * Each handler has the unified signature:
+ *   int handler(lkt_vm_t *vm, lkt_compiled_t *prog, uint32_t arg, lkt_emit_result_t *emit_out)
+ *
+ * The table allows both:
+ * - Main VM loop dispatch (via function pointers)
+ * - Direct opcode testing (via lkt_execute_opcode)
+ */
+
+/* Number of opcodes (0x00 - 0x7F) */
+#define OP_COUNT 128
+
+/* Opcode handler table - defined in lexer_kit_vm.c */
+extern const lkt_opcode_handler_t lkt_opcode_handlers[OP_COUNT];
+
+/*
+ * Execute a single opcode (for testing)
+ *
+ * @param vm       VM state
+ * @param prog     Compiled program (can be NULL for some opcodes)
+ * @param opcode   Opcode to execute
+ * @param arg      Opcode argument
+ * @param emit_out Output for emit operations (can be NULL)
+ * @return VM_CONTINUE, VM_EMIT, or VM_HALT
+ */
+int lkt_execute_opcode(
+    lkt_vm_t *vm,
+    lkt_compiled_t *prog,
+    uint8_t opcode,
+    uint32_t arg,
+    lkt_emit_result_t *emit_out
 );
 
 #endif /* LEXER_KIT_EXT_H */
