@@ -24,6 +24,7 @@ module LexerKit
 
       # Include AST types from RegexAST module
       include RegexAST
+      include CaseFolding
 
       def initialize(source, case_insensitive: false)
         @source = source.is_a?(Regexp) ? source.source : source
@@ -184,56 +185,29 @@ module LexerKit
         negated = peek == "^"
         advance if negated
 
-        byte_ranges = []
-        codepoint_ranges = []
+        collector = CharClassCollector.new(case_insensitive: @case_insensitive)
 
         while peek && peek != "]"
           start_item = parse_char_class_item
 
-          if peek == "-" && @source[@pos + 1] != "]"
+          if range_follows?
             advance # skip -
             end_item = parse_char_class_item
-
-            if start_item[:type] != end_item[:type]
-              error("mixed byte and multibyte range in char class")
-            end
-
-            if start_item[:type] == :byte
-              case_fold_range(start_item[:value], end_item[:value]).each do |r|
-                byte_ranges << r
-              end
-            else
-              start_cp = start_item[:value]
-              end_cp = end_item[:value]
-              error("invalid multibyte range") if start_cp > end_cp
-              codepoint_ranges << [start_cp, end_cp]
-            end
-          elsif start_item[:type] == :byte
-            case_fold_byte(start_item[:value]).each { |fb| byte_ranges << [fb, fb] }
+            collector.add_range(start_item, end_item)
           else
-            codepoint_ranges << [start_item[:value], start_item[:value]]
+            collector.add_item(start_item)
           end
         end
 
         expect("]")
         meta = meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos])
+        collector.to_ast(negated: negated, meta: meta)
+      rescue ArgumentError => e
+        error(e.message)
+      end
 
-        if negated && codepoint_ranges.any?
-          error("negated char class with multibyte is not supported")
-        end
-
-        ascii_ast = nil
-        ascii_ast = CharClass.new(ranges: byte_ranges, negated: negated, meta: meta) if byte_ranges.any? || negated
-
-        if codepoint_ranges.any?
-          utf8_ast = Utf8Range.ast_for_ranges(codepoint_ranges)
-          utf8_ast = utf8_ast.with(meta: meta) if utf8_ast.respond_to?(:with)
-          return utf8_ast unless ascii_ast
-
-          return Alternation.new(children: [ascii_ast, utf8_ast], meta: meta)
-        end
-
-        ascii_ast || CharClass.new(ranges: [], negated: negated, meta: meta)
+      def range_follows?
+        peek == "-" && @source[@pos + 1] != "]"
       end
 
       def parse_char_class_item
@@ -384,22 +358,6 @@ module LexerKit
         @pos >= @source.length
       end
 
-      # Case folding helpers for ASCII letters
-      def ascii_letter?(byte)
-        byte.between?(0x41, 0x5A) || byte.between?(0x61, 0x7A)
-      end
-
-      def case_fold_byte(byte)
-        return [byte] unless @case_insensitive && ascii_letter?(byte)
-
-        # Return both upper and lower case
-        if byte.between?(0x41, 0x5A) # A-Z
-          [byte, byte + 32] # Add lowercase
-        else # a-z
-          [byte - 32, byte] # Add uppercase
-        end
-      end
-
       # Create a node that matches a byte with case folding
       def make_literal_node(byte, meta)
         if @case_insensitive && ascii_letter?(byte)
@@ -408,31 +366,6 @@ module LexerKit
         else
           Literal.new(byte: byte, meta: meta)
         end
-      end
-
-      # Expand a range for case-insensitive matching
-      def case_fold_range(from, to)
-        return [[from, to]] unless @case_insensitive
-
-        ranges = [[from, to]]
-
-        # Check if range overlaps with A-Z (0x41-0x5A)
-        if from <= 0x5A && to >= 0x41
-          upper_start = [from, 0x41].max
-          upper_end = [to, 0x5A].min
-          # Add corresponding lowercase range
-          ranges << [upper_start + 32, upper_end + 32]
-        end
-
-        # Check if range overlaps with a-z (0x61-0x7A)
-        if from <= 0x7A && to >= 0x61
-          lower_start = [from, 0x61].max
-          lower_end = [to, 0x7A].min
-          # Add corresponding uppercase range
-          ranges << [lower_start - 32, lower_end - 32]
-        end
-
-        ranges.uniq
       end
 
       def meta_for_span(start_pos, end_pos, literal_text: nil, codepoint: nil, bytes: nil)

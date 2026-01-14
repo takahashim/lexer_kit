@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
 require_relative "dfa/regex_ast"
-require_relative "dfa/regex_parser"
 require_relative "dfa/utf8_range"
+require_relative "dfa/case_folding"
+require_relative "dfa/char_class_collector"
+require_relative "dfa/regex_parser"
 require_relative "dfa/nfa"
 require_relative "dfa/dfa_minimizer"
 require_relative "dfa/byte_class_builder"
