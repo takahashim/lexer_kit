@@ -1223,3 +1223,102 @@ int lkt_lex_collect(
     *out_count = count;
     return 0;
 }
+
+/*
+ * Standalone VM helper functions (for LexerKit::VM module)
+ */
+
+size_t lkt_standalone_dfa_run(
+    uint16_t state_count,
+    uint16_t class_count,
+    const uint8_t *byte_class,
+    const uint16_t *transitions,
+    const uint16_t *accept_tokens,
+    const uint8_t *input,
+    size_t input_len
+) {
+    uint16_t state = 1; /* Start state (0 is dead state) */
+    uint16_t last_accept_token = DFA_NO_ACCEPT;
+    size_t last_accept_pos = 0;
+
+    if (state_count == 0 || class_count == 0) return 0;
+    if (!byte_class || !transitions || !accept_tokens) return 0;
+
+    for (size_t i = 0; i < input_len && state != DFA_DEAD_STATE; i++) {
+        if (state >= state_count) return 0;
+
+        uint8_t byte = input[i];
+        uint8_t cls = byte_class[byte];
+        state = transitions[state * class_count + cls];
+
+        if (state == DFA_DEAD_STATE || state >= state_count) break;
+
+        uint16_t token = accept_tokens[state];
+        if (token != DFA_NO_ACCEPT) {
+            last_accept_token = token;
+            last_accept_pos = i + 1;
+        }
+    }
+
+    return last_accept_pos;
+}
+
+int lkt_standalone_trie_run(
+    const uint8_t *trie_data,
+    size_t trie_len,
+    const uint8_t *input,
+    size_t input_len,
+    size_t *match_len,
+    uint16_t *match_order,
+    uint32_t *match_ip
+) {
+    return lkt_literal_trie_run(trie_data, trie_len, input, input_len,
+                                 match_len, match_order, match_ip);
+}
+
+size_t lkt_standalone_scan_until(
+    const uint8_t *input,
+    size_t input_len,
+    const uint8_t *delim,
+    size_t delim_len
+) {
+    return lkt_scan_until(input, input_len, delim, delim_len);
+}
+
+int lkt_standalone_scan_until_escape(
+    const uint8_t *input,
+    size_t input_len,
+    const uint8_t *close,
+    size_t close_len,
+    const uint8_t *escape,
+    size_t escape_len,
+    size_t *result_pos
+) {
+    size_t pos = 0;
+
+    while (pos < input_len) {
+        size_t remaining = input_len - pos;
+        size_t scanned = lkt_scan_until(input + pos, remaining, close, close_len);
+
+        if (scanned >= remaining) {
+            /* Delimiter not found */
+            return 0;
+        }
+
+        size_t hit = pos + scanned;
+
+        /* Check if escape matches at this position */
+        if (escape_len > 0 && hit + escape_len <= input_len &&
+            memcmp(input + hit, escape, escape_len) == 0) {
+            /* Escape found - skip past it */
+            pos = hit + escape_len;
+            continue;
+        }
+
+        /* Unescaped delimiter found */
+        *result_pos = hit;
+        return 1;
+    }
+
+    return 0;
+}

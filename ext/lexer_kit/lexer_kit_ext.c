@@ -359,6 +359,191 @@ static VALUE load_from_ruby_internal(VALUE arg) {
     return Qnil;  /* Success */
 }
 
+/*
+ * LexerKit::VM module methods
+ */
+
+static VALUE mVM;
+
+/* VM.run_dfa(dfa_table, input, start) -> Integer or nil */
+static VALUE rb_vm_run_dfa(VALUE self, VALUE rb_dfa, VALUE rb_input, VALUE rb_start) {
+    /* Extract DFA table attributes */
+    VALUE rb_state_count = rb_funcall(rb_dfa, rb_intern("state_count"), 0);
+    VALUE rb_class_count = rb_funcall(rb_dfa, rb_intern("class_count"), 0);
+    VALUE rb_byte_class = rb_funcall(rb_dfa, rb_intern("byte_class"), 0);
+    VALUE rb_transitions = rb_funcall(rb_dfa, rb_intern("transitions"), 0);
+    VALUE rb_accept_states = rb_funcall(rb_dfa, rb_intern("accept_states"), 0);
+
+    uint16_t state_count = (uint16_t)NUM2INT(rb_state_count);
+    uint16_t class_count = (uint16_t)NUM2INT(rb_class_count);
+
+    /* Convert byte_class array to C array */
+    Check_Type(rb_byte_class, T_ARRAY);
+    uint8_t byte_class[256];
+    for (int i = 0; i < 256; i++) {
+        byte_class[i] = (uint8_t)NUM2INT(rb_ary_entry(rb_byte_class, i));
+    }
+
+    /* Convert transitions array to C array */
+    Check_Type(rb_transitions, T_ARRAY);
+    size_t trans_size = (size_t)state_count * class_count;
+    uint16_t *transitions = ALLOC_N(uint16_t, trans_size > 0 ? trans_size : 1);
+    for (size_t i = 0; i < trans_size; i++) {
+        transitions[i] = (uint16_t)NUM2INT(rb_ary_entry(rb_transitions, (long)i));
+    }
+
+    /* Convert accept_states hash to dense array */
+    Check_Type(rb_accept_states, T_HASH);
+    uint16_t *accept_tokens = ALLOC_N(uint16_t, state_count > 0 ? state_count : 1);
+    for (uint16_t i = 0; i < state_count; i++) {
+        accept_tokens[i] = DFA_NO_ACCEPT;
+    }
+    VALUE rb_keys = rb_funcall(rb_accept_states, rb_intern("keys"), 0);
+    long keys_len = RARRAY_LEN(rb_keys);
+    for (long i = 0; i < keys_len; i++) {
+        VALUE rb_key = rb_ary_entry(rb_keys, i);
+        VALUE rb_val = rb_hash_aref(rb_accept_states, rb_key);
+        uint16_t state = (uint16_t)NUM2INT(rb_key);
+        if (state < state_count) {
+            accept_tokens[state] = (uint16_t)NUM2INT(rb_val);
+        }
+    }
+
+    /* Get input and start */
+    StringValue(rb_input);
+    const uint8_t *input = (const uint8_t *)RSTRING_PTR(rb_input);
+    size_t input_len = (size_t)RSTRING_LEN(rb_input);
+    size_t start = NUM2SIZET(rb_start);
+
+    if (start >= input_len) {
+        xfree(transitions);
+        xfree(accept_tokens);
+        return Qnil;
+    }
+
+    /* Run DFA */
+    size_t match_len = lkt_standalone_dfa_run(
+        state_count, class_count, byte_class, transitions, accept_tokens,
+        input + start, input_len - start
+    );
+
+    xfree(transitions);
+    xfree(accept_tokens);
+
+    return match_len > 0 ? SIZET2NUM(match_len) : Qnil;
+}
+
+/* VM.match_trie(trie_data, input, start) -> Hash or nil */
+static VALUE rb_vm_match_trie(VALUE self, VALUE rb_trie, VALUE rb_input, VALUE rb_start) {
+    StringValue(rb_trie);
+    StringValue(rb_input);
+
+    const uint8_t *trie_data = (const uint8_t *)RSTRING_PTR(rb_trie);
+    size_t trie_len = (size_t)RSTRING_LEN(rb_trie);
+    const uint8_t *input = (const uint8_t *)RSTRING_PTR(rb_input);
+    size_t input_len = (size_t)RSTRING_LEN(rb_input);
+    size_t start = NUM2SIZET(rb_start);
+
+    if (start >= input_len) {
+        return Qnil;
+    }
+
+    size_t match_len = 0;
+    uint16_t match_order = 0;
+    uint32_t match_ip = 0;
+
+    int found = lkt_standalone_trie_run(
+        trie_data, trie_len, input + start, input_len - start,
+        &match_len, &match_order, &match_ip
+    );
+
+    if (!found) {
+        return Qnil;
+    }
+
+    VALUE result = rb_hash_new();
+    rb_hash_aset(result, ID2SYM(rb_intern("length")), SIZET2NUM(match_len));
+    rb_hash_aset(result, ID2SYM(rb_intern("order")), INT2FIX(match_order));
+    rb_hash_aset(result, ID2SYM(rb_intern("action_ip")), UINT2NUM(match_ip));
+    return result;
+}
+
+/* VM.scan_until(input, delimiter, start) -> Integer or nil */
+static VALUE rb_vm_scan_until(VALUE self, VALUE rb_input, VALUE rb_delim, VALUE rb_start) {
+    StringValue(rb_input);
+    StringValue(rb_delim);
+
+    const uint8_t *input = (const uint8_t *)RSTRING_PTR(rb_input);
+    size_t input_len = (size_t)RSTRING_LEN(rb_input);
+    const uint8_t *delim = (const uint8_t *)RSTRING_PTR(rb_delim);
+    size_t delim_len = (size_t)RSTRING_LEN(rb_delim);
+    size_t start = NUM2SIZET(rb_start);
+
+    if (start >= input_len) {
+        return Qnil;
+    }
+
+    size_t pos = lkt_standalone_scan_until(
+        input + start, input_len - start, delim, delim_len
+    );
+
+    /* pos == remaining means not found */
+    if (pos >= input_len - start) {
+        return Qnil;
+    }
+
+    return SIZET2NUM(start + pos);
+}
+
+/* VM.scan_until_escape(input, delimiter, escape, start) -> Integer or nil */
+static VALUE rb_vm_scan_until_escape(VALUE self, VALUE rb_input, VALUE rb_delim,
+                                      VALUE rb_escape, VALUE rb_start) {
+    StringValue(rb_input);
+    StringValue(rb_delim);
+    StringValue(rb_escape);
+
+    const uint8_t *input = (const uint8_t *)RSTRING_PTR(rb_input);
+    size_t input_len = (size_t)RSTRING_LEN(rb_input);
+    const uint8_t *delim = (const uint8_t *)RSTRING_PTR(rb_delim);
+    size_t delim_len = (size_t)RSTRING_LEN(rb_delim);
+    const uint8_t *escape = (const uint8_t *)RSTRING_PTR(rb_escape);
+    size_t escape_len = (size_t)RSTRING_LEN(rb_escape);
+    size_t start = NUM2SIZET(rb_start);
+
+    if (start >= input_len) {
+        return Qnil;
+    }
+
+    size_t result_pos = 0;
+    int found = lkt_standalone_scan_until_escape(
+        input + start, input_len - start,
+        delim, delim_len, escape, escape_len,
+        &result_pos
+    );
+
+    if (!found) {
+        return Qnil;
+    }
+
+    return SIZET2NUM(start + result_pos);
+}
+
+/* VM.keyword_lookup(keyword_table, matched_str) -> Integer */
+static VALUE rb_vm_keyword_lookup(VALUE self, VALUE rb_table, VALUE rb_str) {
+    VALUE rb_base_token_id = rb_funcall(rb_table, rb_intern("base_token_id"), 0);
+    VALUE rb_keywords = rb_funcall(rb_table, rb_intern("keywords"), 0);
+
+    uint16_t base_token_id = (uint16_t)NUM2INT(rb_base_token_id);
+
+    /* Look up in keywords hash */
+    VALUE rb_result = rb_hash_aref(rb_keywords, rb_str);
+    if (!NIL_P(rb_result)) {
+        return rb_result;
+    }
+
+    return INT2FIX(base_token_id);
+}
+
 /* Ruby method: compiled.load_from_ruby(data_hash) -> self */
 static VALUE rb_compiled_load_from_ruby(VALUE self, VALUE rb_data) {
     Check_Type(rb_data, T_HASH);
@@ -415,6 +600,14 @@ void Init_lexer_kit_ext(void) {
     /* Include Native module into CompiledProgram */
     VALUE cCompiledProgram = rb_const_get(mLexerKitIR, rb_intern("CompiledProgram"));
     rb_include_module(cCompiledProgram, mNative);
+
+    /* Create VM module for standalone helper functions */
+    mVM = rb_define_module_under(mLexerKit, "VM");
+    rb_define_module_function(mVM, "native_run_dfa", rb_vm_run_dfa, 3);
+    rb_define_module_function(mVM, "native_match_trie", rb_vm_match_trie, 3);
+    rb_define_module_function(mVM, "native_scan_until", rb_vm_scan_until, 3);
+    rb_define_module_function(mVM, "native_scan_until_escape", rb_vm_scan_until_escape, 4);
+    rb_define_module_function(mVM, "native_keyword_lookup", rb_vm_keyword_lookup, 2);
 
     /* Initialize LexStreamNative */
     Init_lex_stream(mLexerKit);

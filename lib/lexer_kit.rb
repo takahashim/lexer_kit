@@ -11,6 +11,9 @@ require_relative "lexer_kit/lkb1"
 # Load LexStream base class first (before C extension)
 require_relative "lexer_kit/lex_stream"
 
+# Load VM module (provides Ruby API for internal operations)
+require_relative "lexer_kit/vm"
+
 # Try to load C extension (defines LexStreamNative < LexStream)
 begin
   require "lexer_kit/lexer_kit_ext"

@@ -195,4 +195,50 @@ int lkt_lex_collect(
 /* Ruby type data */
 extern const rb_data_type_t lkt_compiled_type;
 
+/*
+ * Standalone VM helper functions (for LexerKit::VM module)
+ * These are wrappers around internal functions for testing.
+ */
+
+/* Run DFA on input, returns match length or 0 */
+size_t lkt_standalone_dfa_run(
+    uint16_t state_count,
+    uint16_t class_count,
+    const uint8_t *byte_class,
+    const uint16_t *transitions,
+    const uint16_t *accept_tokens,
+    const uint8_t *input,
+    size_t input_len
+);
+
+/* Run literal trie on input */
+int lkt_standalone_trie_run(
+    const uint8_t *trie_data,
+    size_t trie_len,
+    const uint8_t *input,
+    size_t input_len,
+    size_t *match_len,
+    uint16_t *match_order,
+    uint32_t *match_ip
+);
+
+/* Scan until delimiter */
+size_t lkt_standalone_scan_until(
+    const uint8_t *input,
+    size_t input_len,
+    const uint8_t *delim,
+    size_t delim_len
+);
+
+/* Scan until delimiter with escape */
+int lkt_standalone_scan_until_escape(
+    const uint8_t *input,
+    size_t input_len,
+    const uint8_t *close,
+    size_t close_len,
+    const uint8_t *escape,
+    size_t escape_len,
+    size_t *result_pos
+);
+
 #endif /* LEXER_KIT_EXT_H */
