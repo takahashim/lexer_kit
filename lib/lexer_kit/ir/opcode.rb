@@ -5,7 +5,7 @@ module LexerKit
     # Opcode definitions for the LexerKit VM
     module Opcode
       # DFA operations
-      DFA_RUN         = 0x01 # Run DFA table, arg = table_id
+      DFA_RUN = 0x01 # Run DFA table, arg = table_id
       # Optimized DFA run for single-candidate regex tokens.
       # Argument encoding: (dfa_id << 14) | fail_target (10+14 bits)
       # On success: advance position, move to next instruction
@@ -13,10 +13,10 @@ module LexerKit
       DFA_RUN_IF_MATCH = 0x02
 
       # Delimiter/literal operations
-      SCAN_UNTIL      = 0x10  # Scan until delimiter, arg = const_id
-      SCAN_INDENTED_DELIM = 0x11  # Scan indented delimiter, arg = const_id
-      MATCH_LITERAL   = 0x12  # Match fixed string, arg = const_id
-      SCAN_UNTIL_ESCAPE = 0x13  # Scan until delimiter with escape, arg = config_id
+      SCAN_UNTIL = 0x10 # Scan until delimiter, arg = const_id
+      SCAN_INDENTED_DELIM = 0x11 # Scan indented delimiter, arg = const_id
+      MATCH_LITERAL = 0x12 # Match fixed string, arg = const_id
+      SCAN_UNTIL_ESCAPE = 0x13 # Scan until delimiter with escape, arg = config_id
       MATCH_RANGE     = 0x14  # Match byte range, arg = (min << 8) | max
       ADVANCE_MATCH   = 0x15  # Advance pos by last_match_len
       # Optimized MATCH_LITERAL + JUMP_IF_FAIL for literal token matching.
@@ -74,7 +74,7 @@ module LexerKit
       OBSOLETE = [JUMP_IF_FAIL, UPDATE_BEST, RESET_POS, SET_MATCH_ORDER, SET_MATCH_IP].freeze
 
       # Special
-      HALT            = 0xFF # Stop execution
+      HALT = 0xFF # Stop execution
 
       # Opcode metadata
       NAMES = {

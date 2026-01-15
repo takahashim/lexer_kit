@@ -512,84 +512,31 @@ module LexerKit
       end
 
       def add_literal_trie(literals, order_map, action_label_map)
-        trie = build_literal_trie(literals, order_map, action_label_map)
+        # Convert TokenDef objects to Trie entries
+        entries = literals.map do |token_def|
+          [
+            token_def.pattern,           # literal string
+            order_map[token_def],        # order
+            action_label_map[token_def]  # action_ref (label)
+          ]
+        end
+
+        trie = Trie.new(entries)
         const_id = @constant_pool.add_uninterned("".b)
         @pending_trie_entries << [const_id, trie]
         const_id
       end
 
-      def build_literal_trie(literals, order_map, action_label_map)
-        nodes = [{ edges: {}, order: nil, action_label: nil }]
-
-        literals.each do |token_def|
-          bytes = token_def.pattern.b
-          node_idx = 0
-          bytes.each_byte do |byte|
-            node = nodes[node_idx]
-            child = node[:edges][byte]
-            unless child
-              child = nodes.size
-              node[:edges][byte] = child
-              nodes << { edges: {}, order: nil, action_label: nil }
-            end
-            node_idx = child
-          end
-
-          order = order_map[token_def]
-          action_label = action_label_map[token_def]
-          node = nodes[node_idx]
-          if node[:order].nil? || order < node[:order]
-            node[:order] = order
-            node[:action_label] = action_label
-          end
-        end
-
-        edges = []
-        node_entries = nodes.map do |node|
-          edge_start = edges.size
-          node[:edges].keys.sort.each do |byte|
-            edges << [byte, node[:edges][byte]]
-          end
-          {
-            edge_start: edge_start,
-            edge_count: node[:edges].size,
-            order: node[:order],
-            action_label: node[:action_label]
-          }
-        end
-
-        { nodes: node_entries, edges: edges }
-      end
 
       def finalize_literal_tries
         return if @pending_trie_entries.empty?
 
         @pending_trie_entries.each do |const_id, trie|
-          encoded = encode_literal_trie(trie)
-          @constant_pool.replace(const_id, encoded)
+          data = trie.encode(labels: @labels)
+          @constant_pool.replace(const_id, data)
         end
       end
 
-      def encode_literal_trie(trie)
-        nodes = trie[:nodes]
-        edges = trie[:edges]
-
-        parts = []
-        parts << [nodes.size].pack("L>")
-        parts << [edges.size].pack("L>")
-
-        nodes.each do |node|
-          order = node[:order] || 0xFFFF
-          action = node[:action_label] ? @labels[node[:action_label]] : 0xFFFFFFFF
-          parts << [node[:edge_start], node[:edge_count], order, action].pack("L>S>S>L>")
-        end
-
-        edges.each do |byte, child_idx|
-          parts << [byte, child_idx].pack("CL>")
-        end
-
-        parts.join
-      end
 
       # Group bytes by their candidate sets.
       # Returns array of [candidates, bytes] pairs where all bytes in a group
@@ -613,7 +560,7 @@ module LexerKit
       end
 
       def new_label
-        label = @label_counter
+        label = :"label_#{@label_counter}"
         @label_counter += 1
         label
       end

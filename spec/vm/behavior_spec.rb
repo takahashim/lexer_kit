@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "../../lib/lexer_kit"
-require_relative "../support/trie_builder"
 
 RSpec.describe LexerKit::VM do
   describe ".run_dfa" do
@@ -66,7 +65,7 @@ RSpec.describe LexerKit::VM do
 
   describe ".match_trie" do
     def build_trie(literals)
-      LexerKit::TestSupport::TrieBuilder.build(literals)
+      LexerKit::Trie.build(literals)
     end
 
     it "matches single literal" do

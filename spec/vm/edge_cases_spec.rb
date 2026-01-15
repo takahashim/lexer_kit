@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "../../lib/lexer_kit"
-require_relative "../support/trie_builder"
 
 RSpec.describe "LexerKit::VM edge cases" do
   describe "run_dfa edge cases" do
@@ -61,7 +60,7 @@ RSpec.describe "LexerKit::VM edge cases" do
 
   describe "match_trie edge cases" do
     def build_trie(literals)
-      LexerKit::TestSupport::TrieBuilder.build(literals)
+      LexerKit::Trie.build(literals)
     end
 
     it "handles empty input" do

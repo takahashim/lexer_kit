@@ -14,6 +14,9 @@ require_relative "lexer_kit/lex_stream"
 # Load VM module (provides Ruby API for internal operations)
 require_relative "lexer_kit/vm"
 
+# Load Trie class (for testing and internal use)
+require_relative "lexer_kit/trie"
+
 # Try to load C extension (defines LexStreamNative < LexStream)
 begin
   require "lexer_kit/lexer_kit_ext"
