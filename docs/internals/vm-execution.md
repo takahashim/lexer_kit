@@ -173,6 +173,29 @@ DFA_RUN dfa_id
   ip = ip + 1
 ```
 
+#### DFA_RUN_IF_MATCH (arg: packed)
+
+単一候補の正規表現トークン用の最適化命令です。失敗時のジャンプ先が引数に埋め込まれているため、別途`JUMP_IF_FAIL`命令を必要としません。
+
+引数エンコーディング: `(dfa_id << 16) | fail_target`
+- dfa_id (8bit): DFAテーブルID
+- fail_target (16bit): 失敗時のジャンプ先オフセット
+
+```
+DFA_RUN_IF_MATCH packed
+  dfa_id = (packed >> 16) & 0xFF
+  fail_target = packed & 0xFFFF
+  dfa = dfa_tables[dfa_id]
+  match_len = run_dfa(dfa, input[pos..])
+  if match_len > 0:
+    last_match_len = match_len
+    pos = pos + match_len
+    ip = ip + 1        # 次の命令へ
+  else:
+    last_match_len = 0
+    ip = fail_target   # 失敗時は直接ジャンプ
+```
+
 ```mermaid
 flowchart TB
     A[開始] --> B[state = 1]

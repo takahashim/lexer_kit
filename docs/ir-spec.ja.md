@@ -35,18 +35,18 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 ## 2. アーキテクチャ
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     CompiledProgram                          │
-├─────────────────────────────────────────────────────────────┤
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │   命令列    │  │ DFAテーブル │  │     定数プール      │  │
-│  │ (bytecode)  │  │(byte class) │  │  (文字列リテラル)   │  │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘  │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │ジャンプテーブル│ │キーワード   │  │   トークン名        │  │
-│  │(byte dispatch)│ │  テーブル   │  │   モード名          │  │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
++-----------------------------------------------------------+
+|                    CompiledProgram                        |
++-----------------------------------------------------------+
+| +-------------+  +-------------+  +---------------------+ |
+| |   命令列    |  | DFAテーブル |  |     定数プール      | |
+| | (bytecode)  |  |(byte class) |  |  (文字列リテラル)   | |
+| +-------------+  +-------------+  +---------------------+ |
+| +-------------+  +-------------+  +---------------------+ |
+| |ジャンプテーブル| | キーワード |  |   トークン名        | |
+| |(byte dispatch)| |  テーブル   |  |   モード名          | |
+| +-------------+  +-------------+  +---------------------+ |
++-----------------------------------------------------------+
 ```
 
 ---
@@ -58,13 +58,22 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 ### 3.1 命令エンコーディング
 
 ```
-┌────────┬────────┬────────┬────────┐
-│ opcode │  arg   │  arg   │  arg   │
-│ (u8)   │ (u8)   │ (u8)   │ (u8)   │
-└────────┴────────┴────────┴────────┘
-         └──────────────────────────┘
-              24ビット引数（ビッグエンディアン）
++--------+--------+--------+--------+
+| opcode |  arg   |  arg   |  arg   |
+| (u8)   | (u8)   | (u8)   | (u8)   |
++--------+--------+--------+--------+
+          +------------------------+
+            24ビット引数（ビッグエンディアン）
 ```
+
+### 3.1.1 分割引数エンコード
+
+一部の命令は24ビット引数を2つの符号なしフィールドに分割する。
+
+- 10+14分割: 上位10ビット（0-1023）、下位14ビット（0-16383）。
+  使用命令: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`.
+- 8+8分割: 上位8ビット（min byte）、下位8ビット（max byte）。
+  使用命令: `MATCH_RANGE`（`arg = (min << 8) | max`）。
 
 ### 3.2 オペコードリファレンス
 
@@ -73,8 +82,11 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 | オペコード | 値 | 引数 | 説明 |
 |-----------|-----|------|------|
 | `DFA_RUN` | `0x01` | table_id | DFAテーブルを現在位置から実行。マッチ結果を設定。 |
+| `DFA_RUN_IF_MATCH` | `0x02` | (dfa_id << 14) \| fail_target | 失敗時ジャンプ先埋め込み型DFA実行。 |
 
-セマンティクス: 現在位置からDFAを実行。成功時は位置をマッチ終端に進め`failed = false`と`last_match_len`を設定。失敗時は位置を変更せず`failed = true`と`last_match_len = 0`を設定。
+`DFA_RUN`: 現在位置からDFAを実行。成功時は位置をマッチ終端に進め`failed = false`と`last_match_len`を設定。失敗時は位置を変更せず`failed = true`と`last_match_len = 0`を設定。開始状態が受理ならゼロ長マッチを許可する。
+
+`DFA_RUN_IF_MATCH`: 単一候補の正規表現トークン用の最適化命令。引数にDFAテーブルID（10bit、最大1024）と失敗時ジャンプ先オフセット（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ（`pc++`）。失敗時は直接`fail_target`へジャンプ。開始状態が受理ならゼロ長マッチを許可する。これにより別途`JUMP_IF_FAIL`命令が不要になる。
 
 #### リテラル/デリミタ操作
 
@@ -83,7 +95,10 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 | `SCAN_UNTIL` | `0x10` | const_id | デリミタが見つかるまでスキャン |
 | `SCAN_INDENTED_DELIM` | `0x11` | config_id | インデント付き終端デリミタをスキャン |
 | `MATCH_LITERAL` | `0x12` | const_id | 現在位置で固定文字列をマッチ |
+| `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | エスケープを考慮してデリミタまでスキャン |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | 範囲内の1バイトをマッチ |
+| `ADVANCE_MATCH` | `0x15` | - | last_match_len だけ位置を進める |
+| `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | 失敗時ジャンプ先埋め込み型リテラルマッチ |
 | `LITERAL_TRIE_RUN` | `0x46` | const_id | リテラルTrieを実行 |
 
 `SCAN_UNTIL`: デリミタ文字列（定数プールから取得）が見つかるまで入力をスキャン。デリミタ直前まで位置を進める。デリミタが見つからない場合はEOFまで進む。
@@ -92,9 +107,15 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 
 `MATCH_LITERAL`: 現在位置でリテラル文字列のマッチを試行。結果に応じて`failed`と`last_match_len`を設定。
 
+`SCAN_UNTIL_ESCAPE`: エスケープシーケンスを考慮して終端デリミタまでスキャン。定数プールの設定は4.6節を参照。
+
 `MATCH_RANGE`: 指定範囲内の1バイトをマッチ。結果に応じて`failed`と`last_match_len`を設定。`arg = (min_byte << 8) | max_byte`。任意のバイトをマッチする場合: `arg = 0x00FF`。
 
-`LITERAL_TRIE_RUN`: リテラルTrieを実行し、最長のリテラル一致を探す。成功時は位置を進め、`last_match_len`、`last_match_order`、`last_match_ip`を設定する。失敗時は位置を変更せず`last_match_len = 0`。
+`ADVANCE_MATCH`: `last_match_len` だけ `pos` を進める。
+
+`MATCH_LITERAL_OR_JUMP`: 単一候補リテラル用の最適化命令。引数に定数ID（10bit、最大1024）と失敗時ジャンプ先（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ、失敗時は`fail_target`へ直接ジャンプ。
+
+`LITERAL_TRIE_RUN`: リテラルTrieを実行し、最長のリテラル一致を探す。成功時は位置を進め、`last_match_len`、`last_match_order`、`last_match_ip`を設定する。最適化VMでは`best_match_*`更新と`pos`の`mark`復帰（旧`UPDATE_BEST`+`RESET_POS`相当）を内蔵する。失敗時は`last_match_len = 0`とし、`pos`を`mark`へ戻す。
 
 #### 制御フロー操作
 
@@ -102,7 +123,7 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 |-----------|-----|------|------|
 | `SWITCH_BYTE` | `0x20` | table_id | 次のバイトに基づいて分岐 |
 | `JUMP` | `0x21` | offset | 無条件ジャンプ |
-| `JUMP_IF_FAIL` | `0x23` | offset | 最後のマッチが失敗した場合ジャンプ |
+| `JUMP_IF_FAIL` | `0x23` | offset | 最後のマッチが失敗した場合ジャンプ（旧互換） |
 | `JUMP_IF_EOF` | `0x24` | offset | 入力終端の場合ジャンプ |
 
 `SWITCH_BYTE`: 位置を進めずに次のバイトを読み取り、ジャンプテーブルを検索して対応するオフセットにジャンプ。バイトがテーブルにない場合はデフォルトオフセットにジャンプ。
@@ -124,29 +145,47 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 | `EMIT_SKIP` | `0x41` | - | 発行せずに進める（スキップ） |
 | `EMIT_ERROR` | `0x42` | token_id | エラートークンを発行 |
 | `MARK` | `0x43` | - | 現在位置をトークン開始としてマーク |
+| `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | トークン発行＋ジャンプを1命令に統合 |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | マッチしたテキストをキーワードテーブルで検索 |
-| `SET_MATCH_ORDER` | `0x47` | order | 最後のマッチ順序を設定 |
-| `SET_MATCH_IP` | `0x48` | offset | 最後のアクションオフセットを設定 |
+| `SET_MATCH_ORDER` | `0x47` | order | 最後のマッチ順序を設定（旧互換） |
+| `SET_MATCH_IP` | `0x48` | offset | 最後のアクションオフセットを設定（旧互換） |
 | `CLEAR_BEST` | `0x49` | - | 最良マッチの追跡をリセット |
-| `UPDATE_BEST` | `0x4A` | - | 最良マッチを更新 |
-| `RESET_POS` | `0x4B` | - | 位置をマークに戻す |
+| `UPDATE_BEST` | `0x4A` | - | 最良マッチを更新（旧互換） |
+| `RESET_POS` | `0x4B` | - | 位置をマークに戻す（旧互換） |
 | `COMMIT_BEST` | `0x4C` | offset | 最良マッチにジャンプ（なければデフォルト） |
+| `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | マッチ順序とアクションを統合設定 |
+| `LITERAL_TRIE_COMMIT` | `0x4E` | (const_id << 14) \| fail_target | リテラルTrie実行＋確定（統合） |
+| `EMIT_SKIP_AND_JUMP` | `0x4F` | jump_target | スキップ＋ジャンプ（統合） |
 
 `EMIT`: 呼び出し元に `(token_id, mark_position, current_position - mark_position)` をyield。
 
+`EMIT_AND_JUMP`: トークン発行とジャンプを1命令に統合。埋め込みトークンIDよりも`KEYWORD_LOOKUP`の保留トークンが優先される。
+
 `KEYWORD_LOOKUP`: マーク位置から現在位置までのテキストをキーワードテーブルで検索。見つかった場合は保留中のトークンIDをキーワードのトークンIDに置換。
 
-`SET_MATCH_ORDER`: `last_match_order` を設定する。
+`SET_MATCH_ORDER`: `last_match_order` を設定する。旧`.lkt1`互換のため残している。
 
-`SET_MATCH_IP`: `last_match_ip` を現在候補のアクションオフセットに設定する。
+`SET_MATCH_IP`: `last_match_ip` を現在候補のアクションオフセットに設定する。旧`.lkt1`互換のため残している。
 
 `CLEAR_BEST`: 最良マッチ追跡をリセットする（`best_match_len = 0`, `best_match_order = 0xFFFF`）。
 
-`UPDATE_BEST`: `last_match_len` が現在の最良長より長い場合、または同じ長さで`last_match_order`が小さい場合に、`best_match_len`、`best_match_order`、`best_match_ip`を更新する。
+`SET_MATCH`: 正規表現候補向けの統合命令。引数は `order`（10bit、最大1024）と `action_ip`（14bit、最大16384）をエンコードする。`last_match_order` と `last_match_ip` を設定し、`best_match_*` を必要に応じて更新し、`pos` を `mark` に戻す（`SET_MATCH_ORDER` + `SET_MATCH_IP` + `UPDATE_BEST` + `RESET_POS` 相当）。
 
-`RESET_POS`: 位置を `mark` に戻し、次の候補の評価を可能にする。
+`UPDATE_BEST`: `last_match_len` が現在の最良長より長い場合、または同じ長さで`last_match_order`が小さい場合に、`best_match_len`、`best_match_order`、`best_match_ip`を更新する。旧`.lkt1`互換のため残している。
+
+`RESET_POS`: 位置を `mark` に戻し、次の候補の評価を可能にする。旧`.lkt1`互換のため残している。
 
 `COMMIT_BEST`: 最良マッチがあれば `pos = mark + best_match_len` に進めて `best_match_ip` にジャンプする。なければ引数のデフォルトオフセットにジャンプする。
+
+`LITERAL_TRIE_COMMIT`: リテラルのみの高速パス。最良マッチをクリアしてからリテラルTrieを実行し、確定する。
+- マッチあり: `pos = mark + best_match_len` に進めて `best_match_ip` にジャンプ
+- マッチなし: `fail_target` にジャンプ
+
+`EMIT_SKIP_AND_JUMP`: スキップとジャンプを統合する。`mark = pos` にしてから `jump_target` にジャンプする。
+
+### 3.3 バイトコード最適化と互換性
+
+コンパイラは `DFA_RUN_IF_MATCH` / `MATCH_LITERAL_OR_JUMP` / `EMIT_AND_JUMP` / `SET_MATCH` のような統合オペコードを出力して命令数を削減する。最長一致処理では `LITERAL_TRIE_RUN` と `SET_MATCH` が `UPDATE_BEST` + `RESET_POS` 相当の挙動を内蔵する。旧 `.lkt1` 互換のため `JUMP_IF_FAIL` / `UPDATE_BEST` / `RESET_POS` / `SET_MATCH_ORDER` / `SET_MATCH_IP` はVMに残っている。
 
 #### 特殊操作
 
@@ -263,7 +302,20 @@ TextBlockConfig {
 | `:same_or_less` | `0x02` セット | 開始デリミタのインデント以下で終了（Jsonnet形式） |
 | `:none` | `0x02` クリア | 行頭であれば任意の位置で終了（HEREDOC形式） |
 
-### 4.6 リテラルTrie
+### 4.6 エスケープ設定
+
+SCAN_UNTIL_ESCAPE 用の設定構造体。定数プールにバイナリBlobとして格納する。
+
+```
+EscapeConfig {
+    close_len:  u16
+    escape_len: u16
+    close:      bytes    # close_len bytes
+    escape:     bytes    # escape_len bytes
+}
+```
+
+### 4.7 リテラルTrie
 
 LITERAL_TRIE_RUNで使用するリテラルTrie。定数プール内にバイナリとして格納する。
 
@@ -290,6 +342,25 @@ Edge {
 
 各ノードは `[edge_start, edge_count)` の範囲で子エッジを参照する。エッジはノードごとにバイト順で並べる。
 
+### 4.8 ネイティブローダー形式（load_from_ruby）
+
+これらは `load_from_ruby` がRubyデータをC拡張に読み込む際のインメモリ形式であり、`.lkt1` や `.lkb1` のシリアライズ形式ではない。
+
+```
+DFATableNative {
+    state_count:  u16
+    class_count:  u16
+    byte_class:   [u8; 256]
+    transitions:  [u16; state_count × class_count]
+    accept_tokens: [u16; state_count]  # 0xFFFF = non-accepting
+}
+
+JumpTableNative {
+    lookup:        [u32; 256]  # Dense byte → offset table
+    default_offset: u32        # EOFに使用
+}
+```
+
 ---
 
 ## 5. バイナリフォーマット
@@ -300,109 +371,112 @@ Edge {
 
 ```
 CompiledProgram バイナリフォーマット:
-┌────────────────────────────────────────────┐
-│ マジック: "LKT1" (4バイト)                  │
-├────────────────────────────────────────────┤
-│ フォーマットバージョン: u16                  │
-├────────────────────────────────────────────┤
-│ ユーザーバージョン: u32                      │
-├────────────────────────────────────────────┤
-│ トークン名セクション                         │
-│   count: u16                                │
-│   各要素: name_len: u16, name: bytes        │
-├────────────────────────────────────────────┤
-│ モード名セクション                           │
-│   count: u16                                │
-│   各要素: name_len: u16, name: bytes        │
-├────────────────────────────────────────────┤
-│ モードセクション                             │
-│   count: u16                                │
-│   各要素:                                   │
-│     name_len: u16, name: bytes              │
-│     offset: u32                             │
-├────────────────────────────────────────────┤
-│ 定数プールセクション                         │
-│   size: u32                                 │
-│   data: bytes                               │
-├────────────────────────────────────────────┤
-│ DFAテーブルセクション                        │
-│   count: u16                                │
-│   各要素:                                   │
-│     size: u32                               │
-│     data: bytes                             │
-├────────────────────────────────────────────┤
-│ ジャンプテーブルセクション                    │
-│   count: u16                                │
-│   各要素:                                   │
-│     size: u32                               │
-│     data: bytes                             │
-├────────────────────────────────────────────┤
-│ キーワードテーブルセクション                  │
-│   count: u16                                │
-│   各要素:                                   │
-│     size: u32                               │
-│     data: bytes                             │
-├────────────────────────────────────────────┤
-│ 命令セクション                               │
-│   count: u32                                │
-│   各要素: 命令 (4バイト)                     │
-└────────────────────────────────────────────┘
++----------------------------------------------+
+| マジック: "LKT1" (4バイト)                   |
++----------------------------------------------+
+| フォーマットバージョン: u16 (現在: 3)        |
++----------------------------------------------+
+| ユーザーバージョン: u32                      |
++----------------------------------------------+
+| トークン名セクション                          |
+|   count: u16                                 |
+|   各要素: name_len: u16, name: bytes         |
++----------------------------------------------+
+| モード名セクション                            |
+|   count: u16                                 |
+|   各要素: name_len: u16, name: bytes         |
++----------------------------------------------+
+| モードセクション                              |
+|   count: u16                                 |
+|   各要素:                                    |
+|     name_len: u16, name: bytes               |
+|     offset: u32                              |
++----------------------------------------------+
+| 定数プールセクション                          |
+|   size: u32                                  |
+|   data: bytes                                |
++----------------------------------------------+
+| DFAテーブルセクション                         |
+|   count: u16                                 |
+|   各要素:                                    |
+|     size: u32                                |
+|     data: bytes                              |
++----------------------------------------------+
+| ジャンプテーブルセクション                     |
+|   count: u16                                 |
+|   各要素:                                    |
+|     size: u32                                |
+|     data: bytes                              |
++----------------------------------------------+
+| キーワードテーブルセクション                   |
+|   count: u16                                 |
+|   各要素:                                    |
+|     size: u32                                |
+|     data: bytes                              |
++----------------------------------------------+
+| トークンメタデータセクション                   |
+|   count: u16                                 |
+|   各要素: token_id: u16, json_len: u16        |
+|           json: bytes                        |
++----------------------------------------------+
+| 命令セクション                                |
+|   count: u32                                 |
+|   各要素: 命令 (4バイト)                      |
++----------------------------------------------+
 ```
 
 ### 5.2 DFAテーブルバイナリ
 
 ```
 DFATable バイナリフォーマット:
-┌────────────────────────────────────────────┐
-│ state_count: u16                            │
-│ class_count: u16                            │
-├────────────────────────────────────────────┤
-│ byte_class: [u8; 256]                       │
-├────────────────────────────────────────────┤
-│ transitions: [u16; state_count × class_count]│
-├────────────────────────────────────────────┤
-│ accept_count: u16                           │
-│ 各要素:                                     │
-│   state: u16, token_id: u16                 │
-└────────────────────────────────────────────┘
++----------------------------------------------+
+| state_count: u16                             |
+| class_count: u16                             |
++----------------------------------------------+
+| byte_class: [u8; 256]                        |
++----------------------------------------------+
+| transitions: [u16; state_count * class_count]|
++----------------------------------------------+
+| accept_count: u16                            |
+| 各要素: state: u16, token_id: u16            |
++----------------------------------------------+
 ```
 
 ### 5.3 ジャンプテーブルバイナリ
 
 ```
 JumpTable バイナリフォーマット:
-┌────────────────────────────────────────────┐
-│ default_offset: u32                         │
-├────────────────────────────────────────────┤
-│ entry_count: u16                            │
-│ 各要素:                                     │
-│   byte: u8, offset: u32                     │
-└────────────────────────────────────────────┘
++----------------------------------------------+
+| default_offset: u32                          |
++----------------------------------------------+
+| entry_count: u16                             |
+| 各要素: byte: u8, offset: u32                |
++----------------------------------------------+
 ```
 
 ### 5.4 キーワードテーブルバイナリ
 
 ```
 KeywordTable バイナリフォーマット:
-┌────────────────────────────────────────────┐
-│ base_token_id: u16                          │
-├────────────────────────────────────────────┤
-│ keyword_count: u16                          │
-│ 各要素:                                     │
-│   key_len: u16, key: bytes                  │
-│   token_id: u16                             │
-└────────────────────────────────────────────┘
++----------------------------------------------+
+| base_token_id: u16                           |
++----------------------------------------------+
+| keyword_count: u16                           |
+| 各要素:                                      |
+|   key_len: u16, key: bytes                   |
+|   token_id: u16                              |
++----------------------------------------------+
 ```
 
 ### 5.5 定数プールバイナリ
 
 ```
 ConstantPool バイナリフォーマット:
-┌────────────────────────────────────────────┐
-│ count: u16                                  │
-│ 各要素:                                     │
-│   len: u16, data: bytes                     │
-└────────────────────────────────────────────┘
++----------------------------------------------+
+| count: u16                                   |
+| 各要素:                                      |
+|   len: u16, data: bytes                      |
++----------------------------------------------+
 ```
 
 ---
@@ -413,7 +487,7 @@ ConstantPool バイナリフォーマット:
 
 ```
 VMState {
-    pc:           u32      # プログラムカウンタ（命令インデックス）
+    pc:           u32      # プログラムカウンタ（実装では ip と呼ぶ）
     pos:          u32      # 入力内の現在バイト位置
     mark:         u32      # マーク位置（トークン開始）
     failed:       bool     # 最後のマッチ操作の結果（失敗ならtrue）
@@ -423,10 +497,13 @@ VMState {
     best_match_len: u32    # 最良マッチの長さ
     best_match_order: u16  # 最良マッチの定義順
     best_match_ip: u32     # 最良マッチのアクションオフセット
-    pending_token: u16     # 発行するトークンID（KEYWORD_LOOKUPで変更可能）
-    has_pending_token: bool # pending_tokenの有効フラグ
+    pending_token_id: u16  # 発行するトークンID（KEYWORD_LOOKUPで変更可能）
+    has_pending_token: bool # pending_token_idの有効フラグ
     mode:         u16      # 現在のモードID
+    mode_sp:      u8       # モードスタックポインタ
     mode_stack:   [u16]    # モードIDのスタック
+    last_emit_pos: u32     # 最後のemit/skip時の位置
+    zero_progress_count: u16 # 連続ゼロ長emit/skip回数
     input:        bytes    # 入力バッファ
 }
 ```
@@ -434,6 +511,8 @@ VMState {
 ### 6.2 実行ループ
 
 以下の疑似コードは説明用であり、実行可能ではありません。C実装が唯一の正とします。
+
+ゼロ進捗検出: `EMIT` / `EMIT_SKIP` / `EMIT_AND_JUMP` / `EMIT_SKIP_AND_JUMP` は、`pos` が進まない操作が `MAX_ZERO_PROGRESS_TOKENS` 連続した場合に停止します。
 
 ```
 function execute(program, input):
@@ -448,10 +527,13 @@ function execute(program, input):
         best_match_len: 0,
         best_match_order: 0xFFFF,
         best_match_ip: 0,
-        pending_token: 0,
+        pending_token_id: 0,
         has_pending_token: false,
         mode: 0,
+        mode_sp: 0,
         mode_stack: [],
+        last_emit_pos: 0,
+        zero_progress_count: 0,
         input: input
     }
 
@@ -481,6 +563,25 @@ function execute(program, input):
                     state.failed = true
                     state.last_match_len = 0
 
+            case DFA_RUN_IF_MATCH:
+                dfa_id = (instr.arg >> 14) & 0x3FF
+                fail_target = instr.arg & 0x3FFF
+                (success, new_pos) = dfa_run(
+                    program.dfa_tables[dfa_id],
+                    state.input,
+                    state.pos
+                )
+                if success:
+                    matched = new_pos - state.pos
+                    state.pos = new_pos
+                    state.failed = false
+                    state.last_match_len = matched
+                    # pcは既にインクリメント済み、次の命令へ
+                else:
+                    state.failed = true
+                    state.last_match_len = 0
+                    state.pc = fail_target  # 失敗時は直接ジャンプ
+
             case MATCH_LITERAL:
                 literal = program.constant_pool[instr.arg]
                 if input_matches(state, literal):
@@ -490,6 +591,22 @@ function execute(program, input):
                 else:
                     state.failed = true
                     state.last_match_len = 0
+
+            case MATCH_LITERAL_OR_JUMP:
+                const_id = (instr.arg >> 14) & 0x3FF
+                fail_target = instr.arg & 0x3FFF
+                literal = program.constant_pool[const_id]
+                if input_matches(state, literal):
+                    state.failed = false
+                    state.pos += literal.length
+                    state.last_match_len = literal.length
+                else:
+                    state.failed = true
+                    state.last_match_len = 0
+                    state.pc = fail_target
+
+            case ADVANCE_MATCH:
+                state.pos += state.last_match_len
 
             case MATCH_RANGE:
                 min = (instr.arg >> 8) & 0xFF
@@ -510,6 +627,10 @@ function execute(program, input):
             case SCAN_UNTIL:
                 delimiter = program.constant_pool[instr.arg]
                 state.pos = find_delimiter(state.input, state.pos, delimiter)
+
+            case SCAN_UNTIL_ESCAPE:
+                config = program.constant_pool[instr.arg]
+                state.pos = find_delimiter_with_escape(state.input, state.pos, config)
 
             case SCAN_INDENTED_DELIM:
                 config = parse_text_block_config(program.constant_pool[instr.arg])
@@ -535,9 +656,16 @@ function execute(program, input):
                     state.last_match_len = matched
                     state.last_match_order = order
                     state.last_match_ip = action
+                    if matched > state.best_match_len or (
+                        matched == state.best_match_len and order < state.best_match_order
+                    ):
+                        state.best_match_len = matched
+                        state.best_match_order = order
+                        state.best_match_ip = action
                 else:
                     state.failed = true
                     state.last_match_len = 0
+                state.pos = state.mark
 
             case SWITCH_BYTE:
                 table = program.jump_tables[instr.arg]
@@ -582,6 +710,18 @@ function execute(program, input):
             case SET_MATCH_IP:
                 state.last_match_ip = instr.arg
 
+            case SET_MATCH:
+                state.last_match_order = (instr.arg >> 14) & 0x3FF
+                state.last_match_ip = instr.arg & 0x3FFF
+                if state.last_match_len > 0 and (
+                    state.last_match_len > state.best_match_len or
+                    (state.last_match_len == state.best_match_len and state.last_match_order < state.best_match_order)
+                ):
+                    state.best_match_len = state.last_match_len
+                    state.best_match_order = state.last_match_order
+                    state.best_match_ip = state.last_match_ip
+                state.pos = state.mark
+
             case CLEAR_BEST:
                 state.best_match_len = 0
                 state.best_match_order = 0xFFFF
@@ -611,6 +751,14 @@ function execute(program, input):
                 state.has_pending_token = false
                 yield(token_id, state.mark, state.pos - state.mark)
                 state.mark = state.pos
+            case EMIT_AND_JUMP:
+                token_id = (instr.arg >> 14) & 0x3FF
+                jump_target = instr.arg & 0x3FFF
+                token_id = state.has_pending_token ? state.pending_token : token_id
+                state.has_pending_token = false
+                yield(token_id, state.mark, state.pos - state.mark)
+                state.mark = state.pos
+                state.pc = jump_target
 
             case EMIT_SKIP:
                 # yieldせずに進める
@@ -649,9 +797,94 @@ function execute(program, input):
 
 ## 7. シリアライズフォーマット
 
-### 7.1 LKT1コンテナフォーマット
+シリアライズの基本は CompiledProgram の生バイナリです。`.lkb1` バイナリコンテナと `.lkt1` JSONコンテナは配布やCLI向けのラッパーです。
 
-lkt1フォーマットはコンパイル済みプログラムを圧縮付きJSONコンテナでラップします。
+### 7.1 CompiledProgramバイナリ
+
+数値はすべてビッグエンディアン。コンパイル済みバイナリの構造は以下。
+
+```
+magic[4]            = "LKT1"
+format_version      u16  (現在: 3)
+user_version        u32
+
+token_names:
+  count             u16
+  entries           [u16 length + bytes] * count
+
+mode_names:
+  count             u16
+  entries           [u16 length + bytes] * count
+
+modes:
+  count             u16
+  entries           [u16 name_len + name_bytes + u32 offset] * count
+
+constant_pool:
+  byte_len          u32
+  bytes             constant_pool.to_binary
+
+dfa_tables:
+  count             u16
+  entries           [u32 byte_len + bytes] * count
+
+jump_tables:
+  count             u16
+  entries           [u32 byte_len + bytes] * count
+
+keyword_tables:
+  count             u16
+  entries           [u32 byte_len + bytes] * count
+
+token_meta:
+  count             u16
+  entries           [u16 token_id + u16 json_len + json_bytes] * count
+
+instructions:
+  count             u32
+  entries           [4 bytes per instruction] * count
+```
+
+`token_meta` はトークンIDごとのJSONオブジェクトを格納する。現行の読み込みはフォーマットバージョン3を前提とする。
+
+### 7.2 LKB1バイナリコンテナフォーマット
+
+`.lkb1` は先頭に固定ヘッダと任意のTLVメタデータを持つコンテナです。
+数値はすべてビッグエンディアン。
+
+```
+magic[4]            = "LKB1"
+header_version      u16  (現在: 4)
+flags               u16
+header_len          u32
+payload_len         u32
+format_version      u16  (CompiledProgramの形式, 現在: 3)
+reserved            u16  (0)
+sha256              bytes[32]  (payload hash)
+meta_tlv            [type: u16, len: u16, value: bytes] * n
+payload             bytes[payload_len]
+```
+
+flags (u16):
+- bit0: payload 圧縮
+- bit1: payload 暗号化
+- bit2: sha256 あり
+- bit3: meta_tlv あり
+
+TLV types:
+- 0x0001: build_id (UTF-8 string)
+- 0x0002: source_version (UTF-8 string)
+- 0x0003: token_count (u32)
+- 0x0004: mode_count (u16)
+- 0x0005: instruction_count (u32)
+- 0x0006: created_at (u64, UNIX epoch)
+- 0x0007: generator_version (UTF-8 string)
+
+SHA-256はpayloadのみを対象とする。
+
+### 7.3 LKT1コンテナフォーマット
+
+lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコンテナでラップします。
 
 ```json
 {
@@ -675,13 +908,17 @@ lkt1フォーマットはコンパイル済みプログラムを圧縮付きJSON
 | `sha256` | string | 非圧縮バイナリのSHA-256ハッシュ (必須) |
 | `data` | string | Base64エンコード、deflate圧縮されたバイナリ (必須) |
 
-### 7.2 整合性検証
+### 7.4 整合性検証
 
-1. Base64デコード → 圧縮バイト
-2. 展開（解凍） → バイナリ
-3. 長さが`uncompressed_len`と一致することを確認
-4. SHA-256ハッシュが`sha256`と一致することを確認
-5. バイナリフォーマットをパース
+1. JSONコンテナをパース
+2. Base64デコード → 圧縮バイト
+3. 展開（解凍） → バイナリ
+4. 長さが`uncompressed_len`と一致することを確認
+5. SHA-256ハッシュが`sha256`と一致することを確認
+6. バイナリフォーマットをパース
+
+`.lkb1` は `magic` / `header_version` / `format_version` と payload の `sha256` を検証してから payload をパースする。
+生バイナリは `magic` と `format_version` を検証してから直接パースする。
 
 ---
 
@@ -690,14 +927,18 @@ lkt1フォーマットはコンパイル済みプログラムを圧縮付きJSON
 | オペコード | 値 | カテゴリ | 説明 |
 |-----------|-----|---------|------|
 | `DFA_RUN` | `0x01` | DFA | DFAテーブルを実行 |
+| `DFA_RUN_IF_MATCH` | `0x02` | DFA | 失敗時ジャンプ先埋め込み型DFA実行 |
 | `SCAN_UNTIL` | `0x10` | リテラル | デリミタまでスキャン |
 | `SCAN_INDENTED_DELIM` | `0x11` | リテラル | インデント付き終端デリミタをスキャン |
 | `MATCH_LITERAL` | `0x12` | リテラル | 固定文字列をマッチ |
+| `SCAN_UNTIL_ESCAPE` | `0x13` | リテラル | エスケープ付きデリミタをスキャン |
 | `MATCH_RANGE` | `0x14` | リテラル | バイト範囲をマッチ |
+| `ADVANCE_MATCH` | `0x15` | リテラル | 最後のマッチ長だけ進める |
+| `MATCH_LITERAL_OR_JUMP` | `0x16` | リテラル | 失敗時ジャンプ先埋め込みリテラルマッチ |
 | `LITERAL_TRIE_RUN` | `0x46` | リテラル | リテラルTrieを実行 |
 | `SWITCH_BYTE` | `0x20` | 制御 | バイト値で分岐 |
 | `JUMP` | `0x21` | 制御 | 無条件ジャンプ |
-| `JUMP_IF_FAIL` | `0x23` | 制御 | 条件付きジャンプ |
+| `JUMP_IF_FAIL` | `0x23` | 制御 | 条件付きジャンプ（旧互換） |
 | `JUMP_IF_EOF` | `0x24` | 制御 | EOF時ジャンプ |
 | `PUSH_MODE` | `0x30` | モード | モードをスタックにプッシュ |
 | `POP_MODE` | `0x31` | モード | モードをスタックからポップ |
@@ -705,13 +946,17 @@ lkt1フォーマットはコンパイル済みプログラムを圧縮付きJSON
 | `EMIT_SKIP` | `0x41` | トークン | スキップ（発行なし） |
 | `EMIT_ERROR` | `0x42` | トークン | エラートークンを発行 |
 | `MARK` | `0x43` | トークン | 位置をマーク |
+| `EMIT_AND_JUMP` | `0x44` | トークン | トークン発行＋ジャンプ |
 | `KEYWORD_LOOKUP` | `0x45` | トークン | キーワード検索 |
-| `SET_MATCH_ORDER` | `0x47` | トークン | 最後のマッチ順序を設定 |
-| `SET_MATCH_IP` | `0x48` | トークン | 最後のアクションを設定 |
+| `SET_MATCH_ORDER` | `0x47` | トークン | 最後のマッチ順序を設定（旧互換） |
+| `SET_MATCH_IP` | `0x48` | トークン | 最後のアクションを設定（旧互換） |
 | `CLEAR_BEST` | `0x49` | トークン | 最良マッチ追跡をリセット |
-| `UPDATE_BEST` | `0x4A` | トークン | 最良マッチを更新 |
-| `RESET_POS` | `0x4B` | トークン | 位置をマークに戻す |
+| `UPDATE_BEST` | `0x4A` | トークン | 最良マッチを更新（旧互換） |
+| `RESET_POS` | `0x4B` | トークン | 位置をマークに戻す（旧互換） |
 | `COMMIT_BEST` | `0x4C` | トークン | 最良マッチを確定 |
+| `SET_MATCH` | `0x4D` | トークン | マッチ順序とアクションを統合設定 |
+| `LITERAL_TRIE_COMMIT` | `0x4E` | トークン | リテラルTrie実行＋確定（統合） |
+| `EMIT_SKIP_AND_JUMP` | `0x4F` | トークン | スキップ＋ジャンプ（統合） |
 | `HALT` | `0xFF` | 特殊 | 実行停止 |
 
 ---
@@ -747,4 +992,6 @@ lkt1フォーマットはコンパイル済みプログラムを圧縮付きJSON
 
 | バージョン | 日付 | 変更内容 |
 |-----------|------|---------|
-| 1.0 | 2025-01 | 初版 |
+| 1.2 | 2026-01 | バイトコード最適化と統合オペコード、旧互換オペコードを反映 |
+| 1.1 | 2026-01 | `DFA_RUN_IF_MATCH`オペコード（失敗時ジャンプ先埋め込み）を追加 |
+| 1.0 | 2026-01 | 初版 |

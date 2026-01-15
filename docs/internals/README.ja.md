@@ -97,6 +97,7 @@ flowchart LR
     subgraph 処理
         C[SWITCH_BYTE<br/>分岐]
         D[DFA_RUN<br/>正規表現マッチ]
+        D2[DFA_RUN_IF_MATCH<br/>単一候補最適化]
         E[LITERAL_TRIE_RUN<br/>リテラルマッチ]
         F[UPDATE_BEST<br/>最良選択]
         G[EMIT<br/>トークン出力]
@@ -109,8 +110,10 @@ flowchart LR
     A --> C
     B --> C
     C --> D
+    C --> D2
     C --> E
     D --> F
+    D2 --> G
     E --> F
     F --> G
     G --> H

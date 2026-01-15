@@ -211,9 +211,32 @@ flowchart TB
   child_idx   (u32)  - 子ノードインデックス
 ```
 
-### 正規表現トークン → DFA_RUN
+### 正規表現トークン → DFA_RUN / DFA_RUN_IF_MATCH
 
-正規表現パターンはDFAにコンパイルされ、`DFA_RUN`命令で実行されます。
+正規表現パターンはDFAにコンパイルされ、状況に応じて異なる命令で実行されます。
+
+#### 単一候補の場合: DFA_RUN_IF_MATCH
+
+あるバイトで開始する候補が1つの正規表現のみの場合、`DFA_RUN_IF_MATCH`命令を使用します。この命令は失敗時のジャンプ先を引数に埋め込むことで、別途`JUMP_IF_FAIL`命令を必要としません。
+
+```
+引数エンコーディング: (dfa_id << 16) | fail_target
+- dfa_id (8bit): DFAテーブルID（最大256）
+- fail_target (16bit): 失敗時のジャンプ先（最大65536）
+```
+
+```ruby
+# 単一候補の場合
+if candidates.size == 1 && token_def.regex?
+  dfa_id = compile_regex_to_dfa(token_def.pattern)
+  emit_dfa_run_if_match(dfa_id, default_label)  # JUMP_IF_FAIL不要
+  compile_token_action(token_def, loop_start)
+end
+```
+
+#### 複数候補の場合: DFA_RUN
+
+複数のトークンが同じバイトで開始する場合、`DFA_RUN`命令を使用し、最良マッチ追跡を行います。
 
 ```ruby
 def compile_regex_to_dfa(pattern)

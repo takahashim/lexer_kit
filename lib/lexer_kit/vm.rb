@@ -111,7 +111,7 @@ module LexerKit
 
       # Match a literal trie against input.
       #
-      # The trie data format is documented in docs/binary_format.md.
+      # The trie data format is documented in docs/ir-spec.md.
       #
       # @param trie_data [String] binary trie data from constant pool
       # @param input [String] input bytes to match
