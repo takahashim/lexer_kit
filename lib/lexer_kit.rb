@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "lexer_kit/version"
+require_relative "lexer_kit/errors"
 require_relative "lexer_kit/core"
 require_relative "lexer_kit/ir"
 require_relative "lexer_kit/dfa"
@@ -26,8 +27,6 @@ rescue LoadError
 end
 
 module LexerKit
-  class Error < StandardError; end
-
   module RegexAstProvider
     def to_ast
       raise NotImplementedError

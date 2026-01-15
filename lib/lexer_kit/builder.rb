@@ -40,7 +40,7 @@ module LexerKit
       # @param name [Symbol] keyword token name
       # @param value [String] keyword string
       def keyword(name, value)
-        @keywords[value] = name
+        @keywords[value.freeze] = name
       end
 
       # Define multiple keywords at once
