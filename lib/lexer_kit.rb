@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "lexer_kit/version"
-require_relative "lexer_kit/errors"
-require_relative "lexer_kit/core"
+require_relative "lexer_kit/core"      # Load first (errors depend on Core::Source, Core::Diagnostic)
+require_relative "lexer_kit/errors"    # Load after core
 require_relative "lexer_kit/ir"
 require_relative "lexer_kit/dfa"
 require_relative "lexer_kit/builder"

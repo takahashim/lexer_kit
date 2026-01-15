@@ -9,8 +9,6 @@ require_relative "builder/validator"
 module LexerKit
   # Builder provides the DSL for defining lexers.
   class Builder
-    DiagnosticError = Core::DiagnosticError
-
     # DSL methods for defining lexers.
     # These methods are available within the `LexerKit.build` block.
     module DSL
@@ -95,7 +93,7 @@ module LexerKit
         unless delimiter
           location = caller_locations(1, 1).first
           message = "delimited requires `delimiter:` parameter"
-          raise DiagnosticError.from_location(location, message)
+          raise LexerKit::BuildError.from_location(location, message)
         end
         location = caller_locations(1, 1).first
 
@@ -127,11 +125,11 @@ module LexerKit
         location = caller_locations(1, 1).first
         unless open
           message = "scan_until requires `open:` parameter"
-          raise DiagnosticError.from_location(location, message)
+          raise LexerKit::BuildError.from_location(location, message)
         end
         unless close
           message = "scan_until requires `close:` parameter"
-          raise DiagnosticError.from_location(location, message)
+          raise LexerKit::BuildError.from_location(location, message)
         end
 
         mode_name = next_internal_mode_name(name)
@@ -157,15 +155,15 @@ module LexerKit
         location = caller_locations(1, 1).first
         unless open
           message = "text_block requires `open:` parameter"
-          raise DiagnosticError.from_location(location, message)
+          raise LexerKit::BuildError.from_location(location, message)
         end
         unless close
           message = "text_block requires `close:` parameter"
-          raise DiagnosticError.from_location(location, message)
+          raise LexerKit::BuildError.from_location(location, message)
         end
         unless %i[same_or_less none].include?(indent)
           message = "text_block indent must be :same_or_less or :none"
-          raise DiagnosticError.from_location(location, message)
+          raise LexerKit::BuildError.from_location(location, message)
         end
 
         mode_name = :"#{name}_text"

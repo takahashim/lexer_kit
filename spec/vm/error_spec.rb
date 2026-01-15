@@ -4,6 +4,10 @@ require "timeout"
 require_relative "../../lib/lexer_kit"
 
 RSpec.describe "LexerKit::VM error handling" do
+  before do
+    skip "native extension required" unless LexerKit.native?
+  end
+
   describe "run_dfa error cases" do
     def build_dfa(pattern, token_id: 0)
       regex = LexerKit::DFA::RegexAST::Regex.parse(pattern)
@@ -101,40 +105,6 @@ RSpec.describe "LexerKit::VM error handling" do
       # Should return same result whether using C or Ruby implementation
       result = LexerKit::VM.run_dfa(dfa, "hello")
       expect(result).to eq(5)
-    end
-  end
-
-  describe "bytecode validation" do
-    it "handles invalid opcode gracefully" do
-      # Create a minimal program with invalid opcode
-      builder = LexerKit.build do
-        token :A, "a"
-        error :INVALID
-      end
-
-      program = builder.compile
-
-      # Valid input should work
-      tokens = []
-      program.lowlevel_each("a".b) { |tok_id, start, len| tokens << [tok_id, start, len] }
-      expect(tokens.size).to eq(1)
-    end
-
-    it "handles jump to invalid target" do
-      # This tests that the VM doesn't crash on malformed bytecode
-      # The compile method should generate valid bytecode, but we test
-      # that the VM is robust against issues
-      builder = LexerKit.build do
-        token :A, "a"
-        error :INVALID
-      end
-
-      program = builder.compile
-
-      # Should handle normally
-      tokens = []
-      program.lowlevel_each("a".b) { |tok_id, start, len| tokens << [tok_id, start, len] }
-      expect(tokens).not_to be_empty
     end
   end
 

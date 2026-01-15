@@ -18,7 +18,7 @@ RSpec.describe "Native extension safety" do
     it "loads valid native data successfully" do
       program = LexerKit.build { token :X, "x"; error :INVALID }.compile
       expect { program.load_native! }.not_to raise_error
-      expect(program.native?).to be true
+      expect(LexerKit.native?).to be true
     end
 
     it "raises error on invalid data type" do

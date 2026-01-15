@@ -3,6 +3,10 @@
 require_relative "../../lib/lexer_kit"
 
 RSpec.describe LexerKit::VM do
+  before do
+    skip "native extension required" unless LexerKit.native?
+  end
+
   describe ".run_dfa" do
     def build_dfa(pattern, token_id: 0)
       regex = LexerKit::DFA::RegexAST::Regex.parse(pattern)

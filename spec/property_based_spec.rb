@@ -142,7 +142,7 @@ RSpec.describe "Property-Based Tests" do
     context "with random inputs" do
       50.times do |i|
         it "handles random lexer-friendly input ##{i} without crashing" do
-          skip "Native extension not available" unless simple_lexer.native?
+          skip "Native extension not available" unless LexerKit.native?
 
           input = Generators.lexer_friendly_string(@rng, min_len: 1, max_len: 500)
           tokens = lex_tokens(simple_lexer, input)
@@ -156,7 +156,7 @@ RSpec.describe "Property-Based Tests" do
     context "with binary inputs (all byte values)" do
       20.times do |i|
         it "handles binary input ##{i} without crashing" do
-          skip "Native extension not available" unless simple_lexer.native?
+          skip "Native extension not available" unless LexerKit.native?
 
           input = Generators.binary_string(@rng, min_len: 1, max_len: 100)
           tokens = lex_tokens(simple_lexer, input)
@@ -188,7 +188,7 @@ RSpec.describe "Property-Based Tests" do
         "hello\xFFworld",
       ].each do |input|
         it "handles edge case: #{input.bytes.first(20).inspect}..." do
-          skip "Native extension not available" unless simple_lexer.native?
+          skip "Native extension not available" unless LexerKit.native?
 
           tokens = lex_tokens(simple_lexer, input)
           expect(tokens).to be_an(Array)
@@ -312,7 +312,7 @@ RSpec.describe "Property-Based Tests" do
 
   describe "Stress tests" do
     it "handles very long tokens" do
-      skip "Native extension not available" unless simple_lexer.native?
+      skip "Native extension not available" unless LexerKit.native?
 
       # 100KB single word
       input = "a" * 100_000
@@ -324,7 +324,7 @@ RSpec.describe "Property-Based Tests" do
     end
 
     it "handles many small tokens" do
-      skip "Native extension not available" unless simple_lexer.native?
+      skip "Native extension not available" unless LexerKit.native?
 
       # 50,000 single-character tokens
       input = ("a " * 25_000).strip
@@ -346,7 +346,7 @@ RSpec.describe "Property-Based Tests" do
         error :INVALID
       end.compile
 
-      skip "Native extension not available" unless mode_lexer.native?
+      skip "Native extension not available" unless LexerKit.native?
 
       # Many short strings
       input = ('"x" ' * 1000).strip

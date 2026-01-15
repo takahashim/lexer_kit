@@ -77,13 +77,13 @@ RSpec.describe LexerKit::DFA do
 
     it "raises error for unsupported group extensions" do
       parser = LexerKit::DFA::RegexParser.new("(?=abc)")
-      expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError, /unsupported group extension/)
+      expect { parser.parse }.to raise_error(LexerKit::ParseError, /unsupported group extension/)
     end
 
     describe "ParseError" do
       it "includes source and position" do
         parser = LexerKit::DFA::RegexParser.new("(a|b))")
-        expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError) do |e|
+        expect { parser.parse }.to raise_error(LexerKit::ParseError) do |e|
           expect(e.source).to be_a(LexerKit::Core::Source)
           expect(e.source.bytes).to eq("(a|b))".b)
           expect(e.position).to eq(5)
@@ -92,7 +92,7 @@ RSpec.describe LexerKit::DFA do
 
       it "provides diagnostic object" do
         parser = LexerKit::DFA::RegexParser.new("(?=abc)")
-        expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError) do |e|
+        expect { parser.parse }.to raise_error(LexerKit::ParseError) do |e|
           expect(e.diagnostic).to be_a(LexerKit::Core::Diagnostic)
           expect(e.diagnostic.level).to eq(:error)
         end
@@ -101,7 +101,7 @@ RSpec.describe LexerKit::DFA do
       describe "render output" do
         def expect_error_render(pattern, message:, position:, check_pattern: true)
           parser = LexerKit::DFA::RegexParser.new(pattern)
-          expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError) do |e|
+          expect { parser.parse }.to raise_error(LexerKit::ParseError) do |e|
             rendered = e.render(color: false)
             expect(rendered).to include(message)
             expect(rendered.force_encoding("UTF-8")).to include(pattern) if check_pattern
@@ -173,7 +173,7 @@ RSpec.describe LexerKit::DFA do
       describe "diagnostic format" do
         it "formats single character error with caret" do
           parser = LexerKit::DFA::RegexParser.new("abc)")
-          expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError) do |e|
+          expect { parser.parse }.to raise_error(LexerKit::ParseError) do |e|
             lines = e.render(color: false).lines.map(&:chomp)
             expect(lines[0]).to match(/^1:4: error: unexpected character/)
             expect(lines[1]).to eq(" 1 | abc)")
@@ -183,7 +183,7 @@ RSpec.describe LexerKit::DFA do
 
         it "formats error at start of pattern" do
           parser = LexerKit::DFA::RegexParser.new("*")
-          expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError) do |e|
+          expect { parser.parse }.to raise_error(LexerKit::ParseError) do |e|
             lines = e.render(color: false).lines.map(&:chomp)
             expect(lines[0]).to match(/^1:1: error: unexpected '\*'/)
             expect(lines[1]).to eq(" 1 | *")
@@ -193,7 +193,7 @@ RSpec.describe LexerKit::DFA do
 
         it "formats error at end of pattern" do
           parser = LexerKit::DFA::RegexParser.new("abc\\")
-          expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError) do |e|
+          expect { parser.parse }.to raise_error(LexerKit::ParseError) do |e|
             lines = e.render(color: false).lines.map(&:chomp)
             expect(lines[0]).to match(/^1:5: error: unexpected end of pattern/)
             expect(lines[1]).to eq(" 1 | abc\\")
@@ -426,12 +426,12 @@ RSpec.describe LexerKit::DFA do
 
     it "rejects negated character class with multi-byte characters" do
       parser = LexerKit::DFA::RegexParser.new("[^あ]")
-      expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError, /negated char class/)
+      expect { parser.parse }.to raise_error(LexerKit::ParseError, /negated char class/)
     end
 
     it "rejects mixed byte and multi-byte ranges in character class" do
       parser = LexerKit::DFA::RegexParser.new("[a-あ]")
-      expect { parser.parse }.to raise_error(LexerKit::DFA::RegexParser::ParseError, /mixed byte and multibyte range/)
+      expect { parser.parse }.to raise_error(LexerKit::ParseError, /mixed byte and multibyte range/)
     end
 
     it "handles multi-byte ranges in character class" do

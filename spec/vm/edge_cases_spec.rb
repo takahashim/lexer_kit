@@ -3,6 +3,10 @@
 require_relative "../../lib/lexer_kit"
 
 RSpec.describe "LexerKit::VM edge cases" do
+  before do
+    skip "native extension required" unless LexerKit.native?
+  end
+
   describe "run_dfa edge cases" do
     def build_dfa(pattern, token_id: 0)
       regex = LexerKit::DFA::RegexAST::Regex.parse(pattern)
@@ -217,20 +221,28 @@ RSpec.describe "LexerKit::VM edge cases" do
   describe "mode stack limits" do
     it "handles deep mode stack (up to 64 levels)" do
       builder = LexerKit.build do
-        # Create nested modes
-        token :OPEN, "{", push: :level1
-        64.times do |i|
+        mode :default do
+          token :OPEN, "{", push: :level1
+        end
+
+        # Create 63 nested modes (level1 to level63)
+        # Each mode pushes to the next level
+        63.times do |i|
           mode "level#{i + 1}".to_sym do
             token :CLOSE, "}", pop: true
             token :CONTENT, /[^{}]+/
+            if i < 62
+              token :OPEN, "{", push: "level#{i + 2}".to_sym
+            end
           end
         end
+
         error :INVALID
       end
 
       program = builder.compile
 
-      # Test with nested input that doesn't exceed 64 levels
+      # Test with 10 nested levels (well within the 64 limit)
       input = "{" * 10 + "x" + "}" * 10
       tokens = []
       program.lowlevel_each(input.b) { |tok_id, start, len| tokens << [tok_id, start, len] }

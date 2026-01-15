@@ -96,8 +96,8 @@ module LexerKit
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
       # @raise [RuntimeError] if C extension is not loaded
-      def lowlevel_each(bytes, &block)
-        raise "C extension not loaded. Call load_native! first." unless native?
+      def lowlevel_each(bytes, &)
+        raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
 
         bytes = bytes.b
         lex_native(bytes) { |tok, start, len| yield tok, start, len }
@@ -147,7 +147,7 @@ module LexerKit
       # @return [LexStreamNative]
       # @raise [RuntimeError] if C extension is not loaded
       def stream(input)
-        raise "C extension not loaded. Call load_native! first." unless native?
+        raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
 
         LexStreamNative.new(self, input)
       end
@@ -180,7 +180,7 @@ module LexerKit
       # Load native representation for fast lexing
       # @return [self]
       def load_native!
-        return self if native?
+        return self unless LexerKit.native?
 
         load_from_ruby(to_native_data) if respond_to?(:load_from_ruby)
         self
@@ -212,14 +212,8 @@ module LexerKit
         Serializer.from_binary(bytes)
       end
 
-      # Check if native code is loaded for this instance
-      # @return [Boolean]
-      def native?
-        respond_to?(:native_loaded?) && native_loaded?
-      end
-
       def inspect
-        "#<CompiledProgram v#{@version} instructions=#{@instructions.size} tokens=#{@token_names.size} native=#{native?}>"
+        "#<CompiledProgram v#{@version} instructions=#{@instructions.size} tokens=#{@token_names.size} native=#{LexerKit.native?}>"
       end
     end
   end

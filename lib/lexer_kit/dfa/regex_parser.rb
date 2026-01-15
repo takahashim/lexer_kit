@@ -11,17 +11,6 @@ module LexerKit
     # - Grouping: (), (?:...)
     # - Escapes: \\, \., \[, etc.
     class RegexParser
-      # Parse error with source location for diagnostics
-      class ParseError < Core::DiagnosticError
-        attr_reader :position
-
-        def initialize(message, source: nil, position: nil)
-          @position = position # character position (codepoint-based)
-          span = source.span_for_char_index(position) if source && position
-          super(message, source: source, span: span)
-        end
-      end
-
       # Include AST types from RegexAST module
       include RegexAST
 
@@ -41,7 +30,7 @@ module LexerKit
 
       def error(message)
         source = Core::Source.new(@source)
-        raise ParseError.new(message, source: source, position: @pos)
+        raise LexerKit::ParseError.new(message, source: source, position: @pos)
       end
 
       def parse_alternation

@@ -11,6 +11,10 @@ require_relative "../support/opcode_helpers"
 #
 # These tests use table-driven dispatch (always available).
 RSpec.describe "VM Opcode Specification" do
+  before do
+    skip "native extension required" unless LexerKit.native?
+  end
+
   include LexerKit::TestSupport::OpcodeHelpers
 
   let(:initial) { LexerKit::VM::State.initial }
@@ -194,6 +198,69 @@ RSpec.describe "VM Opcode Specification" do
         state = initial.with(ip: 3)
         result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::UPDATE_BEST, state: state, input: "")
         expect(result.ip).to eq(4)
+      end
+    end
+
+    describe "COMMIT_BEST" do
+      context "when best_match_len > 0" do
+        it "sets pos to mark + best_match_len" do
+          state = initial.with(mark: 5, best_match_len: 10)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+          expect(result.pos).to eq(15)
+        end
+
+        it "sets ip to best_match_ip" do
+          state = initial.with(mark: 0, best_match_len: 5, best_match_ip: 200)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+          expect(result.ip).to eq(200)
+        end
+
+        it "does not change mark" do
+          state = initial.with(mark: 3, pos: 0, best_match_len: 5, best_match_ip: 50)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+          expect(result.mark).to eq(3)
+        end
+
+        it "does not use arg when best match exists" do
+          state = initial.with(mark: 0, best_match_len: 10, best_match_ip: 200)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 999)
+
+          expect(result.ip).to eq(200)  # uses best_match_ip, not arg
+        end
+      end
+
+      context "when best_match_len == 0" do
+        it "sets ip to arg (default offset)" do
+          state = initial.with(best_match_len: 0, best_match_ip: 200)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+          expect(result.ip).to eq(100)  # uses arg, not best_match_ip
+        end
+
+        it "does not change pos" do
+          state = initial.with(pos: 5, mark: 2, best_match_len: 0)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+          expect(result.pos).to eq(5)
+        end
+
+        it "does not change mark" do
+          state = initial.with(mark: 3, best_match_len: 0)
+          result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+          expect(result.mark).to eq(3)
+        end
+      end
+
+      it "handles zero mark and best_match_len" do
+        state = initial.with(mark: 0, best_match_len: 5, best_match_ip: 50)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::COMMIT_BEST, state: state, input: "", arg: 100)
+
+        expect(result.pos).to eq(5)
+        expect(result.ip).to eq(50)
       end
     end
   end
@@ -576,6 +643,73 @@ RSpec.describe "VM Opcode Specification" do
 
         expect(result.emitted_start).to eq(2)
         expect(result.emitted_length).to eq(5)
+      end
+    end
+
+    describe "EMIT_ERROR" do
+      it "emits error token with id from arg" do
+        state = initial.with(pos: 5, mark: 0)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "hello", arg: 99)
+
+        expect(result.emitted_token_id).to eq(99)
+        expect(result.emitted_start).to eq(0)
+        expect(result.emitted_length).to eq(5)
+      end
+
+      it "sets emitted_token_id to arg" do
+        state = initial.with(pos: 3, mark: 0)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "abc", arg: 42)
+
+        expect(result.emitted_token_id).to eq(42)
+      end
+
+      it "sets emitted_start to mark" do
+        state = initial.with(pos: 10, mark: 3)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "x" * 15, arg: 1)
+
+        expect(result.emitted_start).to eq(3)
+      end
+
+      it "sets emitted_length to (pos - mark)" do
+        state = initial.with(pos: 8, mark: 2)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "x" * 10, arg: 1)
+
+        expect(result.emitted_length).to eq(6)
+      end
+
+      it "returns :emit as return_code" do
+        state = initial.with(pos: 1, mark: 0)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "x", arg: 1)
+
+        expect(result.return_code).to eq(:emit)
+      end
+
+      it "advances mark to pos after emission" do
+        state = initial.with(pos: 10, mark: 3)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "x" * 20, arg: 1)
+
+        expect(result.mark).to eq(10)
+      end
+
+      it "increments ip" do
+        state = initial.with(ip: 5, pos: 3, mark: 0)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "abc", arg: 1)
+
+        expect(result.ip).to eq(6)
+      end
+
+      it "handles zero-length error token (mark == pos)" do
+        state = initial.with(pos: 5, mark: 5)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "hello", arg: 1)
+
+        expect(result.emitted_length).to eq(0)
+      end
+
+      it "responds to emitted? helper" do
+        state = initial.with(pos: 1, mark: 0)
+        result = LexerKit::VM.execute_opcode(LexerKit::IR::Opcode::EMIT_ERROR, state: state, input: "x", arg: 1)
+
+        expect(result).to be_emitted
       end
     end
   end

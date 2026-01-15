@@ -6,14 +6,12 @@ module LexerKit
   class Builder
     # Validator checks builder definitions for errors before compilation.
     class Validator
-      DiagnosticError = Core::DiagnosticError
-
       def initialize(builder)
         @builder = builder
       end
 
       # Validate all definitions
-      # @raise [DiagnosticError] if validation fails
+      # @raise [LexerKit::BuildError] if validation fails
       def validate!
         validate_mode_references!
       end
@@ -38,7 +36,7 @@ module LexerKit
         message = "undefined mode :#{mode_name}"
         notes = suggestion ? ["did you mean :#{suggestion}?"] : nil
 
-        raise DiagnosticError.from_location(token_def.location, message, notes: notes)
+        raise LexerKit::BuildError.from_location(token_def.location, message, notes: notes)
       end
 
       def find_similar_mode(target, candidates)

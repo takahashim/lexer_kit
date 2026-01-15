@@ -4,9 +4,6 @@ module LexerKit
   class Builder
     # Compiler transforms Builder definitions into IR::CompiledProgram.
     class Compiler
-      class Error < Core::DiagnosticError
-      end
-
       def initialize(builder)
         @builder = builder
         @instructions = []
@@ -572,7 +569,7 @@ module LexerKit
       def resolve_jumps
         @pending_jumps.each do |instr_idx, label|
           offset = @labels[label]
-          raise Error, "unresolved label #{label}" unless offset
+          raise LexerKit::CompileError, "unresolved label #{label}" unless offset
 
           instr = @instructions[instr_idx]
           @instructions[instr_idx] = IR::Instruction.new(instr.opcode, offset)
@@ -582,7 +579,7 @@ module LexerKit
         # Encoding: (dfa_id << 14) | fail_target (10+14 bits)
         @pending_dfa_run_if_match.each do |instr_idx, dfa_id, fail_label|
           fail_offset = @labels[fail_label]
-          raise Error, "unresolved label #{fail_label}" unless fail_offset
+          raise LexerKit::CompileError, "unresolved label #{fail_label}" unless fail_offset
 
           arg = (dfa_id << 14) | fail_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::DFA_RUN_IF_MATCH, arg)
@@ -592,7 +589,7 @@ module LexerKit
         # Encoding: (const_id << 14) | fail_target (10+14 bits)
         @pending_match_literal_or_jump.each do |instr_idx, const_id, fail_label|
           fail_offset = @labels[fail_label]
-          raise Error, "unresolved label #{fail_label}" unless fail_offset
+          raise LexerKit::CompileError, "unresolved label #{fail_label}" unless fail_offset
 
           arg = (const_id << 14) | fail_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::MATCH_LITERAL_OR_JUMP, arg)
@@ -610,7 +607,7 @@ module LexerKit
         # Encoding: (order << 14) | action_ip (10+14 bits)
         @pending_set_match.each do |instr_idx, order, action_label|
           action_offset = @labels[action_label]
-          raise Error, "unresolved label #{action_label}" unless action_offset
+          raise LexerKit::CompileError, "unresolved label #{action_label}" unless action_offset
 
           arg = (order << 14) | action_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::SET_MATCH, arg)
@@ -620,7 +617,7 @@ module LexerKit
         # Encoding: (const_id << 14) | fail_target (10+14 bits)
         @pending_literal_trie_commit.each do |instr_idx, const_id, fail_label|
           fail_offset = @labels[fail_label]
-          raise Error, "unresolved label #{fail_label}" unless fail_offset
+          raise LexerKit::CompileError, "unresolved label #{fail_label}" unless fail_offset
 
           arg = (const_id << 14) | fail_offset
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::LITERAL_TRIE_COMMIT, arg)

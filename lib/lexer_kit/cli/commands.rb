@@ -107,7 +107,7 @@ module LexerKit
 
           puts "LexerKit Compiled Program"
           puts "  Version:      #{lexer.version}"
-          puts "  Native:       #{lexer.native? ? 'enabled' : 'disabled'}"
+          puts "  Native:       #{LexerKit.native? ? 'enabled' : 'disabled'}"
           puts
 
           puts "Tokens (#{lexer.tokens.size}):"
