@@ -6,11 +6,13 @@
 # Compile .lkt1 first:
 #   lexer_kit compile examples/json_lexer.rb
 
-require_relative "../lib/lexer_kit"
+require_relative "../../lib/lexer_kit"
 
 class JsonParser
   def initialize
-    @lexer = LexerKit.load_lexer("json_lexer.lkt1")
+    # Load from examples/blobs directory
+    lexer_path = File.expand_path("../blobs/json_lexer.lkt1", __dir__)
+    @lexer = LexerKit.load_lexer(lexer_path)
   end
 
   def tokenize(input)

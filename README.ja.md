@@ -364,12 +364,14 @@ lexer_kit compile lexer.rb -o output.lkt1
 ### lexerの読み込み
 
 ```ruby
-# Load from same directory as caller
-lexer = LexerKit.load_lexer("lexer.lkt1")
+# 相対パスで読み込み（カレントディレクトリから）
+lexer = LexerKit.load_lexer("lexers/lexer.lkt1")
 
-# Load from relative directory
-lexer = LexerKit.load_lexer("lexer.lkt1", dir: "lexers")
-lexer = LexerKit.load_lexer("lexer.lkt1", dir: "../../data/lexers")
+# 絶対パスで読み込み
+lexer = LexerKit.load_lexer("/path/to/lexer.lkt1")
+
+# ファイル位置を基準に読み込み（gem/ライブラリでの推奨方法）
+lexer = LexerKit.load_lexer(File.expand_path("../data/lexer.lkt1", __dir__))
 ```
 
 ### 推奨パターン
@@ -378,7 +380,8 @@ lexer = LexerKit.load_lexer("lexer.lkt1", dir: "../../data/lexers")
 # lib/my_language/lexer.rb
 module MyLanguage
   def self.lexer
-    @lexer ||= LexerKit.load_lexer("lexer.lkt1", dir: "../../data")
+    # lib/my_language/data/lexer.lkt1 から読み込み
+    @lexer ||= LexerKit.load_lexer(File.expand_path("data/lexer.lkt1", __dir__))
   end
 end
 ```

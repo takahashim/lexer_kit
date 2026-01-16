@@ -22,7 +22,7 @@ end
 #
 class ECMAScriptParser
   def initialize(lexer: nil)
-    @lexer = lexer || LexerKit.load_lexer("ecmascript.lkt1", dir: "../blobs")
+    @lexer = lexer || LexerKit.load_lexer(File.expand_path("../blobs/ecmascript.lkt1", __dir__))
   end
 
   # Parse source code and return an array of tokens

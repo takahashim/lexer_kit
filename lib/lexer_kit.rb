@@ -91,60 +91,50 @@ module LexerKit
     Builder.new.tap { |b| b.instance_eval(&block) if block }
   end
 
-  # Load a lexer by name
+  # Load a compiled lexer from .lkt1 or .lkb1 file
   #
-  # By default, looks for the file in the same directory as the caller.
-  # Use dir: to specify a relative path from the caller's directory.
-  #
-  # @param name [String] lexer filename (e.g., "json.lkt1")
-  # @param dir [String, nil] relative directory from caller's location
+  # @param path [String] path to lexer file (relative or absolute)
   # @return [IR::CompiledProgram] compiled lexer program
-  # @raise [ArgumentError] if file not found or absolute path given
+  # @raise [ArgumentError] if file not found or invalid extension
   #
-  # @example Load from same directory
-  #   LexerKit.load_lexer("json.lkt1")
+  # @example Load from relative path
+  #   LexerKit.load_lexer("lexers/json.lkt1")
+  #   LexerKit.load_lexer(File.expand_path("../data/json.lkt1", __dir__))
   #
-  # @example Load from relative directory
-  #   LexerKit.load_lexer("json.lkt1", dir: "lexers")
-  #   LexerKit.load_lexer("json.lkt1", dir: "../../data/lexers")
-  def self.load_lexer(name, dir: nil)
-    caller_loc = caller_locations(1, 1).first
-    caller_path = caller_loc&.path
+  # @example Load from absolute path
+  #   LexerKit.load_lexer("/path/to/json.lkt1")
+  def self.load_lexer(path)
+    # Expand relative/absolute paths from current directory
+    path = File.expand_path(path)
 
-    # eval等で実ファイルがない場合はdir:必須
-    if caller_path.nil? || caller_path.start_with?("(") || !File.exist?(caller_path)
-      raise ArgumentError, "Cannot auto-detect directory from eval context. Use dir: parameter." if dir.nil?
-
-      # dir: が指定されていればカレントディレクトリからの相対パスとして扱う
-      caller_dir = Dir.pwd
-    else
-      caller_dir = File.dirname(caller_path)
-    end
-
-    if dir
-      raise ArgumentError, "Absolute path not allowed: #{dir}" if dir.start_with?("/")
-
-      dir = File.expand_path(dir, caller_dir)
-    else
-      dir = caller_dir
-    end
-
-    path = File.join(dir, name)
     raise ArgumentError, "Lexer not found: #{path}" unless File.exist?(path)
 
-    Core.load_lkt(path)
+    if path.end_with?(".lkt1")
+      Core.load_lkt(path)
+    elsif path.end_with?(".lkb1")
+      Core.load_lkb(path)
+    else
+      raise ArgumentError, "Expected .lkt1 or .lkb1 file: #{path}"
+    end
   end
 
   # Load a builder from DSL source file
   #
-  # @param path [String] path to DSL source file (.rb)
+  # @param path [String] path to DSL source file (relative or absolute)
   # @return [Builder] builder instance
   # @raise [ArgumentError] if file doesn't return Builder instance
   #
-  # @example Load builder from source
-  #   builder = LexerKit.load_builder("examples/languages/json.rb")
-  #   lexer = builder.compile
+  # @example Load from relative path
+  #   LexerKit.load_builder("examples/languages/json.rb")
+  #
+  # @example Load from absolute path
+  #   LexerKit.load_builder("/path/to/json.rb")
   def self.load_builder(path)
+    # Expand relative/absolute paths from current directory
+    path = File.expand_path(path)
+
+    raise ArgumentError, "Builder source not found: #{path}" unless File.exist?(path)
+
     content = File.read(path)
     result = eval(content, TOPLEVEL_BINDING, path) # rubocop:disable Security/Eval
 

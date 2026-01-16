@@ -80,15 +80,7 @@ module LexerKit
 
     # Load lexer from .lkt1 or .lkb1 file
     def self.load_lexer(path)
-      raise ArgumentError, "File not found: #{path}" unless File.exist?(path)
-
-      if path.end_with?(".lkt1")
-        Core.load_lkt(path)
-      elsif path.end_with?(".lkb1")
-        Core.load_lkb(path)
-      else
-        raise ArgumentError, "Expected .lkt1 or .lkb1 file: #{path}"
-      end
+      LexerKit.load_lexer(path)
     end
   end
 end

@@ -65,7 +65,7 @@ RSpec.describe LexerKit::CLI do
     end
 
     it "raises for non-existent file" do
-      expect { LexerKit::CLI.load_lexer("nonexistent.rb") }.to raise_error(ArgumentError, /File not found/)
+      expect { LexerKit::CLI.load_lexer("nonexistent.rb") }.to raise_error(ArgumentError, /Lexer not found/)
     end
   end
 

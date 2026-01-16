@@ -364,12 +364,14 @@ lexer_kit compile lexer.rb -o output.lkt1
 ### Loading Compiled Lexers
 
 ```ruby
-# Load from same directory as caller
-lexer = LexerKit.load_lexer("lexer.lkt1")
+# Load from relative path (from current directory)
+lexer = LexerKit.load_lexer("lexers/lexer.lkt1")
 
-# Load from relative directory
-lexer = LexerKit.load_lexer("lexer.lkt1", dir: "lexers")
-lexer = LexerKit.load_lexer("lexer.lkt1", dir: "../../data/lexers")
+# Load from absolute path
+lexer = LexerKit.load_lexer("/path/to/lexer.lkt1")
+
+# Load relative to file location (recommended for gems/libraries)
+lexer = LexerKit.load_lexer(File.expand_path("../data/lexer.lkt1", __dir__))
 ```
 
 ### Recommended Pattern
@@ -378,7 +380,8 @@ lexer = LexerKit.load_lexer("lexer.lkt1", dir: "../../data/lexers")
 # lib/my_language/lexer.rb
 module MyLanguage
   def self.lexer
-    @lexer ||= LexerKit.load_lexer("lexer.lkt1", dir: "data")
+    # Load from lib/my_language/data/lexer.lkt1
+    @lexer ||= LexerKit.load_lexer(File.expand_path("data/lexer.lkt1", __dir__))
   end
 end
 ```
