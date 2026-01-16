@@ -2,11 +2,10 @@
 # frozen_string_literal: true
 
 require_relative "../../lib/lexer_kit"
-require_relative "../../lib/lexer_kit/cli"
 
 # Load and compile the GraphQL lexer
 GRAPHQL_DSL_PATH = File.expand_path("../languages/graphql.rb", __dir__)
-GRAPHQL_LEXER = LexerKit::CLI.load_builder(GRAPHQL_DSL_PATH).compile
+GRAPHQL_LEXER = LexerKit.load_builder(GRAPHQL_DSL_PATH).compile
 
 # Demo 1: GraphQL Query
 input = <<~GRAPHQL

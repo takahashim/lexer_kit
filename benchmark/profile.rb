@@ -95,10 +95,10 @@ end
 lexer = case options[:lexer]
         when "json"
           path = File.expand_path("../examples/languages/json.rb", __dir__)
-          LexerKit::CLI.load_builder(path).compile
+          LexerKit.load_builder(path).compile
         when "ecmascript"
           path = File.expand_path("../examples/languages/ecmascript.rb", __dir__)
-          LexerKit::CLI.load_builder(path).compile
+          LexerKit.load_builder(path).compile
         else
           warn "Unknown lexer: #{options[:lexer]}"
           exit 1

@@ -44,7 +44,7 @@ module LexerKit
           end
 
           # Load builder
-          builder = CLI.load_builder(path)
+          builder = LexerKit.load_builder(path)
 
           # Check for conflicts with --verbose or --dry-run
           if options[:verbose] || options[:dry_run]

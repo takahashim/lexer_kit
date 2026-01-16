@@ -83,8 +83,8 @@ end
 
 # Load lexers
 puts "Loading lexers..."
-JSON_LEXER = LexerKit::CLI.load_builder(File.expand_path("../examples/languages/json.rb", __dir__)).compile
-JS_LEXER = LexerKit::CLI.load_builder(File.expand_path("../examples/languages/ecmascript.rb", __dir__)).compile
+JSON_LEXER = LexerKit.load_builder(File.expand_path("../examples/languages/json.rb", __dir__)).compile
+JS_LEXER = LexerKit.load_builder(File.expand_path("../examples/languages/ecmascript.rb", __dir__)).compile
 
 SIZES = [1_000, 10_000, 50_000].freeze
 WARMUP = 3

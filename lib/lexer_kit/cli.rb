@@ -90,16 +90,6 @@ module LexerKit
         raise ArgumentError, "Expected .lkt1 or .lkb1 file: #{path}"
       end
     end
-
-    # Load builder from DSL file
-    def self.load_builder(path)
-      content = File.read(path)
-      result = eval(content, TOPLEVEL_BINDING, path) # rubocop:disable Security/Eval
-
-      return result if result.is_a?(Builder)
-
-      raise ArgumentError, "DSL file must return LexerKit::Builder instance"
-    end
   end
 end
 

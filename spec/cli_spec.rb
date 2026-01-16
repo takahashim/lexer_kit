@@ -12,7 +12,7 @@ RSpec.describe LexerKit::CLI do
 
   # Helper to create a temporary .lkt1 file from DSL
   def with_lkt1_file(dsl_path)
-    compiled = LexerKit::CLI.load_builder(dsl_path).compile
+    compiled = LexerKit.load_builder(dsl_path).compile
     Tempfile.create(["lexer", ".lkt1"]) do |f|
       generator = LexerKit::Generator.new(compiled)
       generator.write_lkt(f.path)
@@ -45,7 +45,7 @@ RSpec.describe LexerKit::CLI do
   describe ".load_lexer" do
     it "loads .lkt1 file" do
       # Compile first, then load
-      compiled = LexerKit::CLI.load_builder(simple_dsl_path).compile
+      compiled = LexerKit.load_builder(simple_dsl_path).compile
       Tempfile.create(["test", ".lkt1"]) do |f|
         generator = LexerKit::Generator.new(compiled)
         generator.write_lkt(f.path)
@@ -66,13 +66,6 @@ RSpec.describe LexerKit::CLI do
 
     it "raises for non-existent file" do
       expect { LexerKit::CLI.load_lexer("nonexistent.rb") }.to raise_error(ArgumentError, /File not found/)
-    end
-  end
-
-  describe ".load_builder" do
-    it "loads builder from DSL file" do
-      builder = LexerKit::CLI.load_builder(simple_dsl_path)
-      expect(builder).to be_a(LexerKit::Builder)
     end
   end
 

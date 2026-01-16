@@ -134,4 +134,22 @@ module LexerKit
 
     Core.load_lkt(path)
   end
+
+  # Load a builder from DSL source file
+  #
+  # @param path [String] path to DSL source file (.rb)
+  # @return [Builder] builder instance
+  # @raise [ArgumentError] if file doesn't return Builder instance
+  #
+  # @example Load builder from source
+  #   builder = LexerKit.load_builder("examples/languages/json.rb")
+  #   lexer = builder.compile
+  def self.load_builder(path)
+    content = File.read(path)
+    result = eval(content, TOPLEVEL_BINDING, path) # rubocop:disable Security/Eval
+
+    return result if result.is_a?(Builder)
+
+    raise ArgumentError, "DSL file must return LexerKit::Builder instance"
+  end
 end

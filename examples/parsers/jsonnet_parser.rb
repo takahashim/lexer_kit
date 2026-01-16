@@ -16,7 +16,7 @@ require "json"
 require_relative "../../lib/lexer_kit"
 
 JSONNET_DSL_PATH = File.expand_path("../languages/jsonnet.rb", __dir__)
-JSONNET_LEXER = LexerKit::CLI.load_builder(JSONNET_DSL_PATH).compile
+JSONNET_LEXER = LexerKit.load_builder(JSONNET_DSL_PATH).compile
 
 class JsonnetParseError < StandardError; end
 
