@@ -292,7 +292,6 @@ RSpec.describe "Serialization" do
         expect(restored.jump_tables.size).to eq(original.jump_tables.size)
         expect(restored.constant_pool.size).to eq(original.constant_pool.size)
       end
-
     end
   end
 
@@ -324,7 +323,6 @@ RSpec.describe "Serialization" do
         expect(loaded.keyword_tables.size).to eq(original.keyword_tables.size)
       end
     end
-
   end
 
   describe "KeywordTable binary format" do
@@ -369,7 +367,7 @@ RSpec.describe "Serialization" do
 
   describe "token metadata serialization" do
     it "preserves token metadata through binary round-trip" do
-      # Note: Symbol values become strings through JSON serialization
+      # NOTE: Symbol values become strings through JSON serialization
       original = LexerKit.build do
         token :OPEN, "{[", meta: { strip: "before", priority: 1 }
         token :CLOSE, "]}", meta: { strip: "after" }

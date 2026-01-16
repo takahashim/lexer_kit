@@ -305,14 +305,30 @@ module LexerKit
       # Returns an array of bytes (for multi-byte UTF-8 support)
       def parse_escape_char
         case peek
-        when "n" then advance; [0x0A] # newline
-        when "r" then advance; [0x0D] # carriage return
-        when "t" then advance; [0x09] # tab
-        when "v" then advance; [0x0B] # vertical tab
-        when "f" then advance; [0x0C] # form feed
-        when "0" then advance; [0x00] # null
-        when "b" then advance; [0x08] # backspace
-        when "x" then advance; [consume_hex_digits(2)]
+        when "n"
+          advance
+          [0x0A] # newline
+        when "r"
+          advance
+          [0x0D] # carriage return
+        when "t"
+          advance
+          [0x09] # tab
+        when "v"
+          advance
+          [0x0B] # vertical tab
+        when "f"
+          advance
+          [0x0C] # form feed
+        when "0"
+          advance
+          [0x00] # null
+        when "b"
+          advance
+          [0x08] # backspace
+        when "x"
+          advance
+          [consume_hex_digits(2)]
         when "u"
           advance
           codepoint = consume_hex_digits(4)

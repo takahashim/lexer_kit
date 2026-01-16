@@ -82,11 +82,13 @@ module LexerKit
         # Base token ID
         base_token_id = bytes.byteslice(pos, 2)&.unpack1("S>")
         raise LexerKit::InvalidBinaryError, "Invalid header data" if base_token_id.nil?
+
         pos += 2
 
         # Keyword count
         keyword_count = bytes.byteslice(pos, 2)&.unpack1("S>")
         raise LexerKit::InvalidBinaryError, "Invalid header data" if keyword_count.nil?
+
         pos += 2
 
         # Keywords
@@ -96,6 +98,7 @@ module LexerKit
 
           key_len = bytes.byteslice(pos, 2)&.unpack1("S>")
           raise LexerKit::InvalidBinaryError, "Invalid key length" if key_len.nil?
+
           pos += 2
 
           raise LexerKit::InvalidBinaryError, "Unexpected end of data while reading keyword" if pos + key_len + 2 > bytes.bytesize
@@ -105,6 +108,7 @@ module LexerKit
 
           token_id = bytes.byteslice(pos, 2)&.unpack1("S>")
           raise LexerKit::InvalidBinaryError, "Invalid token ID" if token_id.nil?
+
           pos += 2
 
           keywords[key] = token_id
@@ -113,16 +117,16 @@ module LexerKit
         [new(base_token_id: base_token_id, keywords: keywords), pos]
       rescue LexerKit::InvalidBinaryError
         raise
-      rescue => e
+      rescue StandardError => e
         raise LexerKit::InvalidBinaryError, "Failed to parse binary data: #{e.message}"
       end
 
       private
 
       def validate_base_token_id(id)
-        unless id.is_a?(Integer) && id >= 0 && id <= 0xFFFF
-          raise ArgumentError, "base_token_id must be a 16-bit unsigned integer (0..65535), got: #{id.inspect}"
-        end
+        return if id.is_a?(Integer) && id >= 0 && id <= 0xFFFF
+
+        raise ArgumentError, "base_token_id must be a 16-bit unsigned integer (0..65535), got: #{id.inspect}"
       end
 
       def validate_keywords(keywords)
@@ -149,15 +153,15 @@ module LexerKit
           raise ArgumentError, "keyword must be UTF-8 encoded, got: #{keyword.encoding}"
         end
 
-        unless keyword.valid_encoding?
-          raise ArgumentError, "keyword contains invalid UTF-8 byte sequence"
-        end
+        return if keyword.valid_encoding?
+
+        raise ArgumentError, "keyword contains invalid UTF-8 byte sequence"
       end
 
       def validate_token_id(token_id)
-        unless token_id.is_a?(Integer) && token_id >= 0 && token_id <= 0xFFFF
-          raise ArgumentError, "token_id must be a 16-bit unsigned integer (0..65535), got: #{token_id.inspect}"
-        end
+        return if token_id.is_a?(Integer) && token_id >= 0 && token_id <= 0xFFFF
+
+        raise ArgumentError, "token_id must be a 16-bit unsigned integer (0..65535), got: #{token_id.inspect}"
       end
     end
   end

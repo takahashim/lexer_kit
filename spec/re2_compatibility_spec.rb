@@ -3,6 +3,8 @@
 require_relative "../lib/lexer_kit"
 require "json"
 
+FIXTURES_DIR = File.join(__dir__, "fixtures", "re2")
+
 # RE2 Compatibility Test
 #
 # Tests LexerKit's regex implementation against patterns from RE2's test suite.
@@ -11,10 +13,8 @@ require "json"
 # Test data source: https://github.com/sihlfall/regex-test-cases
 
 RSpec.describe "RE2 Compatibility" do
-  FIXTURES_DIR = File.join(__dir__, "fixtures", "re2")
-
   # Patterns that use features LexerKit doesn't support
-  UNSUPPORTED_PATTERNS = [
+  UNSUPPORTED_PATTERNS = [ # rubocop:disable Lint/ConstantDefinitionInBlock
     /\^/,           # Start anchor (LexerKit ignores, but behavior differs)
     /\$/,           # End anchor
     /\(\?[^:)]/,    # Special groups like (?i), (?=...), etc. (except (?:...))
@@ -31,7 +31,7 @@ RSpec.describe "RE2 Compatibility" do
     /\+\?/,         # Non-greedy +
     /\?\?/,         # Non-greedy ?
     /\}\?/,         # Non-greedy {n,m}
-    /\[\]/,         # Empty character class or ] as first char (special syntax)
+    /\[\]/ # Empty character class or ] as first char (special syntax)
   ].freeze
 
   def supported_pattern?(pattern)
@@ -46,7 +46,7 @@ RSpec.describe "RE2 Compatibility" do
       token :OTHER, /./
       error :INVALID
     end.compile
-  rescue => e
+  rescue StandardError
     nil # Pattern couldn't be compiled
   end
 
@@ -146,13 +146,13 @@ RSpec.describe "RE2 Compatibility" do
 
       if failures.any?
         failure_msg = failures.first(10).map do |f|
-          "Pattern: #{f[:pattern].inspect}\n" \
-          "  Input: #{f[:input].inspect}\n" \
-          "  LexerKit: #{f[:lexerkit].inspect}\n" \
-          "  Ruby: #{f[:ruby].inspect}"
+          "Pattern: #{f[:pattern].inspect}\n  " \
+            "Input: #{f[:input].inspect}\n  " \
+            "LexerKit: #{f[:lexerkit].inspect}\n  " \
+            "Ruby: #{f[:ruby].inspect}"
         end.join("\n\n")
 
-        fail "#{failures.length} mismatches found:\n\n#{failure_msg}"
+        raise "#{failures.length} mismatches found:\n\n#{failure_msg}"
       end
     end
   end
@@ -182,26 +182,26 @@ RSpec.describe "RE2 Compatibility" do
           lk_matched = !lk_result.nil?
           rb_matched = !rb_result.nil?
 
-          if lk_matched != rb_matched
-            failures << {
-              pattern: pattern_str,
-              input: input,
-              lexerkit: lk_result,
-              ruby: rb_result
-            }
-          end
+          next unless lk_matched != rb_matched
+
+          failures << {
+            pattern: pattern_str,
+            input: input,
+            lexerkit: lk_result,
+            ruby: rb_result
+          }
         end
       end
 
       if failures.any?
         failure_msg = failures.first(10).map do |f|
-          "Pattern: #{f[:pattern].inspect}\n" \
-          "  Input: #{f[:input].inspect}\n" \
-          "  LexerKit: #{f[:lexerkit].inspect}\n" \
-          "  Ruby: #{f[:ruby].inspect}"
+          "Pattern: #{f[:pattern].inspect}\n  " \
+            "Input: #{f[:input].inspect}\n  " \
+            "LexerKit: #{f[:lexerkit].inspect}\n  " \
+            "Ruby: #{f[:ruby].inspect}"
         end.join("\n\n")
 
-        fail "#{failures.length} mismatches found:\n\n#{failure_msg}"
+        raise "#{failures.length} mismatches found:\n\n#{failure_msg}"
       end
     end
   end
@@ -231,26 +231,26 @@ RSpec.describe "RE2 Compatibility" do
           lk_matched = !lk_result.nil?
           rb_matched = !rb_result.nil?
 
-          if lk_matched != rb_matched
-            failures << {
-              pattern: pattern_str,
-              input: input,
-              lexerkit: lk_result,
-              ruby: rb_result
-            }
-          end
+          next unless lk_matched != rb_matched
+
+          failures << {
+            pattern: pattern_str,
+            input: input,
+            lexerkit: lk_result,
+            ruby: rb_result
+          }
         end
       end
 
       if failures.any?
         failure_msg = failures.first(10).map do |f|
-          "Pattern: #{f[:pattern].inspect}\n" \
-          "  Input: #{f[:input].inspect}\n" \
-          "  LexerKit: #{f[:lexerkit].inspect}\n" \
-          "  Ruby: #{f[:ruby].inspect}"
+          "Pattern: #{f[:pattern].inspect}\n  " \
+            "Input: #{f[:input].inspect}\n  " \
+            "LexerKit: #{f[:lexerkit].inspect}\n  " \
+            "Ruby: #{f[:ruby].inspect}"
         end.join("\n\n")
 
-        fail "#{failures.length} mismatches found:\n\n#{failure_msg}"
+        raise "#{failures.length} mismatches found:\n\n#{failure_msg}"
       end
     end
   end

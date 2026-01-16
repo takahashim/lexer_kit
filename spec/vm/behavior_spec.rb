@@ -143,7 +143,7 @@ RSpec.describe LexerKit::VM do
       result = LexerKit::VM.scan_until("hello", "", start: 0)
       # Ruby fallback returns end of string (5), C returns len (5) - both mean "not found"
       # We expect either nil or the length to indicate "scan to end"
-      expect(result).to satisfy { |v| v.nil? || v == 5 }
+      expect(result).to(satisfy { |v| v.nil? || v == 5 })
     end
 
     it "handles empty input" do
@@ -156,7 +156,7 @@ RSpec.describe LexerKit::VM do
   end
 
   describe ".scan_until_escape" do
-    # Note: The escape mechanism checks if the escape sequence matches AT the
+    # NOTE: The escape mechanism checks if the escape sequence matches AT the
     # delimiter position. This works for doubled-character escapes like "" or ''.
     # Traditional backslash escaping (where \ precedes ") is NOT supported by
     # this mechanism - use different delimiter/escape patterns.

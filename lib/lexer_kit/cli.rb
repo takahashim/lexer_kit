@@ -94,7 +94,7 @@ module LexerKit
     # Load builder from DSL file
     def self.load_builder(path)
       content = File.read(path)
-      result = eval(content, TOPLEVEL_BINDING, path)
+      result = eval(content, TOPLEVEL_BINDING, path) # rubocop:disable Security/Eval
 
       return result if result.is_a?(Builder)
 

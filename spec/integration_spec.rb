@@ -79,12 +79,12 @@ RSpec.describe "Integration Tests" do
       input = '{"name": "Alice", "age": 30, "active": true, "scores": [85, 92]}'
       tokens = tokenize(input)
       token_types = tokens.map(&:first)
-      expect(token_types).to eq([
-        :LBRACE, :STRING, :COLON, :STRING, :COMMA,
-        :STRING, :COLON, :NUMBER, :COMMA,
-        :STRING, :COLON, :TRUE, :COMMA,
-        :STRING, :COLON, :LBRACKET, :NUMBER, :COMMA, :NUMBER, :RBRACKET,
-        :RBRACE
+      expect(token_types).to eq(%i[
+        LBRACE STRING COLON STRING COMMA
+        STRING COLON NUMBER COMMA
+        STRING COLON TRUE COMMA
+        STRING COLON LBRACKET NUMBER COMMA NUMBER RBRACKET
+        RBRACE
       ])
     end
   end
@@ -141,9 +141,9 @@ RSpec.describe "Integration Tests" do
     it "tokenizes query with arguments" do
       tokens = tokenize("query { user(id: 123) { name } }")
       token_types = tokens.map(&:first)
-      expect(token_types).to eq([
-        :NAME, :LBRACE, :NAME, :LPAREN, :NAME, :COLON, :INT, :RPAREN,
-        :LBRACE, :NAME, :RBRACE, :RBRACE
+      expect(token_types).to eq(%i[
+        NAME LBRACE NAME LPAREN NAME COLON INT RPAREN
+        LBRACE NAME RBRACE RBRACE
       ])
     end
 
@@ -167,11 +167,11 @@ RSpec.describe "Integration Tests" do
       input = "type User { id: ID! name: String }"
       tokens = tokenize(input)
       token_types = tokens.map(&:first)
-      expect(token_types).to eq([
-        :NAME, :NAME, :LBRACE,
-        :NAME, :COLON, :NAME, :BANG,
-        :NAME, :COLON, :NAME,
-        :RBRACE
+      expect(token_types).to eq(%i[
+        NAME NAME LBRACE
+        NAME COLON NAME BANG
+        NAME COLON NAME
+        RBRACE
       ])
     end
 

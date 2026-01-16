@@ -135,7 +135,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
       end
 
       it "raises error when program is nil" do
-        expect {
+        expect do
           LexerKit::VM.execute_opcode(
             LexerKit::IR::Opcode::MATCH_LITERAL,
             state: initial,
@@ -143,7 +143,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
             arg: 0,
             program: nil
           )
-        }.to raise_error(ArgumentError, /requires a compiled program/)
+        end.to raise_error(ArgumentError, /requires a compiled program/)
       end
     end
 
@@ -260,7 +260,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
       end
 
       it "raises error when program is nil" do
-        expect {
+        expect do
           LexerKit::VM.execute_opcode(
             LexerKit::IR::Opcode::MATCH_LITERAL_OR_JUMP,
             state: initial,
@@ -268,7 +268,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
             arg: 0,
             program: nil
           )
-        }.to raise_error(ArgumentError, /requires a compiled program/)
+        end.to raise_error(ArgumentError, /requires a compiled program/)
       end
     end
   end
@@ -447,7 +447,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
       end
 
       it "raises error when program is nil" do
-        expect {
+        expect do
           LexerKit::VM.execute_opcode(
             LexerKit::IR::Opcode::DFA_RUN_IF_MATCH,
             state: initial,
@@ -455,7 +455,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
             arg: 0,
             program: nil
           )
-        }.to raise_error(ArgumentError, /requires a compiled program/)
+        end.to raise_error(ArgumentError, /requires a compiled program/)
       end
     end
   end
@@ -592,7 +592,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
       end
 
       it "raises error when program is nil" do
-        expect {
+        expect do
           LexerKit::VM.execute_opcode(
             LexerKit::IR::Opcode::KEYWORD_LOOKUP,
             state: initial,
@@ -600,7 +600,7 @@ RSpec.describe "VM Opcode Specification (Program-dependent)" do
             arg: 0,
             program: nil
           )
-        }.to raise_error(ArgumentError, /requires a compiled program/)
+        end.to raise_error(ArgumentError, /requires a compiled program/)
       end
     end
   end

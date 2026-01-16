@@ -2,98 +2,102 @@
 
 require_relative "../lib/lexer_kit"
 
+# Random seed by default, can be fixed via environment variable for reproduction
+# On failure, re-run with: LEXERKIT_TEST_SEED=<displayed_seed> bundle exec rspec
+RANDOM_SEED = ENV.fetch("LEXERKIT_TEST_SEED") { Random.new_seed }.to_i
+
+# Random input generators
+module Generators
+  class << self
+    def ascii_string(rng, min_len: 0, max_len: 100)
+      len = rng.rand(min_len..max_len)
+      len.times.map { rng.rand(32..126).chr }.join
+    end
+
+    def ascii_printable_string(rng, min_len: 0, max_len: 100)
+      chars = [
+        *("a".."z"), *("A".."Z"), *("0".."9"), " ", "\t", "\n", ".", ",", ";", ":", "!", "?",
+        "@", "#", "$", "%", "^", "&", "*", "(", ")", "-", "+", "=", "[", "]", "{", "}", "<", ">",
+        "/", "\\", "'", '"'
+      ]
+      len = rng.rand(min_len..max_len)
+      len.times.map { chars[rng.rand(chars.size)] }.join
+    end
+
+    def lexer_friendly_string(rng, min_len: 0, max_len: 100)
+      # Mix of words, numbers, whitespace, and punctuation
+      tokens = []
+      remaining = rng.rand(min_len..max_len)
+
+      while remaining > 0
+        case rng.rand(5)
+        when 0 # word
+          len = [rng.rand(1..10), remaining].min
+          tokens << len.times.map { (rng.rand(26) + 97).chr }.join
+          remaining -= len
+        when 1 # number
+          len = [rng.rand(1..8), remaining].min
+          tokens << len.times.map { rng.rand(10).to_s }.join
+          remaining -= len
+        when 2 # whitespace
+          len = [rng.rand(1..3), remaining].min
+          tokens << (" " * len)
+          remaining -= len
+        when 3 # newline
+          tokens << "\n"
+          remaining -= 1
+        when 4 # punctuation
+          punct = %w[+ - * / = < > ( ) { } [ ] , ; : . ! ? @]
+          tokens << punct[rng.rand(punct.size)]
+          remaining -= 1
+        end
+      end
+
+      tokens.join
+    end
+
+    def binary_string(rng, min_len: 0, max_len: 100)
+      len = rng.rand(min_len..max_len)
+      len.times.map { rng.rand(256).chr }.join.b
+    end
+
+    def utf8_string(rng, min_len: 0, max_len: 50)
+      chars = []
+      remaining = rng.rand(min_len..max_len)
+
+      while remaining > 0
+        case rng.rand(4)
+        when 0 # ASCII
+          chars << rng.rand(32..126).chr
+        when 1 # 2-byte UTF-8 (Latin Extended)
+          chars << [0xC0 + rng.rand(32), 0x80 + rng.rand(64)].pack("C*").force_encoding("UTF-8")
+        when 2 # 3-byte UTF-8 (CJK)
+          # Generate valid 3-byte UTF-8: E0-EF followed by 80-BF, 80-BF
+          first = 0xE0 + rng.rand(16)
+          second = 0x80 + rng.rand(64)
+          third = 0x80 + rng.rand(64)
+          chars << [first, second, third].pack("C*").force_encoding("UTF-8")
+        when 3 # 4-byte UTF-8 (Emoji range)
+          # F0 90-BF 80-BF 80-BF
+          chars << [0xF0, 0x90 + rng.rand(48), 0x80 + rng.rand(64), 0x80 + rng.rand(64)].pack("C*").force_encoding("UTF-8")
+        end
+        remaining -= 1
+      end
+
+      result = chars.join
+      # Ensure valid UTF-8
+      result.valid_encoding? ? result : result.encode("UTF-8", invalid: :replace, undef: :replace)
+    end
+  end
+end
+
 # Property-based testing for LexerKit
 # Tests blob serialization integrity and stress scenarios
 RSpec.describe "Property-Based Tests" do
-  # Random seed by default, can be fixed via environment variable for reproduction
-  # On failure, re-run with: LEXERKIT_TEST_SEED=<displayed_seed> bundle exec rspec
-  RANDOM_SEED = ENV.fetch("LEXERKIT_TEST_SEED") { Random.new_seed }.to_i
-
   before(:all) do
     @rng = Random.new(RANDOM_SEED)
     puts "Property-based tests using seed: #{RANDOM_SEED}"
     puts "To reproduce: LEXERKIT_TEST_SEED=#{RANDOM_SEED} bundle exec rspec spec/property_based_spec.rb"
-  end
-
-  # Random input generators
-  module Generators
-    class << self
-      def ascii_string(rng, min_len: 0, max_len: 100)
-        len = rng.rand(min_len..max_len)
-        len.times.map { rng.rand(32..126).chr }.join
-      end
-
-      def ascii_printable_string(rng, min_len: 0, max_len: 100)
-        chars = [*("a".."z"), *("A".."Z"), *("0".."9"), " ", "\t", "\n", ".", ",", ";", ":", "!", "?", "@", "#", "$", "%", "^", "&", "*", "(", ")", "-", "+", "=", "[", "]", "{", "}", "<", ">", "/", "\\", "'", '"']
-        len = rng.rand(min_len..max_len)
-        len.times.map { chars[rng.rand(chars.size)] }.join
-      end
-
-      def lexer_friendly_string(rng, min_len: 0, max_len: 100)
-        # Mix of words, numbers, whitespace, and punctuation
-        tokens = []
-        remaining = rng.rand(min_len..max_len)
-
-        while remaining > 0
-          case rng.rand(5)
-          when 0 # word
-            len = [rng.rand(1..10), remaining].min
-            tokens << len.times.map { (rng.rand(26) + 97).chr }.join
-            remaining -= len
-          when 1 # number
-            len = [rng.rand(1..8), remaining].min
-            tokens << len.times.map { rng.rand(10).to_s }.join
-            remaining -= len
-          when 2 # whitespace
-            len = [rng.rand(1..3), remaining].min
-            tokens << " " * len
-            remaining -= len
-          when 3 # newline
-            tokens << "\n"
-            remaining -= 1
-          when 4 # punctuation
-            punct = %w[+ - * / = < > ( ) { } [ ] , ; : . ! ? @]
-            tokens << punct[rng.rand(punct.size)]
-            remaining -= 1
-          end
-        end
-
-        tokens.join
-      end
-
-      def binary_string(rng, min_len: 0, max_len: 100)
-        len = rng.rand(min_len..max_len)
-        len.times.map { rng.rand(256).chr }.join.b
-      end
-
-      def utf8_string(rng, min_len: 0, max_len: 50)
-        chars = []
-        remaining = rng.rand(min_len..max_len)
-
-        while remaining > 0
-          case rng.rand(4)
-          when 0 # ASCII
-            chars << rng.rand(32..126).chr
-          when 1 # 2-byte UTF-8 (Latin Extended)
-            chars << [0xC0 + rng.rand(32), 0x80 + rng.rand(64)].pack("C*").force_encoding("UTF-8")
-          when 2 # 3-byte UTF-8 (CJK)
-            # Generate valid 3-byte UTF-8: E0-EF followed by 80-BF, 80-BF
-            first = 0xE0 + rng.rand(16)
-            second = 0x80 + rng.rand(64)
-            third = 0x80 + rng.rand(64)
-            chars << [first, second, third].pack("C*").force_encoding("UTF-8")
-          when 3 # 4-byte UTF-8 (Emoji range)
-            # F0 90-BF 80-BF 80-BF
-            chars << [0xF0, 0x90 + rng.rand(48), 0x80 + rng.rand(64), 0x80 + rng.rand(64)].pack("C*").force_encoding("UTF-8")
-          end
-          remaining -= 1
-        end
-
-        result = chars.join
-        # Ensure valid UTF-8
-        result.valid_encoding? ? result : result.encode("UTF-8", invalid: :replace, undef: :replace)
-      end
-    end
   end
 
   # Test lexers
@@ -102,7 +106,7 @@ RSpec.describe "Property-Based Tests" do
       token :WORD, /[a-zA-Z]+/
       token :NUMBER, /[0-9]+/
       token :WS, /[ \t\n]+/, skip: true
-      token :PUNCT, /[.,;:!?@#$%^&*()\-+=\[\]{}<>\/\\'"]+/
+      token :PUNCT, %r{[.,;:!?@#$%^&*()\-+=\[\]{}<>/\\'"]+}
       error :INVALID
     end.compile
   end
@@ -185,7 +189,7 @@ RSpec.describe "Property-Based Tests" do
         "\xFE\xFF",
         "\xFF\xFE",
         "hello\x00world",
-        "hello\xFFworld",
+        "hello\xFFworld"
       ].each do |input|
         it "handles edge case: #{input.bytes.first(20).inspect}..." do
           skip "Native extension not available" unless LexerKit.native?
@@ -199,7 +203,7 @@ RSpec.describe "Property-Based Tests" do
 
   describe "Blob serialization integrity" do
     context "binary format round-trip" do
-      %w[simple complex].each_with_index do |type, idx|
+      %w[simple complex].each_with_index do |type, _idx|
         it "preserves #{type} lexer through binary round-trip" do
           original = type == "simple" ? simple_lexer : complex_lexer
           binary = original.to_binary
@@ -235,7 +239,7 @@ RSpec.describe "Property-Based Tests" do
         binary = original.to_binary
 
         # Truncate binary
-        truncated = binary[0..binary.length / 2]
+        truncated = binary[0..(binary.length / 2)]
 
         expect { LexerKit::IR::CompiledProgram.from_binary(truncated) }.to raise_error(StandardError)
       end

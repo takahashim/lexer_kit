@@ -1,4 +1,3 @@
-#!/usr/bin/env ruby
 # frozen_string_literal: true
 
 # Protocol Buffers (.proto) lexer sample.
@@ -16,7 +15,7 @@
 
 LexerKit.build do
   # コメント
-  token :LINE_COMMENT, %r{//[^\n]*},         skip: true
+  token :LINE_COMMENT, %r{//[^\n]*}, skip: true
   scan_until :BLOCK_COMMENT, open: "/*", close: "*/", skip: true
 
   # 空白
@@ -56,7 +55,7 @@ LexerKit.build do
   token :LANGLE,   "<"
   token :RANGLE,   ">"
   token :EQUAL,    "="
-  token :SEMICOLON,";"
+  token :SEMICOLON, ";"
   token :COMMA,    ","
   token :COLON,    ":"
   token :DOT,      "."

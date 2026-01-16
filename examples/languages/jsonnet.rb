@@ -1,4 +1,3 @@
-#!/usr/bin/env ruby
 # frozen_string_literal: true
 
 # Jsonnet lexer (https://jsonnet.org/)
@@ -12,7 +11,7 @@
 LexerKit.build do
   # コメント
   token :LINE_COMMENT, %r{//[^\n]*}, skip: true
-  token :HASH_COMMENT, %r{#[^\n]*}, skip: true
+  token :HASH_COMMENT, /#[^\n]*/, skip: true
   scan_until :BLOCK_COMMENT, open: "/*", close: "*/", skip: true
 
   # 空白
@@ -51,7 +50,7 @@ LexerKit.build do
 
   # 演算子・記号 (長いものから)
   token :PLUS_DOUBLE_COLON, "+::"
-  token :PLUS_COLON,     "+:"
+  token :PLUS_COLON, "+:"
   token :PLUS_ASSIGN,     "+="
   token :MINUS_ASSIGN,    "-="
   token :MUL_ASSIGN,      "*="
@@ -93,7 +92,7 @@ LexerKit.build do
   token :LPAREN,      "("
   token :RPAREN,      ")"
   token :LESS_THAN,   "<"
-  token :GREATER_THAN,">"
+  token :GREATER_THAN, ">"
 
   error :INVALID
 end

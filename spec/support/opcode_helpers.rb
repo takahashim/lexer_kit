@@ -15,7 +15,7 @@ module LexerKit
     module OpcodeHelpers
       # Bit widths for packed arguments
       TARGET_BITS = 14
-      TARGET_MASK = (1 << TARGET_BITS) - 1  # 0x3FFF
+      TARGET_MASK = (1 << TARGET_BITS) - 1 # 0x3FFF
 
       # Encode two values into a packed argument.
       #

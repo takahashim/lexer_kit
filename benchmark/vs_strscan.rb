@@ -37,11 +37,11 @@ class StringScannerJsonLexer
     until @scanner.eos?
       matched = false
       TOKENS.each do |pattern, type|
-        if @scanner.scan(pattern)
-          tokens << [type, @scanner.matched] unless type == :WHITESPACE
-          matched = true
-          break
-        end
+        next unless @scanner.scan(pattern)
+
+        tokens << [type, @scanner.matched] unless type == :WHITESPACE
+        matched = true
+        break
       end
       unless matched
         char = @scanner.getch
@@ -84,7 +84,7 @@ end
 # =============================================================================
 # Benchmarks
 # =============================================================================
-SIZES = [100, 1_000, 10_000]
+SIZES = [100, 1_000, 10_000].freeze
 
 puts "=" * 60
 puts "LexerKit vs StringScanner"

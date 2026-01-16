@@ -51,7 +51,7 @@ RSpec.describe LexerKit::Trie do
     it "builds trie with explicit order and action_ref" do
       trie = described_class.new([
         ["if", 1, 100],
-        ["else", 0, 200]  # lower order = higher priority
+        ["else", 0, 200] # lower order = higher priority
       ])
 
       binary = trie.encode
@@ -79,9 +79,7 @@ RSpec.describe LexerKit::Trie do
     it "raises error for unknown labels" do
       trie = described_class.new([["if", 0, :unknown_label]])
 
-      expect {
-        trie.encode(labels: {})
-      }.to raise_error(ArgumentError, /Unknown label: unknown_label/)
+      expect { trie.encode(labels: {}) }.to raise_error(ArgumentError, /Unknown label: unknown_label/)
     end
   end
 
@@ -109,29 +107,21 @@ RSpec.describe LexerKit::Trie do
   describe "input validation" do
     describe "literal validation" do
       it "rejects empty string literals" do
-        expect {
-          described_class.new([["", 0, 10]])
-        }.to raise_error(ArgumentError, /literal must be a non-empty string/)
+        expect { described_class.new([["", 0, 10]]) }.to raise_error(ArgumentError, /literal must be a non-empty string/)
       end
 
       it "rejects nil literals" do
-        expect {
-          described_class.new([[nil, 0, 10]])
-        }.to raise_error(ArgumentError, /literal must be a non-empty string/)
+        expect { described_class.new([[nil, 0, 10]]) }.to raise_error(ArgumentError, /literal must be a non-empty string/)
       end
     end
 
     describe "order validation" do
       it "rejects order > 0xFFFE" do
-        expect {
-          described_class.new([["test", 0xFFFF, 10]])
-        }.to raise_error(ArgumentError, /order must be in range 0\.\.0xFFFE/)
+        expect { described_class.new([["test", 0xFFFF, 10]]) }.to raise_error(ArgumentError, /order must be in range 0\.\.0xFFFE/)
       end
 
       it "rejects negative order" do
-        expect {
-          described_class.new([["test", -1, 10]])
-        }.to raise_error(ArgumentError, /order must be in range 0\.\.0xFFFE/)
+        expect { described_class.new([["test", -1, 10]]) }.to raise_error(ArgumentError, /order must be in range 0\.\.0xFFFE/)
       end
 
       it "accepts order = 0xFFFE" do
@@ -142,15 +132,11 @@ RSpec.describe LexerKit::Trie do
 
     describe "action_ip validation" do
       it "rejects action_ip > 0xFFFFFFFF (32-bit overflow)" do
-        expect {
-          described_class.new([["test", 0, 0x100000000]]).encode
-        }.to raise_error(ArgumentError, /action_ip must be in range 0\.\.0xFFFFFFFF/)
+        expect {  described_class.new([["test", 0, 0x100000000]]).encode }.to raise_error(ArgumentError, /action_ip must be in range 0\.\.0xFFFFFFFF/)
       end
 
       it "rejects negative action_ip" do
-        expect {
-          described_class.new([["test", 0, -1]]).encode
-        }.to raise_error(ArgumentError, /action_ip must be in range 0\.\.0xFFFFFFFF/)
+        expect {  described_class.new([["test", 0, -1]]).encode }.to raise_error(ArgumentError, /action_ip must be in range 0\.\.0xFFFFFFFF/)
       end
 
       it "accepts action_ip = 0xFFFFFFFF (reserved value for non-terminal nodes)" do
@@ -169,9 +155,7 @@ RSpec.describe LexerKit::Trie do
     describe "labels validation" do
       it "rejects Integer keys in labels" do
         trie = described_class.new([["test", 0, :label1]])
-        expect {
-          trie.encode(labels: { 1 => 100, :label1 => 200 })
-        }.to raise_error(ArgumentError, /labels must have Symbol keys only.*found Integer keys: \[1\]/)
+        expect { trie.encode(labels: { 1 => 100, :label1 => 200 }) }.to raise_error(ArgumentError, /labels must have Symbol keys only.*found Integer keys: \[1\]/)
       end
 
       it "accepts Symbol keys in labels" do

@@ -1,9 +1,8 @@
-#!/usr/bin/env ruby
 # frozen_string_literal: true
 
 require_relative "../../lib/lexer_kit"
 
-graphql_lexer = LexerKit.build do
+LexerKit.build do
   # Comment (from # to end of line)
   token :COMMENT, /#[^\n]*/, skip: true
 
@@ -55,53 +54,4 @@ graphql_lexer = LexerKit.build do
 
   # Error token
   error :INVALID
-end.compile
-
-input = <<~GRAPHQL
-  query GetUser($id: ID!) {
-    user(id: $id) {
-      name
-      email
-      posts(first: 10) @include(if: true) {
-        title
-      }
-    }
-  }
-GRAPHQL
-
-puts "=== GraphQL Lexer Example ==="
-puts "Input:"
-puts input
-puts "Tokens:"
-graphql_lexer.lowlevel_each(input) do |token_id, start, length|
-  name = graphql_lexer.token_name(token_id)
-  text = input.byteslice(start, length)
-  puts "  #{name.to_s.ljust(10)} #{text.inspect}"
-end
-
-puts
-puts "=== GraphQL SDL Example ==="
-
-schema = <<~GRAPHQL
-  type User {
-    id: ID!
-    name: String!
-    email: String
-    posts: [Post!]!
-  }
-
-  type Post {
-    id: ID!
-    title: String!
-    author: User!
-  }
-GRAPHQL
-
-puts "Schema:"
-puts schema
-puts "Tokens:"
-graphql_lexer.lowlevel_each(schema) do |token_id, start, length|
-  name = graphql_lexer.token_name(token_id)
-  text = schema.byteslice(start, length)
-  puts "  #{name.to_s.ljust(10)} #{text.inspect}"
 end

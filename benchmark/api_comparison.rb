@@ -70,17 +70,14 @@ WARMUP.times do
   s.advance until s.eof?
 
   JSON_LEXER.tokenize(input)
-
-  JSON_LEXER.lex_native(input) { |_t, _s, _l| }
+  JSON_LEXER.lowlevel_each(input) { |_t, _s, _l| } # rubocop:disable Lint/EmptyBlock
 end
 
 # Benchmark stream
 stream_time = Benchmark.realtime do
   ITERATIONS.times do
     s = JSON_LEXER.stream(input)
-    until s.eof?
-      s.advance
-    end
+    s.advance until s.eof?
   end
 end
 
@@ -91,23 +88,23 @@ tokenize_time = Benchmark.realtime do
   end
 end
 
-# Benchmark lex_native
-lex_native_time = Benchmark.realtime do
+# Benchmark lowlevel_each
+lowlevel_each_time = Benchmark.realtime do
   ITERATIONS.times do
-    JSON_LEXER.lex_native(input) { |_tok, _start, _len| }
+    JSON_LEXER.lowlevel_each(input) { |_tok, _start, _len| } # rubocop:disable Lint/EmptyBlock
   end
 end
 
 stream_avg = stream_time / ITERATIONS
 tokenize_avg = tokenize_time / ITERATIONS
-lex_native_avg = lex_native_time / ITERATIONS
+lowlevel_each_avg = lowlevel_each_time / ITERATIONS
 
-fastest = [stream_avg, tokenize_avg, lex_native_avg].min
+fastest = [stream_avg, tokenize_avg, lowlevel_each_avg].min
 
 puts
 puts "  stream:     #{format('%.3f', stream_avg * 1000)} ms (#{format('%.2f', fastest / stream_avg)}x)"
 puts "  tokenize:   #{format('%.3f', tokenize_avg * 1000)} ms (#{format('%.2f', fastest / tokenize_avg)}x)"
-puts "  lex_native: #{format('%.3f', lex_native_avg * 1000)} ms (#{format('%.2f', fastest / lex_native_avg)}x)"
+puts "  lowlevel_each: #{format('%.3f', lowlevel_each_avg * 1000)} ms (#{format('%.2f', fastest / lowlevel_each_avg)}x)"
 
 # ============================================================================
 # Memory Comparison
@@ -122,9 +119,7 @@ GC.start
 before = GC.stat[:total_allocated_objects]
 100.times do
   s = JSON_LEXER.stream(input)
-  until s.eof?
-    s.advance
-  end
+  s.advance until s.eof?
 end
 GC.start
 after = GC.stat[:total_allocated_objects]
@@ -140,20 +135,20 @@ GC.start
 after = GC.stat[:total_allocated_objects]
 tokenize_alloc = (after - before) / 100
 
-# lex_native API
+# lowlevel_each API
 GC.start
 before = GC.stat[:total_allocated_objects]
 100.times do
-  JSON_LEXER.lex_native(input) { |_tok, _start, _len| }
+  JSON_LEXER.lowlevel_each(input) { |_tok, _start, _len| } # rubocop:disable Lint/EmptyBlock
 end
 GC.start
 after = GC.stat[:total_allocated_objects]
-lex_native_alloc = (after - before) / 100
+lowlevel_each_alloc = (after - before) / 100
 
 puts
 puts "  stream:     #{stream_alloc} objects"
 puts "  tokenize:   #{tokenize_alloc} objects"
-puts "  lex_native: #{lex_native_alloc} objects"
+puts "  lowlevel_each: #{lowlevel_each_alloc} objects"
 
 # ============================================================================
 # Recommendation
@@ -169,7 +164,7 @@ puts
 puts "  tokenize:   Best for simple batch processing"
 puts "              Returns array of Token objects"
 puts
-puts "  lex_native: Best for maximum speed with custom processing"
+puts "  lowlevel_each: Best for maximum speed with custom processing"
 puts "              Callback-based, returns raw token IDs"
 puts
 puts "=" * 60

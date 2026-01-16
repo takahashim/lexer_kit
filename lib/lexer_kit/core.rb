@@ -34,6 +34,7 @@ module LexerKit
       unless container[:codec] == "deflate+base64"
         raise LexerKit::IntegrityError, "Unknown codec: #{container[:codec]}"
       end
+
       compressed = Base64.strict_decode64(container[:data])
 
       # Decompress

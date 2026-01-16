@@ -60,32 +60,32 @@ module LexerKit
           gutter_width = line_num_str.length
 
           # Line number gutter
-          if color
-            lines << " #{BLUE}#{line_num_str} |#{RESET} #{line_content}"
-          else
-            lines << " #{line_num_str} | #{line_content}"
-          end
+          lines << if color
+                     " #{BLUE}#{line_num_str} |#{RESET} #{line_content}"
+                   else
+                     " #{line_num_str} | #{line_content}"
+                   end
 
           # Caret line
           highlight_len = [@span.len, line_content.length - col + 1].min
           highlight_len = 1 if highlight_len < 1
-          carets = "^" + ("~" * (highlight_len - 1))
+          carets = "^" + ("~" * (highlight_len - 1)) # rubocop:disable Style/StringConcatenation
           padding = " " * (col - 1)
 
-          if color
-            lines << " #{" " * gutter_width} #{BLUE}|#{RESET} #{padding}#{LEVEL_COLORS[@level]}#{carets}#{RESET}"
-          else
-            lines << " #{" " * gutter_width} | #{padding}#{carets}"
-          end
+          lines << if color
+                     " #{' ' * gutter_width} #{BLUE}|#{RESET} #{padding}#{LEVEL_COLORS[@level]}#{carets}#{RESET}"
+                   else
+                     " #{' ' * gutter_width} | #{padding}#{carets}"
+                   end
         end
 
         # Notes
         @notes&.each do |note|
-          if color
-            lines << "       #{BOLD}note:#{RESET} #{note}"
-          else
-            lines << "       note: #{note}"
-          end
+          lines << if color
+                     "       #{BOLD}note:#{RESET} #{note}"
+                   else
+                     "       note: #{note}"
+                   end
         end
 
         lines.join("\n")

@@ -52,7 +52,7 @@ module LexerKit
 
         # Binary search for line
         line = @line_starts.bsearch_index { |start| start > byte_offset }
-        line = @line_starts.length unless line
+        line ||= @line_starts.length
         line_start = @line_starts[line - 1]
         col = byte_offset - line_start + 1
 

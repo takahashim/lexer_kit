@@ -16,13 +16,19 @@ RSpec.describe "Native extension safety" do
 
   describe "load_from_ruby handling" do
     it "loads valid native data successfully" do
-      program = LexerKit.build { token :X, "x"; error :INVALID }.compile
+      program = LexerKit.build do
+        token :X, "x"
+        error :INVALID
+      end.compile
       expect { program.load_native! }.not_to raise_error
       expect(LexerKit.native?).to be true
     end
 
     it "raises error on invalid data type" do
-      program = LexerKit.build { token :X, "x"; error :INVALID }.compile
+      program = LexerKit.build do
+        token :X, "x"
+        error :INVALID
+      end.compile
       expect { program.send(:load_from_ruby, "not a hash") }.to raise_error(TypeError)
     end
   end
@@ -98,7 +104,7 @@ RSpec.describe "Native extension safety" do
 
       it "recognizes keywords" do
         tokens = []
-        keyword_lexer.lowlevel_each("if else foo") do |tok, start, len|
+        keyword_lexer.lowlevel_each("if else foo") do |tok, _start, _len|
           tokens << keyword_lexer.token_name(tok)
         end
         expect(tokens).to include(:IF, :ELSE, :IDENT)
@@ -117,13 +123,13 @@ RSpec.describe "Native extension safety" do
 
     it "handles empty input" do
       tokens = []
-      simple_lexer.lowlevel_each("") { |tok, start, len| tokens << tok }
+      simple_lexer.lowlevel_each("") { |tok, _start, _len| tokens << tok }
       expect(tokens).to eq([])
     end
 
     it "handles input with only whitespace (skip tokens)" do
       tokens = []
-      simple_lexer.lowlevel_each("   ") { |tok, start, len| tokens << tok }
+      simple_lexer.lowlevel_each("   ") { |tok, _start, _len| tokens << tok }
       expect(tokens).to eq([])
     end
 
@@ -150,5 +156,4 @@ RSpec.describe "Native extension safety" do
       expect(tokens.size).to be >= 1
     end
   end
-
 end

@@ -1,4 +1,3 @@
-#!/usr/bin/env ruby
 # frozen_string_literal: true
 
 # ECMAScript Lexer
@@ -160,7 +159,7 @@ LexerKit.build do
   # Floating point (must come before integer to match decimal point)
   # Supports: 3.14, .5, 3., 3.14e10, 3e10, 3E+10, 3e-10
   # Note: No underscore adjacent to decimal point or exponent marker
-  exp_part = "[eE][+-]?#{dec_digits}"        # Exponent part
+  exp_part = "[eE][+-]?#{dec_digits}" # Exponent part
 
   # DecimalLiteral patterns:
   # 1. IntegerPart . FractionPart? ExponentPart?
@@ -204,7 +203,7 @@ LexerKit.build do
   ].join("|")
   # 4-byte UTF-8 patterns:
   utf8_4byte = [
-    "\xF0[\xA0-\xAA][\x80-\xBF][\x80-\xBF]",   # CJK Extension B+
+    "\xF0[\xA0-\xAA][\x80-\xBF][\x80-\xBF]", # CJK Extension B+
     "\xF0\x9F[\x8C-\xA7][\x80-\xBF]",           # Emoji
     "\xF0\x9F\x87[\xA0-\xBF]"                   # Flags
   ].join("|")
@@ -320,111 +319,3 @@ LexerKit.build do
 
   error :INVALID
 end
-
-=begin
-
-# =============================================================================
-# Demo
-# =============================================================================
-
-if __FILE__ == $PROGRAM_NAME
-  sample_code = <<~'JAVASCRIPT'
-    #!/usr/bin/env node
-    // ES2020 Feature Demo
-
-    /* Block comment
-       spanning multiple lines */
-
-    import { readFile } from 'fs/promises';
-    export default class Counter {
-      #count = 0;  // Private field
-
-      constructor(initial = 0) {
-        this.#count = initial;
-      }
-
-      get value() { return this.#count; }
-
-      increment() {
-        this.#count++;
-        return this;
-      }
-
-      static create(n) {
-        return new Counter(n);
-      }
-    }
-
-    // Numeric literals
-    const decimal = 1_000_000;
-    const hex = 0xFF_FF;
-    const octal = 0o755;
-    const binary = 0b1010_1010;
-    const bigInt = 9007199254740991n;
-    const float = 3.14159e-10;
-
-    // Operators
-    const a = 2 ** 10;          // Exponent
-    const b = null ?? 'default'; // Nullish coalesce
-    const c = obj?.prop?.value;  // Optional chain
-    const d = [...array];        // Spread
-
-    // Arrow function
-    const add = (x, y) => x + y;
-
-    // Template literal (note: interpolation not tokenized)
-    const msg = `Hello, world!`;
-
-    // Async/await
-    async function fetchData(url) {
-      try {
-        const response = await fetch(url);
-        return response.json();
-      } catch (err) {
-        console.error(err);
-      } finally {
-        console.log('done');
-      }
-    }
-
-    // Division (not regex!)
-    const ratio = width / height / scale;
-  JAVASCRIPT
-
-  puts "=== ECMAScript Lexer Demo ==="
-  puts
-  puts "Input:"
-  puts sample_code
-  puts
-  puts "Tokens:"
-
-  token_count = 0
-  ecmascript_lexer.lowlevel_each(sample_code) do |token_id, start, length|
-    name = ecmascript_lexer.token_name(token_id)
-    text = sample_code.byteslice(start, length)
-
-    # Skip line terminators for cleaner output
-    next if name == :LINE_TERMINATOR
-
-    # Truncate long tokens
-    display = if text.length > 40
-                text[0, 37] + "..."
-              else
-                text
-              end
-
-    # Format comments differently
-    if %i[LINE_COMMENT BLOCK_COMMENT HASHBANG].include?(name)
-      puts "  #{name.to_s.ljust(24)} #{display.inspect}"
-    else
-      puts "  #{name.to_s.ljust(24)} #{display.inspect}"
-    end
-
-    token_count += 1
-  end
-
-  puts
-  puts "Total: #{token_count} tokens"
-end
-
-=end

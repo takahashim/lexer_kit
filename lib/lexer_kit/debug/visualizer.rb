@@ -36,16 +36,16 @@ module LexerKit
           transitions = []
           (0...dfa.class_count).each do |cls|
             # Access transitions array directly: transitions[state * class_count + cls]
-            next_state = dfa.transitions[state * dfa.class_count + cls]
+            next_state = dfa.transitions[(state * dfa.class_count) + cls]
             if next_state && next_state != 0 # Not dead state
               transitions << "c#{cls}->s#{next_state}"
             end
           end
-          if transitions.any?
-            accept = dfa.accept(state)
-            accept_str = accept ? " [accept: #{format_token(accept, program)}]" : ""
-            output.puts "    State #{state}: #{transitions.join(', ')}#{accept_str}"
-          end
+          next unless transitions.any?
+
+          accept = dfa.accept(state)
+          accept_str = accept ? " [accept: #{format_token(accept, program)}]" : ""
+          output.puts "    State #{state}: #{transitions.join(', ')}#{accept_str}"
         end
         output.puts
 
@@ -92,7 +92,7 @@ module LexerKit
         # Transitions
         (1...dfa.state_count).each do |state|
           (0...dfa.class_count).each do |cls|
-            next_state = dfa.transitions[state * dfa.class_count + cls]
+            next_state = dfa.transitions[(state * dfa.class_count) + cls]
             next if next_state.nil? || next_state == 0 # Skip dead state
 
             bytes = bytes_by_class[cls]

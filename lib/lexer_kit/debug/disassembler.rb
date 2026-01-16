@@ -56,6 +56,7 @@ module LexerKit
       end
 
       def format_arg(instr)
+        # rubocop:disable Lint/DuplicateBranch
         case instr.opcode
         when IR::Opcode::DFA_RUN
           "dfa=#{instr.arg}"
@@ -140,6 +141,7 @@ module LexerKit
         else
           instr.arg.to_s
         end
+        # rubocop:enable Lint/DuplicateBranch
       end
 
       def format_byte(byte)

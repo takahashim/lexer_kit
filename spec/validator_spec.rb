@@ -10,9 +10,7 @@ RSpec.describe LexerKit::Builder::Validator do
         error :INVALID
       end
 
-      expect do
-        described_class.new(builder).validate!
-      end.to raise_error(LexerKit::BuildError, /undefined mode :undefined_mode/)
+      expect { described_class.new(builder).validate! }.to raise_error(LexerKit::BuildError, /undefined mode :undefined_mode/)
     end
 
     it "suggests similar mode name" do
@@ -24,9 +22,7 @@ RSpec.describe LexerKit::Builder::Validator do
         error :INVALID
       end
 
-      expect do
-        described_class.new(builder).validate!
-      end.to raise_error(LexerKit::BuildError) do |error|
+      expect { described_class.new(builder).validate! }.to raise_error(LexerKit::BuildError) do |error|
         expect(error.message).to include("undefined mode :strng")
         expect(error.diagnostic.notes).to include("did you mean :string?")
       end
@@ -41,9 +37,7 @@ RSpec.describe LexerKit::Builder::Validator do
         error :INVALID
       end
 
-      expect do
-        described_class.new(builder).validate!
-      end.not_to raise_error
+      expect { described_class.new(builder).validate! }.not_to raise_error
     end
 
     it "does not suggest when no similar mode exists" do
@@ -55,9 +49,7 @@ RSpec.describe LexerKit::Builder::Validator do
         error :INVALID
       end
 
-      expect do
-        described_class.new(builder).validate!
-      end.to raise_error(LexerKit::BuildError) do |error|
+      expect { described_class.new(builder).validate! }.to raise_error(LexerKit::BuildError) do |error|
         expect(error.message).to include("undefined mode :xyz")
         expect(error.message).not_to include("did you mean")
       end
@@ -72,9 +64,7 @@ RSpec.describe LexerKit::Builder::Validator do
         error :INVALID
       end
 
-      expect do
-        described_class.new(builder).validate!
-      end.not_to raise_error
+      expect { described_class.new(builder).validate! }.not_to raise_error
     end
   end
 end

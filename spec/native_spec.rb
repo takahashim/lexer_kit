@@ -63,7 +63,7 @@ RSpec.describe "Native C Extension" do
         token :PLUS, "+"
         token :MINUS, "-"
         token :GT, ">"
-        token :WS, /[ ]+/, skip: true
+        token :WS, / +/, skip: true
         error :INVALID
       end
 
@@ -97,7 +97,7 @@ RSpec.describe "Native C Extension" do
       compiled.load_native!
 
       # Generate large input
-      input = (["hello", "world", "123", "test", "456"] * 1000).join(" ")
+      input = (%w[hello world 123 test 456] * 1000).join(" ")
 
       token_count = 0
       compiled.lowlevel_each(input) { |_tok, _start, _len| token_count += 1 }

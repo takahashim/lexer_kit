@@ -34,7 +34,7 @@ module LexerKit
         assign_token_ids
 
         # Compile each mode
-        @builder.mode_defs.each do |name, mode_def|
+        @builder.mode_defs.each do |_name, mode_def|
           compile_mode(mode_def)
         end
 
@@ -63,12 +63,12 @@ module LexerKit
 
       def assign_token_ids
         @builder.token_defs.each do |token_def|
-          unless @token_ids.key?(token_def.name)
-            id = @token_names.size
-            @token_names << token_def.name
-            @token_ids[token_def.name] = id
-            token_def.token_id = id
-          end
+          next if @token_ids.key?(token_def.name)
+
+          id = @token_names.size
+          @token_names << token_def.name
+          @token_ids[token_def.name] = id
+          token_def.token_id = id
         end
 
         # Error token
@@ -80,11 +80,11 @@ module LexerKit
 
         # Keywords as separate tokens
         @builder.keywords.each_value do |name|
-          unless @token_ids.key?(name)
-            id = @token_names.size
-            @token_names << name
-            @token_ids[name] = id
-          end
+          next if @token_ids.key?(name)
+
+          id = @token_names.size
+          @token_names << name
+          @token_ids[name] = id
         end
       end
 
@@ -163,7 +163,7 @@ module LexerKit
         end
 
         # EOF label
-        set_label(eof_label)
+        mark_label(eof_label)
         emit(IR::Opcode::HALT)
       end
 
@@ -187,7 +187,7 @@ module LexerKit
         end
 
         # EOF: HALT
-        set_label(eof_label)
+        mark_label(eof_label)
         emit(IR::Opcode::HALT)
       end
 
@@ -278,7 +278,7 @@ module LexerKit
         groups.each do |candidates, bytes|
           # All bytes in this group point to the same label
           common_label = jump_table_entries[bytes.first]
-          set_label(common_label)
+          mark_label(common_label)
 
           if candidates.empty?
             emit_jump(IR::Opcode::JUMP, default_label)
@@ -340,13 +340,13 @@ module LexerKit
           end
 
           action_labels.each do |action_label, token_def|
-            set_label(action_label)
+            mark_label(action_label)
             compile_token_action(token_def, loop_start)
           end
         end
 
         # Default branch (error handling)
-        set_label(default_label)
+        mark_label(default_label)
 
         # Error: advance one byte and emit error
         if @builder.error_token
@@ -524,7 +524,6 @@ module LexerKit
         const_id
       end
 
-
       def finalize_literal_tries
         return if @pending_trie_entries.empty?
 
@@ -533,7 +532,6 @@ module LexerKit
           @constant_pool.replace(const_id, data)
         end
       end
-
 
       # Group bytes by their candidate sets.
       # Returns array of [candidates, bytes] pairs where all bytes in a group
@@ -562,7 +560,7 @@ module LexerKit
         label
       end
 
-      def set_label(label)
+      def mark_label(label)
         @labels[label] = current_offset
       end
 

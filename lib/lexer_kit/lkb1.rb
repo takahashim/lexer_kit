@@ -22,7 +22,7 @@ module LexerKit
       TLV_CREATED_AT = 0x0006
       TLV_GENERATOR_VERSION = 0x0007
 
-      def self.encode(payload, meta: {}, format_version:)
+      def self.encode(payload, format_version:, meta: {})
         flags = FLAG_SHA256
         tlv = encode_tlv(meta)
         flags |= FLAG_META unless tlv.empty?
@@ -50,10 +50,12 @@ module LexerKit
         pos = 0
         magic = bytes.byteslice(pos, 4)
         raise ArgumentError, "invalid magic: #{magic.inspect}" unless magic == MAGIC
+
         pos += 4
 
         header_version = read_u16(bytes, pos)
         raise ArgumentError, "unsupported header version: #{header_version}" unless header_version == HEADER_VERSION
+
         pos += 2
 
         flags = read_u16(bytes, pos)
@@ -78,11 +80,12 @@ module LexerKit
         if header_len > pos
           meta_bytes = bytes.byteslice(pos, header_len - pos)
           meta = decode_tlv(meta_bytes)
-          pos = header_len
+          pos = header_len # rubocop:disable Lint/UselessAssignment
         end
 
         total_len = header_len + payload_len
         raise ArgumentError, "truncated payload" if bytes.bytesize < total_len
+
         payload = bytes.byteslice(header_len, payload_len)
 
         if (flags & FLAG_SHA256) != 0
@@ -125,6 +128,7 @@ module LexerKit
           len = read_u16(bytes, pos)
           pos += 2
           raise ArgumentError, "invalid tlv length" if pos + len > bytes.bytesize
+
           value = bytes.byteslice(pos, len)
           pos += len
           case type

@@ -20,11 +20,16 @@ module TestData
   def self.javascript(size)
     lines = (0...size).map do |i|
       case i % 5
-      when 0 then "const x#{i} = #{i};"
-      when 1 then "let y#{i} = \"string#{i}\";"
-      when 2 then "function fn#{i}(a, b) { return a + b; }"
-      when 3 then "// comment #{i}"
-      when 4 then "if (x#{i} > 0) { console.log(x#{i}); }"
+      when 0
+        "const x#{i} = #{i};"
+      when 1
+        "let y#{i} = \"string#{i}\";"
+      when 2
+        "function fn#{i}(a, b) { return a + b; }"
+      when 3
+        "// comment #{i}"
+      when 4
+        "if (x#{i} > 0) { console.log(x#{i}); }"
       end
     end
     lines.join("\n")
@@ -55,9 +60,7 @@ def benchmark_stream(lexer, input, iterations)
   Benchmark.realtime do
     iterations.times do
       stream = lexer.stream(input)
-      until stream.eof?
-        stream.advance
-      end
+      stream.advance until stream.eof?
     end
   end
 end
@@ -73,17 +76,17 @@ end
 def benchmark_lex_native(lexer, input, iterations)
   Benchmark.realtime do
     iterations.times do
-      lexer.lex_native(input) { |_tok, _start, _len| }
+      lexer.lowlevel_each(input) { |_tok, _start, _len| } # rubocop:disable Lint/EmptyBlock
     end
   end
 end
 
 # Load lexers
 puts "Loading lexers..."
-JSON_LEXER = eval(File.read(File.expand_path("../examples/languages/json.rb", __dir__))).compile
-JS_LEXER = eval(File.read(File.expand_path("../examples/languages/ecmascript.rb", __dir__))).compile
+JSON_LEXER = LexerKit::CLI.load_builder(File.expand_path("../examples/languages/json.rb", __dir__)).compile
+JS_LEXER = LexerKit::CLI.load_builder(File.expand_path("../examples/languages/ecmascript.rb", __dir__)).compile
 
-SIZES = [1_000, 10_000, 50_000]
+SIZES = [1_000, 10_000, 50_000].freeze
 WARMUP = 3
 ITERATIONS = 10
 

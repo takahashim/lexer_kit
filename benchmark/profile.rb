@@ -94,9 +94,11 @@ end
 # Load lexer
 lexer = case options[:lexer]
         when "json"
-          eval(File.read(File.expand_path("../examples/languages/json.rb", __dir__))).compile
+          path = File.expand_path("../examples/languages/json.rb", __dir__)
+          LexerKit::CLI.load_builder(path).compile
         when "ecmascript"
-          eval(File.read(File.expand_path("../examples/languages/ecmascript.rb", __dir__))).compile
+          path = File.expand_path("../examples/languages/ecmascript.rb", __dir__)
+          LexerKit::CLI.load_builder(path).compile
         else
           warn "Unknown lexer: #{options[:lexer]}"
           exit 1
@@ -137,9 +139,7 @@ FileUtils.mkdir_p(File.dirname(output_path))
 result = StackProf.run(mode: options[:mode], raw: options[:flamegraph]) do
   options[:iterations].times do
     stream = lexer.stream(input)
-    until stream.eof?
-      stream.advance
-    end
+    stream.advance until stream.eof?
   end
 end
 

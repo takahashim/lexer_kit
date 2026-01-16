@@ -200,7 +200,7 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(opcodes).to include(LexerKit::IR::Opcode::EMIT_AND_JUMP)
 
       # EMIT_AND_JUMP replaces separate EMIT + JUMP, so the count should be lower
-      emit_count = opcodes.count { |op| op == LexerKit::IR::Opcode::EMIT }
+      opcodes.count { |op| op == LexerKit::IR::Opcode::EMIT }
       emit_and_jump_count = opcodes.count { |op| op == LexerKit::IR::Opcode::EMIT_AND_JUMP }
 
       # Simple tokens should use EMIT_AND_JUMP, not separate EMIT

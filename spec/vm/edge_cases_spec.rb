@@ -228,11 +228,11 @@ RSpec.describe "LexerKit::VM edge cases" do
         # Create 63 nested modes (level1 to level63)
         # Each mode pushes to the next level
         63.times do |i|
-          mode "level#{i + 1}".to_sym do
+          mode :"level#{i + 1}" do
             token :CLOSE, "}", pop: true
             token :CONTENT, /[^{}]+/
             if i < 62
-              token :OPEN, "{", push: "level#{i + 2}".to_sym
+              token :OPEN, "{", push: :"level#{i + 2}"
             end
           end
         end
@@ -243,7 +243,7 @@ RSpec.describe "LexerKit::VM edge cases" do
       program = builder.compile
 
       # Test with 10 nested levels (well within the 64 limit)
-      input = "{" * 10 + "x" + "}" * 10
+      input = "#{'{' * 10}x#{'}' * 10}"
       tokens = []
       program.lowlevel_each(input.b) { |tok_id, start, len| tokens << [tok_id, start, len] }
 

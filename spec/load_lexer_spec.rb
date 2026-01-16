@@ -3,6 +3,7 @@
 require_relative "../lib/lexer_kit"
 require "tempfile"
 require "tmpdir"
+require "fileutils"
 
 RSpec.describe "LexerKit.load_lexer" do
   let(:simple_builder) do
@@ -30,7 +31,7 @@ RSpec.describe "LexerKit.load_lexer" do
         RUBY
 
         # Execute and verify
-        lexer = eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path)
+        lexer = eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path) # rubocop:disable Security/Eval
         expect(lexer).to be_a(LexerKit::IR::CompiledProgram)
         expect(lexer.tokens).to include(:PLUS, :MINUS, :NUMBER)
       end
@@ -53,7 +54,7 @@ RSpec.describe "LexerKit.load_lexer" do
           LexerKit.load_lexer("my_lexer.lkt1", dir: "lexers")
         RUBY
 
-        lexer = eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path)
+        lexer = eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path) # rubocop:disable Security/Eval
         expect(lexer).to be_a(LexerKit::IR::CompiledProgram)
         expect(lexer.tokens).to include(:PLUS, :MINUS, :NUMBER)
       end
@@ -76,7 +77,7 @@ RSpec.describe "LexerKit.load_lexer" do
           LexerKit.load_lexer("shared.lkt1", dir: "../../data/lexers")
         RUBY
 
-        lexer = eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path)
+        lexer = eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path) # rubocop:disable Security/Eval
         expect(lexer).to be_a(LexerKit::IR::CompiledProgram)
         expect(lexer.tokens).to include(:PLUS, :MINUS, :NUMBER)
       end
@@ -90,9 +91,7 @@ RSpec.describe "LexerKit.load_lexer" do
           LexerKit.load_lexer("test.lkt1", dir: "/absolute/path")
         RUBY
 
-        expect {
-          eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path)
-        }.to raise_error(ArgumentError, /Absolute path not allowed/)
+        expect { eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path) }.to raise_error(ArgumentError, /Absolute path not allowed/) # rubocop:disable Security/Eval
       end
     end
   end
@@ -106,16 +105,12 @@ RSpec.describe "LexerKit.load_lexer" do
           LexerKit.load_lexer("nonexistent.lkt1")
         RUBY
 
-        expect {
-          eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path)
-        }.to raise_error(ArgumentError, /Lexer not found/)
+        expect { eval(File.read(loader_path), TOPLEVEL_BINDING, loader_path) }.to raise_error(ArgumentError, /Lexer not found/) # rubocop:disable Security/Eval
       end
     end
 
     it "raises error when called from eval without dir:" do
-      expect {
-        eval('LexerKit.load_lexer("test.lkt1")')
-      }.to raise_error(ArgumentError, /Cannot auto-detect directory from eval context/)
+      expect { eval('LexerKit.load_lexer("test.lkt1")') }.to raise_error(ArgumentError, /Cannot auto-detect directory from eval context/) # rubocop:disable Style/EvalWithLocation
     end
 
     it "works from eval when dir: is provided" do
@@ -125,7 +120,7 @@ RSpec.describe "LexerKit.load_lexer" do
 
         # Change to the temp directory so relative path works
         Dir.chdir(dir) do
-          lexer = eval('LexerKit.load_lexer("test.lkt1", dir: ".")')
+          lexer = eval('LexerKit.load_lexer("test.lkt1", dir: ".")') # rubocop:disable Style/EvalWithLocation
           expect(lexer).to be_a(LexerKit::IR::CompiledProgram)
         end
       end

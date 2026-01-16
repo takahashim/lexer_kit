@@ -123,7 +123,7 @@ module LexerKit
         result = Set.new
 
         closure.each do |state|
-          @transitions[state].each do |input, _target| # rubocop:disable Style/HashEachMethods
+          @transitions[state].each do |input, _target|
             result << input if input.is_a?(Integer)
           end
         end
@@ -214,7 +214,7 @@ module LexerKit
       end
 
       def build_quantifier(node)
-        case [node.min, node.max]
+        case [node.min, node.max] # rubocop:disable Style/MinMax
         when [0, nil]  # *
           build_star(node.child)
         when [1, nil]  # +

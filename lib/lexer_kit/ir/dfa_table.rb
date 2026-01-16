@@ -30,7 +30,7 @@ module LexerKit
       # @return [Integer] next state (0 = dead state)
       def transition(state, byte)
         cls = @byte_class[byte]
-        @transitions[state * @class_count + cls]
+        @transitions[(state * @class_count) + cls]
       end
 
       # Check if state is accepting

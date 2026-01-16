@@ -187,12 +187,7 @@ RSpec.describe "VM Opcode Integration Tests" do
         :IDENTIFIER
       ])
 
-      expect(tokens.map { |t| t[:text] }).to eq([
-        "if",
-        "else",
-        "while",
-        "foo"
-      ])
+      expect(tokens.map { |t| t[:text] }).to eq(%w[if else while foo])
     end
 
     it "handles longest match correctly with literals" do
@@ -268,67 +263,69 @@ RSpec.describe "VM Opcode Integration Tests" do
   describe "Literal Trie Commit (LITERAL_TRIE_COMMIT)" do
     it "commits best match from literal trie" do
       program = LexerKit.build do
+        # Literal tokens only (no regex) to trigger LITERAL_TRIE_COMMIT
         token :IF, "if"
         token :IN, "in"
         token :ELSE, "else"
         token :ELSEIF, "elseif"
-        token :IDENTIFIER, /[a-z]+/
         token :WHITESPACE, / +/, skip: true
         error :INVALID
       end.compile
 
-      # Verify LITERAL_TRIE_COMMIT is generated for literal matching
+      # Verify LITERAL_TRIE_COMMIT is generated
       instructions = program.instance_variable_get(:@instructions)
       opcodes = instructions.map(&:opcode)
-      # LITERAL_TRIE_COMMIT is used for optimized literal-only matching
-      if opcodes.include?(LexerKit::IR::Opcode::LITERAL_TRIE_COMMIT)
-        # If optimizer generated LITERAL_TRIE_COMMIT, test it
-        tokens = lex_tokens(program, "if in else elseif")
-        expect(tokens.map { |t| t[:name] }).to eq([:IF, :IN, :ELSE, :ELSEIF])
-      else
-        # Otherwise, still test correct behavior via other opcodes
-        tokens = lex_tokens(program, "if in else elseif")
-        expect(tokens.map { |t| t[:name] }).to eq([:IF, :IN, :ELSE, :ELSEIF])
-      end
+      expect(opcodes).to include(LexerKit::IR::Opcode::LITERAL_TRIE_COMMIT)
+
+      # Test behavior
+      tokens = lex_tokens(program, "if in else elseif")
+      expect(tokens.map { |t| t[:name] }).to eq([:IF, :IN, :ELSE, :ELSEIF])
     end
 
     it "prefers longest literal match" do
       program = LexerKit.build do
         token :NEW, "new"
         token :NEWLINE, "newline"
-        token :IDENTIFIER, /[a-z]+/
         token :WHITESPACE, / +/, skip: true
         error :INVALID
       end.compile
 
-      tokens = lex_tokens(program, "new newline newer")
+      # Verify LITERAL_TRIE_COMMIT is generated
+      instructions = program.instance_variable_get(:@instructions)
+      opcodes = instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::LITERAL_TRIE_COMMIT)
+
+      tokens = lex_tokens(program, "new newline")
 
       expect(tokens.map { |t| t[:name] }).to eq([
         :NEW,
-        :NEWLINE,
-        :IDENTIFIER  # "newer" doesn't match literals
+        :NEWLINE
       ])
 
       expect(tokens[0][:text]).to eq("new")
       expect(tokens[1][:text]).to eq("newline")
-      expect(tokens[2][:text]).to eq("newer")
     end
 
-    it "handles trie matching with fallback to regex" do
+    it "handles multiple literal matches correctly" do
       program = LexerKit.build do
         token :CLASS, "class"
         token :CONST, "const"
-        token :IDENTIFIER, /[a-z]+/
+        token :CONSTRUCTOR, "constructor"
         token :WHITESPACE, / +/, skip: true
         error :INVALID
       end.compile
 
-      tokens = lex_tokens(program, "class const custom")
+      # Verify LITERAL_TRIE_COMMIT is generated
+      instructions = program.instance_variable_get(:@instructions)
+      opcodes = instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::LITERAL_TRIE_COMMIT)
+
+      tokens = lex_tokens(program, "class const constructor")
 
       expect(tokens.map { |t| t[:name] }).to eq([
         :CLASS,
         :CONST,
-        :IDENTIFIER  # "custom" matches regex after literal trie fails
+        :CONSTRUCTOR
       ])
     end
 
@@ -337,19 +334,55 @@ RSpec.describe "VM Opcode Integration Tests" do
         token :OR, "or"
         token :OF, "of"
         token :ON, "on"
-        token :IDENTIFIER, /[a-z]+/
         token :WHITESPACE, / +/, skip: true
         error :INVALID
       end.compile
 
-      tokens = lex_tokens(program, "or of on ox")
+      # Verify LITERAL_TRIE_COMMIT is generated
+      instructions = program.instance_variable_get(:@instructions)
+      opcodes = instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::LITERAL_TRIE_COMMIT)
+
+      tokens = lex_tokens(program, "or of on")
 
       expect(tokens.map { |t| t[:name] }).to eq([
         :OR,
         :OF,
-        :ON,
-        :IDENTIFIER
+        :ON
       ])
+    end
+
+    it "jumps to fail_target when no literal matches" do
+      program = LexerKit.build do
+        # Use literals with same first byte to trigger LITERAL_TRIE_COMMIT
+        token :IF, "if"
+        token :IN, "in"
+        token :INT, "int"
+        token :WHITESPACE, / +/, skip: true
+        error :INVALID # fail_target jumps to this error handling
+      end.compile
+
+      # Verify LITERAL_TRIE_COMMIT is generated
+      instructions = program.instance_variable_get(:@instructions)
+      opcodes = instructions.map(&:opcode)
+      expect(opcodes).to include(LexerKit::IR::Opcode::LITERAL_TRIE_COMMIT)
+
+      # Test with input that doesn't match any literal
+      tokens = lex_tokens(program, "if xyz in")
+
+      expect(tokens.map { |t| t[:name] }).to eq([
+        :IF,
+        :INVALID,  # "x" - no match, jumped to fail_target (error handling)
+        :INVALID,  # "y"
+        :INVALID,  # "z"
+        :IN
+      ])
+
+      expect(tokens[0][:text]).to eq("if")
+      expect(tokens[1][:text]).to eq("x")
+      expect(tokens[2][:text]).to eq("y")
+      expect(tokens[3][:text]).to eq("z")
+      expect(tokens[4][:text]).to eq("in")
     end
   end
 
@@ -393,7 +426,7 @@ RSpec.describe "VM Opcode Integration Tests" do
         :NUMBER,        # 123
         :OPEN_STRING,   # "
         :STRING_CONTENT, # hello
-        :CLOSE_STRING,  # "
+        :CLOSE_STRING, # "
         :ELSE
       ])
 

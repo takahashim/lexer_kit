@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "set"
-
 module LexerKit
   class Builder
     # Validator checks builder definitions for errors before compilation.

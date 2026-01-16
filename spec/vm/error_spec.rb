@@ -218,7 +218,7 @@ RSpec.describe "LexerKit::VM error handling" do
       it "returns :halt after 100 consecutive zero-length emits" do
         # EMIT_AND_JUMP encodes token_id in high 10 bits, jump target in low 14 bits
         # arg = (token_id << 14) | jump_target
-        arg = (0 << 14) | 5  # token_id=0, jump to ip=5
+        arg = (0 << 14) | 5 # token_id=0, jump to ip=5
 
         state = initial.with(pos: 0, mark: 0, ip: 5)
 
@@ -247,7 +247,7 @@ RSpec.describe "LexerKit::VM error handling" do
     describe "EMIT_SKIP_AND_JUMP" do
       it "returns :halt after 100 consecutive zero-length skips" do
         # EMIT_SKIP_AND_JUMP: arg is jump target
-        arg = 10  # jump to ip=10
+        arg = 10 # jump to ip=10
 
         state = initial.with(pos: 0, mark: 0, ip: 10)
 
@@ -301,7 +301,7 @@ RSpec.describe "LexerKit::VM error handling" do
 
     it "returns :halt for OP_HALT opcode" do
       result = LexerKit::VM.execute_opcode(
-        0xFF,  # OP_HALT
+        0xFF, # OP_HALT
         state: initial,
         input: "test",
         arg: 0

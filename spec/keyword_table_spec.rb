@@ -48,61 +48,42 @@ RSpec.describe LexerKit::IR::KeywordTable do
 
     describe "input validation" do
       it "rejects non-Hash keywords" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: [])
-        }.to raise_error(ArgumentError, /must be a Hash/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: [])  }.to raise_error(ArgumentError, /must be a Hash/)
       end
 
       it "rejects empty string keywords" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "" => 10 })
-        }.to raise_error(ArgumentError, /must not be empty/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "" => 10 }) }.to raise_error(ArgumentError, /must not be empty/)
       end
 
       it "rejects non-String keywords" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { 123 => 10 })
-        }.to raise_error(ArgumentError, /must be a String/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { 123 => 10 }) }.to raise_error(ArgumentError, /must be a String/)
       end
 
       it "rejects negative base_token_id" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: -1, keywords: {})
-        }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: -1, keywords: {}) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects base_token_id > 65535" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 65536, keywords: {})
-        }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect {  LexerKit::IR::KeywordTable.new(base_token_id: 65536, keywords: {})  }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects non-Integer base_token_id" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: "1", keywords: {})
-        }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: "1", keywords: {}) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects negative token_id" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "if" => -1 })
-        }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "if" => -1 }) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects token_id > 65535" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "if" => 65536 })
-        }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "if" => 65536 }) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects non-Integer token_id" do
-        expect {
-          LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "if" => "10" })
-        }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: { "if" => "10" }) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
     end
   end
-
 
   describe "binary serialization" do
     describe "#to_binary" do
@@ -189,7 +170,7 @@ RSpec.describe LexerKit::IR::KeywordTable do
       it "allows extra trailing data" do
         table = build_keyword_table(base_token_id: 1, keywords: { "a" => 2 })
 
-        binary = table.to_binary + "extra_data"
+        binary = "#{table.to_binary}extra_data"
         decoded, consumed = LexerKit::IR::KeywordTable.from_binary(binary)
 
         expect(decoded.keywords).to eq({ "a" => 2 })
@@ -445,9 +426,7 @@ RSpec.describe LexerKit::IR::KeywordTable do
       # Only 1 byte instead of 4 for header
       truncated = "\x00"
 
-      expect {
-        LexerKit::IR::KeywordTable.from_binary(truncated)
-      }.to raise_error(LexerKit::InvalidBinaryError, /too short/)
+      expect {  LexerKit::IR::KeywordTable.from_binary(truncated) }.to raise_error(LexerKit::InvalidBinaryError, /too short/)
     end
 
     it "handles truncated binary data (incomplete keyword entry)" do
@@ -460,18 +439,14 @@ RSpec.describe LexerKit::IR::KeywordTable do
 
       # Now with keyword_count=1 but no data
       binary_truncated = [1, 1].pack("S>S>")
-      expect {
-        LexerKit::IR::KeywordTable.from_binary(binary_truncated)
-      }.to raise_error(LexerKit::InvalidBinaryError, /end of data/)
+      expect { LexerKit::IR::KeywordTable.from_binary(binary_truncated) }.to raise_error(LexerKit::InvalidBinaryError, /end of data/)
     end
 
     it "handles corrupted header (invalid keyword_count)" do
       # Header with keyword_count that exceeds available data
-      binary = [1, 100].pack("S>S>") + "short"
+      binary = [1, 100].pack("S>S>") + "short" # rubocop:disable Style/StringConcatenation
 
-      expect {
-        LexerKit::IR::KeywordTable.from_binary(binary)
-      }.to raise_error(LexerKit::InvalidBinaryError)
+      expect { LexerKit::IR::KeywordTable.from_binary(binary) }.to raise_error(LexerKit::InvalidBinaryError)
     end
   end
 end

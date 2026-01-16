@@ -100,7 +100,7 @@ module LexerKit
         raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
 
         bytes = bytes.b
-        lex_native(bytes) { |tok, start, len| yield tok, start, len }
+        lex_native(bytes, &)
       end
 
       # Check if a token ID is an error token

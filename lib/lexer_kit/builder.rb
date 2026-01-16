@@ -107,11 +107,11 @@ module LexerKit
         )
 
         # If block given, define inner mode
-        if block
-          inner_mode = :"#{name}_inner"
-          mode(inner_mode, &block)
-          token_def.inner_mode = inner_mode
-        end
+        return unless block
+
+        inner_mode = :"#{name}_inner"
+        mode(inner_mode, &block)
+        token_def.inner_mode = inner_mode
       end
 
       # Define a scan-until section with open/close delimiters.
@@ -256,7 +256,7 @@ module LexerKit
 
     # Internal helper for creating delimited token definitions
     # Used by both `delimited` and `text_block` DSL methods
-    def add_delimited_token(name:, delimiter:, escape: nil, pop: false, skip: false, text_block: nil, location:)
+    def add_delimited_token(name:, delimiter:, location:, escape: nil, pop: false, skip: false, text_block: nil)
       token_def = TokenDef.new(
         name: name,
         pattern: nil,
