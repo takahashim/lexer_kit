@@ -11,4 +11,5 @@ group :development, :test do
   gem "rspec", "~> 3.12"
   gem "rubocop", "~> 1.60"
   gem "stackprof"
+  gem "rb_sys", "~> 0.9"  # For building Rust extension
 end

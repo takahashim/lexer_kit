@@ -20,7 +20,8 @@ RSpec.describe LexerKit::LexStreamNative do
   describe "basic traversal" do
     it "initializes with program and input" do
       s = program.stream("123 abc")
-      expect(s).to be_a(LexerKit::LexStreamNative)
+      # Check for stream interface, not specific class
+      expect(s).to respond_to(:advance, :eof?, :token_id, :token_name, :start, :len, :text)
       expect(s.eof?).to be false
     end
 

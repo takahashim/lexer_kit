@@ -95,12 +95,23 @@ module LexerKit
       # Low-level lexing with callback (for performance-critical code)
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
-      # @raise [RuntimeError] if C extension is not loaded
-      def lowlevel_each(bytes, &)
-        raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
-
+      # @raise [RuntimeError] if native extension is not loaded
+      def lowlevel_each(bytes, &block)
         bytes = bytes.b
-        lex_native(bytes, &)
+
+        if LexerKit.use_rust?
+          rust_lowlevel_each(bytes, &block)
+        else
+          raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
+          lex_native(bytes, &block)
+        end
+      end
+
+      # Rust implementation of lowlevel_each
+      # @api private
+      def rust_lowlevel_each(bytes, &block)
+        ensure_rust_handle!
+        @rust_handle.lex_native_block(bytes, &block)
       end
 
       # Check if a token ID is an error token
@@ -144,12 +155,16 @@ module LexerKit
 
       # Create a stream-based lexer with lookahead support
       # @param input [String] input string
-      # @return [LexStreamNative]
-      # @raise [RuntimeError] if C extension is not loaded
+      # @return [LexStreamNative, RustVM::RustLexStream]
+      # @raise [RuntimeError] if native extension is not loaded
       def stream(input)
-        raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
-
-        LexStreamNative.new(self, input)
+        if LexerKit.use_rust?
+          ensure_rust_handle!
+          RustVM::RustLexStream.new(self, input)
+        else
+          raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
+          LexStreamNative.new(self, input)
+        end
       end
 
       # Tokenize input and return array of Token objects
@@ -214,6 +229,19 @@ module LexerKit
 
       def inspect
         "#<CompiledProgram v#{@version} instructions=#{@instructions.size} tokens=#{@token_names.size} native=#{LexerKit.native?}>"
+      end
+
+      private
+
+      # Ensure Rust handle is loaded for Rust backend
+      # @api private
+      def ensure_rust_handle!
+        return if @rust_handle
+
+        require_relative "../rust_vm"
+        raise LexerKit::NativeExtensionError, "Rust extension not available" unless RustVM.available?
+
+        @rust_handle = RustHandle.load_from_ruby(to_native_data)
       end
     end
   end

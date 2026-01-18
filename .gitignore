@@ -15,6 +15,10 @@ Gemfile.lock
 Makefile
 mkmf.log
 
+# Rust extension build artifacts
+/target/
+/lib/lexer_kit_rust/*.bundle
+
 # Gem build
 /*.gem
 /pkg/

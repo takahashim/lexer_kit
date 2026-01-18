@@ -1,0 +1,17 @@
+[package]
+name = "lexer_kit_rust"
+version = "0.1.0"
+edition = "2021"
+authors = ["LexerKit Authors"]
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+magnus = "0.8"
+rb-sys = "0.9"
+libc = "0.2"
+
+# Profile settings are in workspace root Cargo.toml

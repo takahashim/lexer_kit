@@ -1,0 +1,200 @@
+//! DFA (Deterministic Finite Automaton) execution
+//!
+//! This module implements DFA-based pattern matching for the lexer VM.
+
+use crate::types::{DfaTable, DFA_DEAD_STATE, DFA_NO_ACCEPT};
+
+/// DFA match result (length of the match)
+#[derive(Debug, Clone, Copy)]
+pub struct DfaMatch {
+    pub length: usize,
+}
+
+impl DfaTable {
+    /// Run DFA on input bytes, returning the match length and token ID.
+    ///
+    /// Returns None if no match, Some((length, token_id)) on match.
+    /// Supports zero-length matches (e.g., "a*" matching empty string).
+    pub fn run(&self, bytes: &[u8]) -> Option<DfaMatch> {
+        // Safety check: verify DFA has valid dimensions
+        if self.state_count == 0 || self.class_count == 0 {
+            return None;
+        }
+        if self.byte_class.len() < 256 {
+            return None;
+        }
+        if self.transitions.is_empty() || self.accept_tokens.is_empty() {
+            return None;
+        }
+
+        let mut state: u16 = 1; // Start state (0 is dead state)
+        let mut last_accept: Option<DfaMatch> = None;
+
+        // Validate start state is within bounds
+        if state >= self.state_count {
+            return None;
+        }
+
+        // Check if start state is accepting (handles zero-length matches like "a*")
+        if self.accept_tokens[state as usize] != DFA_NO_ACCEPT {
+            last_accept = Some(DfaMatch { length: 0 });
+        }
+
+        for (i, &byte) in bytes.iter().enumerate() {
+            let cls = self.byte_class[byte as usize];
+            let idx = (state as usize) * (self.class_count as usize) + (cls as usize);
+
+            if idx >= self.transitions.len() {
+                break;
+            }
+
+            state = self.transitions[idx];
+
+            if state == DFA_DEAD_STATE || state >= self.state_count {
+                break;
+            }
+
+            // Check if accepting state
+            if self.accept_tokens[state as usize] != DFA_NO_ACCEPT {
+                last_accept = Some(DfaMatch { length: i + 1 });
+            }
+        }
+
+        last_accept
+    }
+}
+
+/// Scan until delimiter found (using memchr for optimization)
+///
+/// Returns the position where delimiter starts, or input length if not found.
+pub fn scan_until(bytes: &[u8], delim: &[u8]) -> usize {
+    if delim.is_empty() {
+        return bytes.len();
+    }
+
+    if delim.len() == 1 {
+        // Single-byte delimiter: use memchr for SIMD optimization
+        return memchr_single(bytes, delim[0]).unwrap_or(bytes.len());
+    }
+
+    // Multi-byte delimiter: search for first byte, then check rest
+    let first = delim[0];
+    let mut pos = 0;
+
+    while pos < bytes.len() {
+        match memchr_single(&bytes[pos..], first) {
+            Some(idx) => {
+                let abs_idx = pos + idx;
+                if abs_idx + delim.len() > bytes.len() {
+                    return bytes.len();
+                }
+                if &bytes[abs_idx..abs_idx + delim.len()] == delim {
+                    return abs_idx;
+                }
+                pos = abs_idx + 1;
+            }
+            None => return bytes.len(),
+        }
+    }
+
+    bytes.len()
+}
+
+/// Simple memchr implementation (could be replaced with the memchr crate for SIMD)
+#[inline]
+fn memchr_single(haystack: &[u8], needle: u8) -> Option<usize> {
+    haystack.iter().position(|&b| b == needle)
+}
+
+/// Match literal string at current position
+///
+/// Returns true if the bytes at the start match the literal.
+#[inline]
+pub fn match_literal(bytes: &[u8], literal: &[u8]) -> bool {
+    if bytes.len() < literal.len() {
+        return false;
+    }
+    &bytes[..literal.len()] == literal
+}
+
+/// Scan until delimiter found, skipping escape sequences
+///
+/// Returns (found, position) where found is true if delimiter was found.
+pub fn scan_until_escape(
+    bytes: &[u8],
+    close: &[u8],
+    escape: &[u8],
+) -> (bool, usize) {
+    let mut pos = 0;
+
+    while pos < bytes.len() {
+        let remaining = &bytes[pos..];
+        let scanned = scan_until(remaining, close);
+
+        if scanned >= remaining.len() {
+            // Delimiter not found - reached EOF
+            return (false, bytes.len());
+        }
+
+        let hit = pos + scanned;
+
+        // Check if escape sequence matches at this position
+        if !escape.is_empty()
+            && hit + escape.len() <= bytes.len()
+            && &bytes[hit..hit + escape.len()] == escape
+        {
+            // Escape sequence found - skip past it and continue
+            pos = hit + escape.len();
+            continue;
+        }
+
+        // Delimiter found without escape
+        return (true, hit);
+    }
+
+    (false, bytes.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_scan_until_single_byte() {
+        assert_eq!(scan_until(b"hello world", b" "), 5);
+        assert_eq!(scan_until(b"hello", b" "), 5);
+        assert_eq!(scan_until(b" hello", b" "), 0);
+    }
+
+    #[test]
+    fn test_scan_until_multi_byte() {
+        assert_eq!(scan_until(b"hello-->world", b"-->"), 5);
+        assert_eq!(scan_until(b"-->world", b"-->"), 0);
+        assert_eq!(scan_until(b"hello world", b"-->"), 11);
+    }
+
+    #[test]
+    fn test_match_literal() {
+        assert!(match_literal(b"hello world", b"hello"));
+        assert!(!match_literal(b"hello world", b"world"));
+        assert!(!match_literal(b"hi", b"hello"));
+    }
+
+    #[test]
+    fn test_scan_until_escape() {
+        // Without escape - finds delimiter at position 5
+        assert_eq!(scan_until_escape(b"hello\"world", b"\"", b"\\\""), (true, 5));
+        // With escape - escape starts at position 5, skips past it, finds real delimiter at 12
+        assert_eq!(
+            scan_until_escape(b"hello\\\"world\"end", b"\"", b"\\\""),
+            (true, 12)
+        );
+        // No delimiter
+        assert_eq!(scan_until_escape(b"hello world", b"\"", b"\\\""), (false, 11));
+        // Multi-byte delimiter with escape
+        assert_eq!(
+            scan_until_escape(b"hello{[{]}world{[test", b"{[", b"{[{]}"),
+            (true, 15)
+        );
+    }
+}

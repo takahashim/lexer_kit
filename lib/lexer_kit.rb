@@ -26,6 +26,34 @@ rescue LoadError
 end
 
 module LexerKit
+  # Backend configuration for VM execution
+  # :c (default) - Use C extension
+  # :rust - Use Rust extension
+  @backend = :c
+
+  class << self
+    attr_accessor :backend
+
+    # Check if Rust backend should be used
+    # @return [Boolean]
+    def use_rust?
+      @backend == :rust
+    end
+
+    # Configure backend from environment variable
+    # Call this in spec_helper to enable LEXER_KIT_BACKEND=rust
+    def configure_backend_from_env!
+      if ENV["LEXER_KIT_BACKEND"] == "rust"
+        require_relative "lexer_kit/rust_vm"
+        if RustVM.available?
+          @backend = :rust
+        else
+          warn "LEXER_KIT_BACKEND=rust but Rust extension not available, using C"
+        end
+      end
+    end
+  end
+
   module RegexAstProvider
     def to_ast
       raise NotImplementedError
