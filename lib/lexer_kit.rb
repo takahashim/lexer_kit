@@ -6,8 +6,7 @@ require_relative "lexer_kit/errors"    # Load after core
 require_relative "lexer_kit/ir"
 require_relative "lexer_kit/dfa"
 require_relative "lexer_kit/builder"
-require_relative "lexer_kit/generator"
-require_relative "lexer_kit/lkb1"
+require_relative "lexer_kit/format"
 
 # Load LexStream base class first (before C extension)
 require_relative "lexer_kit/lex_stream"
@@ -110,9 +109,9 @@ module LexerKit
     raise ArgumentError, "Lexer not found: #{path}" unless File.exist?(path)
 
     if path.end_with?(".lkt1")
-      Core.load_lkt(path)
+      Format::LKT1.load(path).program
     elsif path.end_with?(".lkb1")
-      Core.load_lkb(path)
+      Format::LKB1.load(path).program
     else
       raise ArgumentError, "Expected .lkt1 or .lkb1 file: #{path}"
     end

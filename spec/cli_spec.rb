@@ -14,8 +14,7 @@ RSpec.describe LexerKit::CLI do
   def with_lkt1_file(dsl_path)
     compiled = LexerKit.load_builder(dsl_path).compile
     Tempfile.create(["lexer", ".lkt1"]) do |f|
-      generator = LexerKit::Generator.new(compiled)
-      generator.write_lkt(f.path)
+      LexerKit::Format::LKT1.save(compiled, path: f.path)
       yield f.path
     end
   end
@@ -47,8 +46,7 @@ RSpec.describe LexerKit::CLI do
       # Compile first, then load
       compiled = LexerKit.load_builder(simple_dsl_path).compile
       Tempfile.create(["test", ".lkt1"]) do |f|
-        generator = LexerKit::Generator.new(compiled)
-        generator.write_lkt(f.path)
+        LexerKit::Format::LKT1.save(compiled, path: f.path)
 
         lexer = LexerKit::CLI.load_lexer(f.path)
         expect(lexer).to be_a(LexerKit::IR::CompiledProgram)
@@ -76,7 +74,7 @@ RSpec.describe LexerKit::CLI do
         expect(result).to eq(0)
 
         # Verify it's a valid .lkt1 file by loading it
-        loaded = LexerKit::Core.load_lkt(f.path)
+        loaded = LexerKit::Format::LKT1.load(f.path).program
         expect(loaded).to be_a(LexerKit::IR::CompiledProgram)
         expect(loaded.tokens).to include(:PLUS, :MINUS, :NUMBER)
       end

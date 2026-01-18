@@ -70,11 +70,10 @@ module LexerKit
 
           # Write output
           output_path = options[:output] || path.sub(/\.rb$/, ".lkt1")
-          generator = Generator.new(compiled)
           if output_path.end_with?(".lkb1")
-            generator.write_lkb(output_path)
+            Format::LKB1.save(compiled, path: output_path)
           else
-            generator.write_lkt(output_path)
+            Format::LKT1.save(compiled, path: output_path)
           end
           warn "Compiled: #{output_path}"
 

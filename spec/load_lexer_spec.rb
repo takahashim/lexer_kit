@@ -21,7 +21,7 @@ RSpec.describe "LexerKit.load_lexer" do
       Dir.mktmpdir do |dir|
         # Create .lkt1 file
         lkt_path = File.join(dir, "test.lkt1")
-        LexerKit::Generator.new(simple_builder.compile).write_lkt(lkt_path)
+        LexerKit::Format::LKT1.save(simple_builder.compile, path: lkt_path)
 
         # Create a loader script in the same directory
         loader_path = File.join(dir, "loader.rb")
@@ -59,7 +59,7 @@ RSpec.describe "LexerKit.load_lexer" do
     it "works with relative path from current directory" do
       Dir.mktmpdir do |dir|
         lkt_path = File.join(dir, "test.lkt1")
-        LexerKit::Generator.new(simple_builder.compile).write_lkt(lkt_path)
+        LexerKit::Format::LKT1.save(simple_builder.compile, path: lkt_path)
 
         # Change to the temp directory so relative path works
         Dir.chdir(dir) do
