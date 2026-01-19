@@ -120,11 +120,7 @@ pub fn match_literal(bytes: &[u8], literal: &[u8]) -> bool {
 /// Scan until delimiter found, skipping escape sequences
 ///
 /// Returns (found, position) where found is true if delimiter was found.
-pub fn scan_until_escape(
-    bytes: &[u8],
-    close: &[u8],
-    escape: &[u8],
-) -> (bool, usize) {
+pub fn scan_until_escape(bytes: &[u8], close: &[u8], escape: &[u8]) -> (bool, usize) {
     let mut pos = 0;
 
     while pos < bytes.len() {
@@ -138,14 +134,29 @@ pub fn scan_until_escape(
 
         let hit = pos + scanned;
 
-        // Check if escape sequence matches at this position
-        if !escape.is_empty()
-            && hit + escape.len() <= bytes.len()
-            && &bytes[hit..hit + escape.len()] == escape
-        {
-            // Escape sequence found - skip past it and continue
-            pos = hit + escape.len();
-            continue;
+        // Check if this delimiter is part of an escape sequence
+        if !escape.is_empty() {
+            // Case 1: escape sequence starts with the close delimiter
+            // e.g., escape = "{[{]}" with close = "{["
+            if escape.starts_with(close)
+                && hit + escape.len() <= bytes.len()
+                && &bytes[hit..hit + escape.len()] == escape
+            {
+                // Escape sequence found - skip past it and continue
+                pos = hit + escape.len();
+                continue;
+            }
+
+            // Case 2: escape sequence ends with the close delimiter
+            // e.g., escape = "\\\"" with close = "\""
+            if escape.len() > close.len() && escape.ends_with(close) {
+                let prefix_len = escape.len() - close.len();
+                if hit >= prefix_len && &bytes[hit - prefix_len..hit + close.len()] == escape {
+                    // Escape sequence found - skip past the close delimiter
+                    pos = hit + close.len();
+                    continue;
+                }
+            }
         }
 
         // Delimiter found without escape
@@ -183,14 +194,20 @@ mod tests {
     #[test]
     fn test_scan_until_escape() {
         // Without escape - finds delimiter at position 5
-        assert_eq!(scan_until_escape(b"hello\"world", b"\"", b"\\\""), (true, 5));
+        assert_eq!(
+            scan_until_escape(b"hello\"world", b"\"", b"\\\""),
+            (true, 5)
+        );
         // With escape - escape starts at position 5, skips past it, finds real delimiter at 12
         assert_eq!(
             scan_until_escape(b"hello\\\"world\"end", b"\"", b"\\\""),
             (true, 12)
         );
         // No delimiter
-        assert_eq!(scan_until_escape(b"hello world", b"\"", b"\\\""), (false, 11));
+        assert_eq!(
+            scan_until_escape(b"hello world", b"\"", b"\\\""),
+            (false, 11)
+        );
         // Multi-byte delimiter with escape
         assert_eq!(
             scan_until_escape(b"hello{[{]}world{[test", b"{[", b"{[{]}"),

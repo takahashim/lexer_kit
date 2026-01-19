@@ -25,7 +25,8 @@ pub struct FastTokenBuffer {
 
 impl FastTokenBuffer {
     /// Create from collected tokens
-    pub fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Self {
+    /// Returns Err if any token position exceeds i32::MAX
+    pub fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
         let count = tokens.len();
         let capacity = count * STRIDE;
 
@@ -37,8 +38,14 @@ impl FastTokenBuffer {
                 std::alloc::handle_alloc_error(layout);
             }
 
-            // Fill data
+            // Fill data with overflow check (like C's INT32_MAX check)
             for (i, (token_id, start, length)) in tokens.into_iter().enumerate() {
+                // Check for i32 overflow (inputs > 2GB)
+                if start > i32::MAX as usize || length > i32::MAX as usize {
+                    // Free allocated memory before returning error
+                    unsafe { std::alloc::dealloc(ptr as *mut u8, layout) };
+                    return Err("token position exceeds maximum value (input too large)");
+                }
                 unsafe {
                     *ptr.add(i * STRIDE) = token_id as i32;
                     *ptr.add(i * STRIDE + 1) = start as i32;
@@ -50,12 +57,12 @@ impl FastTokenBuffer {
             ptr::null_mut()
         };
 
-        Self {
+        Ok(Self {
             data,
             capacity,
             count,
             index: 0,
-        }
+        })
     }
 
     #[inline(always)]
@@ -211,7 +218,7 @@ unsafe extern "C" fn fast_stream_create(_klass: VALUE, _handle: VALUE, input: VA
     if prog_ptr.is_null() {
         rb_raise(
             rb_eArgError,
-            b"Program not set. Use RustHandle#create_fast_stream\0".as_ptr() as *const _,
+            c"Program not set. Use RustHandle#create_fast_stream".as_ptr(),
         );
     }
 
@@ -222,10 +229,29 @@ unsafe extern "C" fn fast_stream_create(_klass: VALUE, _handle: VALUE, input: VA
 
     // Collect tokens using VM
     let prog = &*prog_ptr;
-    let tokens = vm::collect_tokens(prog, bytes);
+    let tokens = match vm::collect_tokens(prog, bytes) {
+        Ok(t) => t,
+        Err(msg) => {
+            // Raise RuntimeError like C does for stack overflow etc.
+            let err_msg = std::ffi::CString::new(msg)
+                .unwrap_or_else(|_| std::ffi::CString::new("VM error").unwrap());
+            rb_raise(rb_eRuntimeError, err_msg.as_ptr());
+            unreachable!()
+        }
+    };
 
-    // Create buffer
-    let buffer = Box::new(FastTokenBuffer::from_tokens(tokens));
+    // Create buffer with overflow check
+    let buffer = match FastTokenBuffer::from_tokens(tokens) {
+        Ok(b) => Box::new(b),
+        Err(_msg) => {
+            // Raise RuntimeError like C does for overflow
+            rb_raise(
+                rb_eRuntimeError,
+                c"Lexer execution failed".as_ptr(),
+            );
+            unreachable!()
+        }
+    };
     let buffer_ptr = Box::into_raw(buffer);
 
     // Wrap in Ruby TypedData
@@ -281,9 +307,17 @@ unsafe extern "C" fn fast_stream_len(slf: VALUE) -> VALUE {
 
 /// peek_token_id(n) -> Integer or nil
 unsafe extern "C" fn fast_stream_peek_token_id(slf: VALUE, n: VALUE) -> VALUE {
+    let n_val = rb_num2long(n);
+    // Safety: reject negative offsets to prevent underflow (like C does)
+    if n_val < 0 {
+        rb_raise(
+            rb_eArgError,
+            c"offset must be non-negative".as_ptr(),
+        );
+        unreachable!()
+    }
     let buffer = get_buffer(slf);
-    let n_val = rb_num2long(n) as usize;
-    let id = (*buffer).peek_token_id(n_val);
+    let id = (*buffer).peek_token_id(n_val as usize);
     if id < 0 {
         Qnil as VALUE
     } else {
@@ -293,9 +327,17 @@ unsafe extern "C" fn fast_stream_peek_token_id(slf: VALUE, n: VALUE) -> VALUE {
 
 /// peek_start(n) -> Integer or nil
 unsafe extern "C" fn fast_stream_peek_start(slf: VALUE, n: VALUE) -> VALUE {
+    let n_val = rb_num2long(n);
+    // Safety: reject negative offsets to prevent underflow (like C does)
+    if n_val < 0 {
+        rb_raise(
+            rb_eArgError,
+            c"offset must be non-negative".as_ptr(),
+        );
+        unreachable!()
+    }
     let buffer = get_buffer(slf);
-    let n_val = rb_num2long(n) as usize;
-    let s = (*buffer).peek_start(n_val);
+    let s = (*buffer).peek_start(n_val as usize);
     if s < 0 {
         Qnil as VALUE
     } else {
@@ -305,9 +347,17 @@ unsafe extern "C" fn fast_stream_peek_start(slf: VALUE, n: VALUE) -> VALUE {
 
 /// peek_len(n) -> Integer or nil
 unsafe extern "C" fn fast_stream_peek_len(slf: VALUE, n: VALUE) -> VALUE {
+    let n_val = rb_num2long(n);
+    // Safety: reject negative offsets to prevent underflow (like C does)
+    if n_val < 0 {
+        rb_raise(
+            rb_eArgError,
+            c"offset must be non-negative".as_ptr(),
+        );
+        unreachable!()
+    }
     let buffer = get_buffer(slf);
-    let n_val = rb_num2long(n) as usize;
-    let l = (*buffer).peek_len(n_val);
+    let l = (*buffer).peek_len(n_val as usize);
     if l < 0 {
         Qnil as VALUE
     } else {
@@ -334,10 +384,18 @@ unsafe extern "C" fn fast_stream_text_from(slf: VALUE, input: VALUE) -> VALUE {
 
 /// peek_text_from(input, n) -> String or nil
 unsafe extern "C" fn fast_stream_peek_text_from(slf: VALUE, input: VALUE, n: VALUE) -> VALUE {
+    let n_val = rb_num2long(n);
+    // Safety: reject negative offsets to prevent underflow (like C does)
+    if n_val < 0 {
+        rb_raise(
+            rb_eArgError,
+            c"offset must be non-negative".as_ptr(),
+        );
+        unreachable!()
+    }
     let buffer = get_buffer(slf);
-    let n_val = rb_num2long(n) as usize;
-    let s = (*buffer).peek_start(n_val);
-    let l = (*buffer).peek_len(n_val);
+    let s = (*buffer).peek_start(n_val as usize);
+    let l = (*buffer).peek_len(n_val as usize);
     if s < 0 || l < 0 {
         Qnil as VALUE
     } else {
@@ -374,7 +432,7 @@ pub fn init_fast_stream() {
     unsafe {
         // Create data type on heap to ensure it has a stable address
         let data_type = Box::new(rb_data_type_t {
-            wrap_struct_name: b"FastLexStream\0".as_ptr() as *const _,
+            wrap_struct_name: c"FastLexStream".as_ptr(),
             function: rb_data_type_struct__bindgen_ty_1 {
                 dmark: None,
                 dfree: Some(fast_stream_free),
@@ -390,17 +448,17 @@ pub fn init_fast_stream() {
 
         // Get the LexerKit module - it should be defined by magnus earlier in init()
         // rb_const_get will raise NameError if not found, so we use rb_const_defined first
-        let lexer_kit_id = rb_intern(b"LexerKit\0".as_ptr() as *const _);
+        let lexer_kit_id = rb_intern(c"LexerKit".as_ptr());
         let lexer_kit = if rb_const_defined(rb_cObject, lexer_kit_id) != 0 {
             rb_const_get(rb_cObject, lexer_kit_id)
         } else {
             // Fallback: define it ourselves if not found
-            rb_define_module(b"LexerKit\0".as_ptr() as *const _)
+            rb_define_module(c"LexerKit".as_ptr())
         };
 
         FAST_STREAM_CLASS = rb_define_class_under(
             lexer_kit,
-            b"FastLexStream\0".as_ptr() as *const _,
+            c"FastLexStream".as_ptr(),
             rb_cObject,
         );
 
@@ -410,7 +468,7 @@ pub fn init_fast_stream() {
         // Define class method for creation
         rb_define_singleton_method(
             FAST_STREAM_CLASS,
-            b"create\0".as_ptr() as *const _,
+            c"create".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE, VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -421,7 +479,7 @@ pub fn init_fast_stream() {
         // Define instance methods
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"eof?\0".as_ptr() as *const _,
+            c"eof?".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -431,7 +489,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"token_id\0".as_ptr() as *const _,
+            c"token_id".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -441,7 +499,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"start\0".as_ptr() as *const _,
+            c"start".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -451,7 +509,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"len\0".as_ptr() as *const _,
+            c"len".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -461,7 +519,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"peek_token_id\0".as_ptr() as *const _,
+            c"peek_token_id".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -471,7 +529,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"peek_start\0".as_ptr() as *const _,
+            c"peek_start".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -481,7 +539,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"peek_len\0".as_ptr() as *const _,
+            c"peek_len".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -491,7 +549,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"text_from\0".as_ptr() as *const _,
+            c"text_from".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -501,7 +559,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"peek_text_from\0".as_ptr() as *const _,
+            c"peek_text_from".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE, VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -511,7 +569,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"advance\0".as_ptr() as *const _,
+            c"advance".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -521,7 +579,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"count\0".as_ptr() as *const _,
+            c"count".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
@@ -531,7 +589,7 @@ pub fn init_fast_stream() {
 
         rb_define_method(
             FAST_STREAM_CLASS,
-            b"index\0".as_ptr() as *const _,
+            c"index".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,

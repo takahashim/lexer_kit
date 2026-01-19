@@ -37,38 +37,6 @@ macro_rules! array_get {
     }};
 }
 
-/// Macro for unchecked array access (when bounds are proven)
-///
-/// Use this only when you can prove the index is in bounds.
-/// The macro documents where unsafe access happens.
-macro_rules! array_get_unchecked {
-    ($arr:expr, $idx:expr) => {{
-        let arr = &$arr;
-        let idx = $idx;
-        // SAFETY: Caller guarantees idx < arr.len
-        unsafe { *arr.data.add(idx) }
-    }};
-}
-
-/// Macro for array mutation
-macro_rules! array_set {
-    ($self:ident, $idx:expr, $val:expr) => {{
-        let idx = $idx;
-        let val = $val;
-        debug_assert!(idx < $self.capacity, "index {} out of capacity (cap={})", idx, $self.capacity);
-        if idx < $self.capacity {
-            // SAFETY: idx < capacity guarantees we have valid memory
-            unsafe { *$self.data.add(idx) = val; }
-            if idx >= $self.len {
-                $self.len = idx + 1;
-            }
-            true
-        } else {
-            false
-        }
-    }};
-}
-
 impl SafeI32Array {
     /// Create a new array with given capacity
     pub fn with_capacity(capacity: usize) -> Self {
@@ -100,7 +68,11 @@ impl SafeI32Array {
         let len = vec.len();
         let capacity = vec.capacity();
         let data = vec.leak().as_mut_ptr();
-        Self { data, len, capacity }
+        Self {
+            data,
+            len,
+            capacity,
+        }
     }
 
     /// Get element at index (bounds-checked)
@@ -109,29 +81,16 @@ impl SafeI32Array {
         array_get!(self, idx)
     }
 
-    /// Get element at index (unchecked)
-    ///
-    /// # Safety
-    /// Caller must ensure idx < self.len
-    #[inline]
-    pub unsafe fn get_unchecked(&self, idx: usize) -> i32 {
-        array_get_unchecked!(self, idx)
-    }
-
-    /// Set element at index
-    #[inline]
-    pub fn set(&mut self, idx: usize, val: i32) -> bool {
-        array_set!(self, idx, val)
-    }
-
     /// Push a value (grows len, must be within capacity)
     #[inline]
     pub fn push(&mut self, val: i32) -> bool {
         if self.len >= self.capacity {
             return false;
         }
-        // SAFETY: len < capacity, so this memory is valid
-        unsafe { *self.data.add(self.len) = val; }
+        // SAFETY: len < capacity, so this memory is valid (but uninitialized)
+        unsafe {
+            self.data.add(self.len).write(val);
+        }
         self.len += 1;
         true
     }
@@ -152,7 +111,9 @@ impl Drop for SafeI32Array {
         if !self.data.is_null() && self.capacity > 0 {
             let layout = Layout::array::<i32>(self.capacity).expect("layout error");
             // SAFETY: data was allocated with this layout in with_capacity
-            unsafe { dealloc(self.data as *mut u8, layout); }
+            unsafe {
+                dealloc(self.data as *mut u8, layout);
+            }
         }
     }
 }

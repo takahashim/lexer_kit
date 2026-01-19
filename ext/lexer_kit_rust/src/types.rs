@@ -63,9 +63,9 @@ impl Instruction {
 pub struct DfaTable {
     pub state_count: u16,
     pub class_count: u16,
-    pub byte_class: Vec<u8>,      // 256 bytes
-    pub transitions: Vec<u16>,     // state_count * class_count
-    pub accept_tokens: Vec<u16>,   // state_count entries, 0xFFFF = not accepting
+    pub byte_class: Vec<u8>,     // 256 bytes
+    pub transitions: Vec<u16>,   // state_count * class_count
+    pub accept_tokens: Vec<u16>, // state_count entries, 0xFFFF = not accepting
 }
 
 impl DfaTable {
@@ -90,8 +90,8 @@ impl Default for DfaTable {
 /// Jump table - dense 256-entry lookup for O(1) access
 #[derive(Debug, Clone)]
 pub struct JumpTable {
-    pub lookup: [u32; 256],      // Direct byte -> offset mapping
-    pub default_offset: u32,      // Offset for EOF case
+    pub lookup: [u32; 256],  // Direct byte -> offset mapping
+    pub default_offset: u32, // Offset for EOF case
 }
 
 impl JumpTable {
@@ -145,7 +145,7 @@ pub struct KeywordEntry {
 /// Keyword table
 #[derive(Debug, Clone)]
 pub struct KeywordTable {
-    pub base_token_id: u16,      // Token ID when no keyword matches
+    pub base_token_id: u16, // Token ID when no keyword matches
     pub entries: Vec<KeywordEntry>,
 }
 
@@ -225,7 +225,7 @@ pub struct VmState<'a> {
     pub best_match_len: usize,
     pub best_match_order: u16,
     pub best_match_ip: u32,
-    pub ip: u32,                   // instruction pointer
+    pub ip: u32, // instruction pointer
     pub mode: u16,
     pub mode_stack: [u16; MAX_MODE_STACK],
     pub mode_sp: u8,
@@ -235,6 +235,8 @@ pub struct VmState<'a> {
     // Zero-progress detection for infinite loop prevention
     pub last_emit_pos: usize,
     pub zero_progress_count: u16,
+    // Error message (set on runtime errors like stack overflow)
+    pub error: Option<&'static str>,
 }
 
 impl<'a> VmState<'a> {
@@ -266,6 +268,7 @@ impl<'a> VmState<'a> {
             has_pending_token: false,
             last_emit_pos: 0,
             zero_progress_count: 0,
+            error: None,
         }
     }
 

@@ -56,7 +56,11 @@ pub fn step(vm: &mut VmState) -> StepResult {
 /// Collect all tokens from input
 ///
 /// This is the batch collection function that avoids Ruby boundary crossings.
-pub fn collect_tokens(prog: &CompiledProgram, bytes: &[u8]) -> Vec<(u16, usize, usize)> {
+/// Returns Err with error message if VM encounters a runtime error.
+pub fn collect_tokens(
+    prog: &CompiledProgram,
+    bytes: &[u8],
+) -> Result<Vec<(u16, usize, usize)>, &'static str> {
     let mut vm = VmState::new(prog, bytes);
     let mut tokens = Vec::new();
 
@@ -68,11 +72,17 @@ pub fn collect_tokens(prog: &CompiledProgram, bytes: &[u8]) -> Vec<(u16, usize, 
                     tokens.push((emit.token_id, emit.start, emit.length));
                 }
             }
-            StepResult::Halt => break,
+            StepResult::Halt => {
+                // Check for error
+                if let Some(err) = vm.error {
+                    return Err(err);
+                }
+                break;
+            }
         }
     }
 
-    tokens
+    Ok(tokens)
 }
 
 /// Token iterator for streaming tokenization
@@ -82,7 +92,7 @@ pub struct TokenIterator<'a> {
 }
 
 impl<'a> TokenIterator<'a> {
-    #[allow(dead_code)]  // Used in tests
+    #[allow(dead_code)] // Used in tests
     pub fn new(prog: &'a CompiledProgram, bytes: &'a [u8]) -> Self {
         Self {
             vm: VmState::new(prog, bytes),
@@ -119,7 +129,7 @@ impl<'a> Iterator for TokenIterator<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ConstantEntry, DfaTable, Instruction, Mode};
+    use crate::types::{DfaTable, Instruction, Mode};
 
     fn create_simple_program() -> CompiledProgram {
         // Create a simple program that matches "a" and emits token 1
@@ -131,8 +141,8 @@ mod tests {
         dfa.class_count = 2;
         dfa.byte_class = vec![0; 256];
         dfa.byte_class[b'a' as usize] = 1; // 'a' is class 1
-        // Transitions: state 0 is dead, state 1 is start, state 2 is accept
-        // transitions[state * class_count + class]
+                                           // Transitions: state 0 is dead, state 1 is start, state 2 is accept
+                                           // transitions[state * class_count + class]
         dfa.transitions = vec![
             0, 0, // state 0 (dead)
             0, 2, // state 1: class 0 -> dead, class 1 ('a') -> state 2
@@ -200,7 +210,7 @@ mod tests {
     #[test]
     fn test_vm_single_token() {
         let prog = create_simple_program();
-        let tokens = collect_tokens(&prog, b"a");
+        let tokens = collect_tokens(&prog, b"a").unwrap();
         assert_eq!(tokens.len(), 1);
         assert_eq!(tokens[0], (1, 0, 1));
     }
@@ -208,7 +218,7 @@ mod tests {
     #[test]
     fn test_vm_multiple_tokens() {
         let prog = create_simple_program();
-        let tokens = collect_tokens(&prog, b"aaa");
+        let tokens = collect_tokens(&prog, b"aaa").unwrap();
         assert_eq!(tokens.len(), 3);
         assert_eq!(tokens[0], (1, 0, 1));
         assert_eq!(tokens[1], (1, 1, 1));
@@ -218,7 +228,7 @@ mod tests {
     #[test]
     fn test_vm_no_match() {
         let prog = create_simple_program();
-        let tokens = collect_tokens(&prog, b"b");
+        let tokens = collect_tokens(&prog, b"b").unwrap();
         assert_eq!(tokens.len(), 0);
     }
 

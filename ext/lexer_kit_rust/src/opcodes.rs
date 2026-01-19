@@ -99,11 +99,7 @@ fn read_u16(bytes: &[u8]) -> u16 {
 /// Execute a single opcode
 ///
 /// Returns (VmResult, Option<EmitResult>)
-pub fn execute(
-    vm: &mut VmState,
-    opcode: u8,
-    arg: u32,
-) -> (VmResult, Option<EmitResult>) {
+pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<EmitResult>) {
     match opcode {
         OP_HALT => (VmResult::Halt, None),
 
@@ -242,7 +238,7 @@ fn op_dfa_run(vm: &mut VmState, arg: u32) {
 ///   - arg[13:0]  = fail_target (14 bits)
 fn op_dfa_run_if_match(vm: &mut VmState, arg: u32) -> VmResult {
     let dfa_id = ((arg >> 14) & 0x3FF) as usize;
-    let fail_target = (arg & 0x3FFF) as u32;
+    let fail_target = arg & 0x3FFF;
 
     if dfa_id >= vm.prog.dfa_tables.len() {
         vm.failed = true;
@@ -361,11 +357,7 @@ fn op_scan_indented_delim(vm: &mut VmState, arg: u32) {
     let len = bytes.len();
 
     // Calculate open position and indent
-    let open_pos = if vm.pos >= open_len {
-        vm.pos - open_len
-    } else {
-        0
-    };
+    let open_pos = vm.pos.saturating_sub(open_len);
 
     // Find line start
     let mut line_start = open_pos;
@@ -517,7 +509,7 @@ fn op_advance_match(vm: &mut VmState) {
 ///   - arg[13:0]  = fail_target (14 bits)
 fn op_match_literal_or_jump(vm: &mut VmState, arg: u32) -> VmResult {
     let const_id = ((arg >> 14) & 0x3FF) as usize;
-    let fail_target = (arg & 0x3FFF) as u32;
+    let fail_target = arg & 0x3FFF;
 
     let lit = match vm.prog.constant_pool.get(const_id) {
         Some(l) => l,
@@ -627,7 +619,8 @@ fn op_jump_if_eof(vm: &mut VmState, arg: u32) -> VmResult {
 /// OP_PUSH_MODE: Push current mode and switch to new mode
 fn op_push_mode(vm: &mut VmState, arg: u32) -> VmResult {
     if vm.mode_sp as usize >= MAX_MODE_STACK {
-        return VmResult::Halt; // Mode stack overflow
+        vm.error = Some("mode stack overflow: exceeded maximum depth of 64");
+        return VmResult::Halt;
     }
     vm.mode_stack[vm.mode_sp as usize] = vm.mode;
     vm.mode_sp += 1;
@@ -667,11 +660,7 @@ fn op_emit(vm: &mut VmState, arg: u32) -> (VmResult, Option<EmitResult>) {
     };
 
     let start = vm.mark;
-    let length = if vm.pos >= vm.mark {
-        vm.pos - vm.mark
-    } else {
-        0
-    };
+    let length = vm.pos.saturating_sub(vm.mark);
     vm.mark = vm.pos;
     vm.ip += 1;
 
@@ -703,7 +692,7 @@ fn op_emit_skip(vm: &mut VmState) -> VmResult {
 ///   - arg[13:0]  = jump_target (14 bits)
 fn op_emit_and_jump(vm: &mut VmState, arg: u32) -> (VmResult, Option<EmitResult>) {
     let token_id_arg = ((arg >> 14) & 0x3FF) as u16;
-    let target = (arg & 0x3FFF) as u32;
+    let target = arg & 0x3FFF;
 
     let token_id = if vm.has_pending_token {
         let id = vm.pending_token_id;
@@ -714,11 +703,7 @@ fn op_emit_and_jump(vm: &mut VmState, arg: u32) -> (VmResult, Option<EmitResult>
     };
 
     let start = vm.mark;
-    let length = if vm.pos >= vm.mark {
-        vm.pos - vm.mark
-    } else {
-        0
-    };
+    let length = vm.pos.saturating_sub(vm.mark);
     vm.mark = vm.pos;
 
     if check_zero_progress(vm) == VmResult::Halt {
@@ -767,7 +752,7 @@ fn op_keyword_lookup(vm: &mut VmState, arg: u32) {
 
     // Guard against mark being beyond input bounds
     let mark = vm.mark.min(vm.bytes.len());
-    let match_len = if vm.pos >= mark { vm.pos - mark } else { 0 };
+    let match_len = vm.pos.saturating_sub(mark);
     let match_text = &vm.bytes[mark..mark + match_len];
 
     vm.pending_token_id = kt.base_token_id;
@@ -835,8 +820,7 @@ fn op_set_match_ip(vm: &mut VmState, arg: u32) {
     // UPDATE_BEST: update if longer or same length with earlier order
     if vm.last_match_len > 0 {
         if vm.last_match_len > vm.best_match_len
-            || (vm.last_match_len == vm.best_match_len
-                && vm.last_match_order < vm.best_match_order)
+            || (vm.last_match_len == vm.best_match_len && vm.last_match_order < vm.best_match_order)
         {
             vm.best_match_len = vm.last_match_len;
             vm.best_match_order = vm.last_match_order;
@@ -856,7 +840,7 @@ fn op_set_match_ip(vm: &mut VmState, arg: u32) {
 ///   - arg[13:0]  = action_ip (14 bits)
 fn op_set_match(vm: &mut VmState, arg: u32) {
     let order = ((arg >> 14) & 0x3FF) as u16;
-    let action_ip = (arg & 0x3FFF) as u32;
+    let action_ip = arg & 0x3FFF;
 
     vm.last_match_order = order;
     vm.last_match_ip = action_ip;
@@ -864,8 +848,7 @@ fn op_set_match(vm: &mut VmState, arg: u32) {
     // UPDATE_BEST: update if longer or same length with earlier order
     if vm.last_match_len > 0 {
         if vm.last_match_len > vm.best_match_len
-            || (vm.last_match_len == vm.best_match_len
-                && vm.last_match_order < vm.best_match_order)
+            || (vm.last_match_len == vm.best_match_len && vm.last_match_order < vm.best_match_order)
         {
             vm.best_match_len = vm.last_match_len;
             vm.best_match_order = vm.last_match_order;
@@ -932,7 +915,7 @@ fn op_commit_best(vm: &mut VmState, arg: u32) -> VmResult {
 ///   - arg[13:0]  = fail_target (14 bits)
 fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
     let const_id = ((arg >> 14) & 0x3FF) as usize;
-    let fail_target = (arg & 0x3FFF) as u32;
+    let fail_target = arg & 0x3FFF;
 
     // CLEAR_BEST
     vm.best_match_len = 0;

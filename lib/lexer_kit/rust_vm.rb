@@ -106,11 +106,24 @@ module LexerKit
       end
 
       # Create a stream-based lexer
-      # Note: This currently falls back to the C implementation
       # @param input [String] input string
-      # @return [LexStream]
+      # @return [RustLexStream]
       def stream(input)
         RustLexStream.new(self, input)
+      end
+
+      # Create a FastLexStream (used internally by RustLexStream)
+      # @api private
+      def create_rust_stream(input)
+        raise "Rust handle not initialized" unless @rust_handle
+
+        @rust_handle.create_fast_stream(input)
+      end
+
+      # Check if Rust native is loaded (compatibility with RustNative module)
+      # @api private
+      def rust_native_loaded?
+        !@rust_handle.nil?
       end
 
       def inspect
@@ -118,6 +131,12 @@ module LexerKit
       end
 
       private
+
+      # Ensure Rust native is loaded (compatibility with RustNative module)
+      # @api private
+      def ensure_rust_native!
+        load_rust! unless @rust_handle
+      end
 
       def load_rust!
         return unless RustVM.load!
@@ -226,7 +245,8 @@ module LexerKit
         l = len
         return nil unless tok_id && s && l
 
-        @program.make_token(tok_id, s, l, input: @input, filename: filename)
+        # Use @original_input to preserve encoding (not @input which is BINARY)
+        @program.make_token(tok_id, s, l, input: @original_input, filename: filename)
       end
 
       # Lookahead token ID
@@ -284,10 +304,9 @@ module LexerKit
       def ensure_stream!
         return if @stream
 
-        # Get RustHandle from program and create FastLexStream
-        @program.send(:ensure_rust_handle!)
-        rust_handle = @program.instance_variable_get(:@rust_handle)
-        @stream = rust_handle.create_fast_stream(@input)
+        # Use RustNative module's create_rust_stream method
+        @program.send(:ensure_rust_native!)
+        @stream = @program.create_rust_stream(@input)
       end
     end
   end

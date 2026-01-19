@@ -49,6 +49,7 @@ flowchart TB
 - [regex-to-dfa.md](./regex-to-dfa.md)  正規表現→DFA変換仕様（RegexParser、NFA、DFABuilder）
 - [compiler.md](./compiler.md)  コンパイラ仕様（First-byte dispatch、Longest match、モード処理）
 - [vm-execution.md](./vm-execution.md)  VM実行仕様（オペコードセマンティクス、DFA実行）
+- [rust-implementation.ja.md](./rust-implementation.ja.md)  Rust実装仕様（magnus/rb-sys、C実装との差異）
 
 ## データフロー
 
@@ -168,6 +169,7 @@ IRを解釈実行してトークンを生成します。
 
 #### 実装
 - C実装（高速、本番用）
+- Rust実装（ベンチマーク比較用、magnus + rb-sys）
 - Ruby側はデバッグ用の可視化・逆アセンブルのみ
 
 ## 用語集

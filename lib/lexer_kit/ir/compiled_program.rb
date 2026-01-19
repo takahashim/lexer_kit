@@ -110,8 +110,8 @@ module LexerKit
       # Rust implementation of lowlevel_each
       # @api private
       def rust_lowlevel_each(bytes, &block)
-        ensure_rust_handle!
-        @rust_handle.lex_native_block(bytes, &block)
+        ensure_rust_native!
+        lex_rust_native(bytes, &block)
       end
 
       # Check if a token ID is an error token
@@ -159,7 +159,7 @@ module LexerKit
       # @raise [RuntimeError] if native extension is not loaded
       def stream(input)
         if LexerKit.use_rust?
-          ensure_rust_handle!
+          ensure_rust_native!
           RustVM::RustLexStream.new(self, input)
         else
           raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
@@ -233,15 +233,15 @@ module LexerKit
 
       private
 
-      # Ensure Rust handle is loaded for Rust backend
+      # Ensure Rust native is loaded for Rust backend
       # @api private
-      def ensure_rust_handle!
-        return if @rust_handle
+      def ensure_rust_native!
+        return if respond_to?(:rust_native_loaded?) && rust_native_loaded?
 
         require_relative "../rust_vm"
         raise LexerKit::NativeExtensionError, "Rust extension not available" unless RustVM.available?
 
-        @rust_handle = RustHandle.load_from_ruby(to_native_data)
+        load_rust_native(to_native_data)
       end
     end
   end
