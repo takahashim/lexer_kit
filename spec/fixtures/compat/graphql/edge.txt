@@ -1,0 +1,11 @@
+query {
+  user {
+    name
+    """
+    Block string with
+    multiple lines
+    """
+    description
+  }
+}
+# Comment at end

@@ -1,0 +1,12 @@
+// Edge cases
+const bigint = 123456789012345678901234567890n;
+const hex = 0xDEAD_BEEF;
+const bin = 0b1010_1010;
+const oct = 0o755;
+const float = 3.14e+10;
+const sep = 1_000_000;
+
+const nullish = null ?? "default";
+const chain = obj?.prop?.deep;
+const spread = {...obj, ...other};
+const arrow = (x) => x ** 2;

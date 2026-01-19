@@ -1,0 +1,12 @@
+syntax = "proto3";
+/* Block comment
+   spanning multiple
+   lines */
+message Test {
+  map<string, int32> data = 1;
+  oneof choice {
+    string text = 2;
+    bytes raw = 3;
+  }
+  reserved 100 to 200;
+}

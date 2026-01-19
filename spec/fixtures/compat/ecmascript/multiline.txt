@@ -1,0 +1,19 @@
+// ES2020 class example
+class Counter {
+  #count = 0;
+
+  constructor(initial = 0) {
+    this.#count = initial;
+  }
+
+  increment() {
+    return ++this.#count;
+  }
+
+  get value() {
+    return this.#count;
+  }
+}
+
+const counter = new Counter(10);
+console.log(counter.value);

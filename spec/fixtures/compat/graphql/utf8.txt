@@ -1,0 +1,6 @@
+mutation {
+  createUser(input: {name: "日本語ユーザー", bio: "こんにちは🌸"}) {
+    id
+    name
+  }
+}
