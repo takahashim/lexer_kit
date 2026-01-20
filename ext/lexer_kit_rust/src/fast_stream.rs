@@ -10,14 +10,14 @@ use std::ptr;
 
 const STRIDE: usize = 3;
 
-/// Raw token buffer - no RefCell, direct pointer access
-#[repr(C)]
+/// Token buffer using Vec for safe memory management
+///
+/// Uses `get_unchecked` for performance-critical access after bounds checking.
+/// Memory allocation and deallocation is handled safely by Vec.
 struct FastTokenBuffer {
     /// Flat array: [token_id, start, len] * count
-    data: *mut i32,
-    /// Allocated capacity (number of i32 elements)
-    capacity: usize,
-    /// Number of tokens (data elements / 3)
+    data: Vec<i32>,
+    /// Number of tokens (data.len() / 3)
     count: usize,
     /// Current position
     index: usize,
@@ -27,37 +27,18 @@ impl FastTokenBuffer {
     /// Create from collected tokens
     fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
         let count = tokens.len();
-        let capacity = count * STRIDE;
+        let mut data = Vec::with_capacity(count * STRIDE);
 
-        let data = if capacity > 0 {
-            let layout = std::alloc::Layout::array::<i32>(capacity).unwrap();
-            let ptr = unsafe { std::alloc::alloc(layout) as *mut i32 };
-            if ptr.is_null() {
-                std::alloc::handle_alloc_error(layout);
+        for (token_id, start, length) in tokens {
+            if start > i32::MAX as usize || length > i32::MAX as usize {
+                return Err("token position exceeds maximum value (input too large)");
             }
+            data.push(token_id as i32);
+            data.push(start as i32);
+            data.push(length as i32);
+        }
 
-            for (i, (token_id, start, length)) in tokens.into_iter().enumerate() {
-                if start > i32::MAX as usize || length > i32::MAX as usize {
-                    unsafe { std::alloc::dealloc(ptr as *mut u8, layout) };
-                    return Err("token position exceeds maximum value (input too large)");
-                }
-                unsafe {
-                    *ptr.add(i * STRIDE) = token_id as i32;
-                    *ptr.add(i * STRIDE + 1) = start as i32;
-                    *ptr.add(i * STRIDE + 2) = length as i32;
-                }
-            }
-            ptr
-        } else {
-            ptr::null_mut()
-        };
-
-        Ok(Self {
-            data,
-            capacity,
-            count,
-            index: 0,
-        })
+        Ok(Self { data, count, index: 0 })
     }
 
     #[inline(always)]
@@ -70,7 +51,8 @@ impl FastTokenBuffer {
         if self.index >= self.count {
             -1
         } else {
-            unsafe { *self.data.add(self.index * STRIDE) }
+            // SAFETY: index < count, so index * STRIDE < data.len()
+            unsafe { *self.data.get_unchecked(self.index * STRIDE) }
         }
     }
 
@@ -79,7 +61,8 @@ impl FastTokenBuffer {
         if self.index >= self.count {
             -1
         } else {
-            unsafe { *self.data.add(self.index * STRIDE + 1) }
+            // SAFETY: index < count, so index * STRIDE + 1 < data.len()
+            unsafe { *self.data.get_unchecked(self.index * STRIDE + 1) }
         }
     }
 
@@ -88,7 +71,8 @@ impl FastTokenBuffer {
         if self.index >= self.count {
             -1
         } else {
-            unsafe { *self.data.add(self.index * STRIDE + 2) }
+            // SAFETY: index < count, so index * STRIDE + 2 < data.len()
+            unsafe { *self.data.get_unchecked(self.index * STRIDE + 2) }
         }
     }
 
@@ -98,7 +82,8 @@ impl FastTokenBuffer {
         if i >= self.count {
             -1
         } else {
-            unsafe { *self.data.add(i * STRIDE) }
+            // SAFETY: i < count, so i * STRIDE < data.len()
+            unsafe { *self.data.get_unchecked(i * STRIDE) }
         }
     }
 
@@ -108,7 +93,8 @@ impl FastTokenBuffer {
         if i >= self.count {
             -1
         } else {
-            unsafe { *self.data.add(i * STRIDE + 1) }
+            // SAFETY: i < count, so i * STRIDE + 1 < data.len()
+            unsafe { *self.data.get_unchecked(i * STRIDE + 1) }
         }
     }
 
@@ -118,7 +104,8 @@ impl FastTokenBuffer {
         if i >= self.count {
             -1
         } else {
-            unsafe { *self.data.add(i * STRIDE + 2) }
+            // SAFETY: i < count, so i * STRIDE + 2 < data.len()
+            unsafe { *self.data.get_unchecked(i * STRIDE + 2) }
         }
     }
 
@@ -130,16 +117,7 @@ impl FastTokenBuffer {
     }
 }
 
-impl Drop for FastTokenBuffer {
-    fn drop(&mut self) {
-        if !self.data.is_null() && self.capacity > 0 {
-            let layout = std::alloc::Layout::array::<i32>(self.capacity).unwrap();
-            unsafe {
-                std::alloc::dealloc(self.data as *mut u8, layout);
-            }
-        }
-    }
-}
+// No manual Drop needed - Vec handles memory deallocation automatically
 
 // ============================================================================
 // LexStream - Full-featured streaming lexer
@@ -191,7 +169,7 @@ unsafe extern "C" fn lex_stream_size(ptr: *const libc::c_void) -> size_t {
     } else {
         let stream = &*(ptr as *const LexStream);
         (std::mem::size_of::<LexStream>()
-            + stream.buffer.capacity * std::mem::size_of::<i32>()) as size_t
+            + stream.buffer.data.capacity() * std::mem::size_of::<i32>()) as size_t
     }
 }
 
