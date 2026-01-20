@@ -140,13 +140,13 @@ impl FastTokenBuffer {
     }
 
     /// Get total number of tokens (for testing)
-    #[inline(always)]
+    #[cfg(test)]
     pub(crate) fn count(&self) -> usize {
         self.count
     }
 
     /// Get current index (for testing)
-    #[inline(always)]
+    #[cfg(test)]
     pub(crate) fn index(&self) -> usize {
         self.index
     }
