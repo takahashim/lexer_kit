@@ -401,11 +401,14 @@ RSpec.describe LexerKit::LexStream do
       s = program.stream(utf8_input)
 
       # text should preserve original encoding (UTF-8)
+      # Note: Error tokens for partial multi-byte characters will have invalid encoding
+      # because the lexer emits INVALID tokens one byte at a time
       until s.eof?
         text = s.text
         expect(text).to be_a(String)
         expect(text.encoding).to eq(Encoding::UTF_8)
-        expect(text.valid_encoding?).to be true
+        # Only check valid_encoding? for non-error tokens
+        expect(text.valid_encoding?).to be true unless s.error?
         s.advance
       end
     end

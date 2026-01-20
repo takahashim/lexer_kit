@@ -15,6 +15,9 @@ require_relative "lexer_kit/trie"
 begin
   require "lexer_kit_rust/lexer_kit_rust"
   LEXER_KIT_NATIVE = true
+
+  # Load Ruby parts for LexStream (class is defined by Rust, Ruby adds methods)
+  require_relative "lexer_kit/lex_stream"
 rescue LoadError
   LEXER_KIT_NATIVE = false
 end

@@ -1,7 +1,7 @@
 //! LexStream - High-performance streaming lexer
 //!
-//! This module implements LexStream directly in Rust using rb-sys,
-//! avoiding Ruby wrapper overhead for maximum performance.
+//! This module implements the performance-critical parts of LexStream in Rust.
+//! Higher-level operations like token_name, text, and line_col are implemented in Ruby.
 
 use crate::types::CompiledProgram;
 use crate::vm;
@@ -12,9 +12,8 @@ const STRIDE: usize = 3;
 
 /// Token buffer using Vec for safe memory management
 ///
-/// Uses `get_unchecked` for performance-critical access after bounds checking.
 /// Memory allocation and deallocation is handled safely by Vec.
-struct FastTokenBuffer {
+pub(crate) struct FastTokenBuffer {
     /// Flat array: [token_id, start, len] * count
     data: Vec<i32>,
     /// Number of tokens (data.len() / 3)
@@ -25,7 +24,7 @@ struct FastTokenBuffer {
 
 impl FastTokenBuffer {
     /// Create from collected tokens
-    fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
+    pub(crate) fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
         let count = tokens.len();
         let mut data = Vec::with_capacity(count * STRIDE);
 
@@ -42,103 +41,97 @@ impl FastTokenBuffer {
     }
 
     #[inline(always)]
-    fn eof(&self) -> bool {
+    pub(crate) fn eof(&self) -> bool {
         self.index >= self.count
     }
 
     #[inline(always)]
-    fn token_id(&self) -> i32 {
+    pub(crate) fn token_id(&self) -> i32 {
         if self.index >= self.count {
             -1
         } else {
-            // SAFETY: index < count, so index * STRIDE < data.len()
-            unsafe { *self.data.get_unchecked(self.index * STRIDE) }
+            self.data[self.index * STRIDE]
         }
     }
 
     #[inline(always)]
-    fn start(&self) -> i32 {
+    pub(crate) fn start(&self) -> i32 {
         if self.index >= self.count {
             -1
         } else {
-            // SAFETY: index < count, so index * STRIDE + 1 < data.len()
-            unsafe { *self.data.get_unchecked(self.index * STRIDE + 1) }
+            self.data[self.index * STRIDE + 1]
         }
     }
 
     #[inline(always)]
-    fn len(&self) -> i32 {
+    pub(crate) fn len(&self) -> i32 {
         if self.index >= self.count {
             -1
         } else {
-            // SAFETY: index < count, so index * STRIDE + 2 < data.len()
-            unsafe { *self.data.get_unchecked(self.index * STRIDE + 2) }
+            self.data[self.index * STRIDE + 2]
         }
     }
 
     #[inline(always)]
-    fn peek_token_id(&self, n: usize) -> i32 {
+    pub(crate) fn peek_token_id(&self, n: usize) -> i32 {
         let i = self.index + n;
         if i >= self.count {
             -1
         } else {
-            // SAFETY: i < count, so i * STRIDE < data.len()
-            unsafe { *self.data.get_unchecked(i * STRIDE) }
+            self.data[i * STRIDE]
         }
     }
 
     #[inline(always)]
-    fn peek_start(&self, n: usize) -> i32 {
+    pub(crate) fn peek_start(&self, n: usize) -> i32 {
         let i = self.index + n;
         if i >= self.count {
             -1
         } else {
-            // SAFETY: i < count, so i * STRIDE + 1 < data.len()
-            unsafe { *self.data.get_unchecked(i * STRIDE + 1) }
+            self.data[i * STRIDE + 1]
         }
     }
 
     #[inline(always)]
-    fn peek_len(&self, n: usize) -> i32 {
+    pub(crate) fn peek_len(&self, n: usize) -> i32 {
         let i = self.index + n;
         if i >= self.count {
             -1
         } else {
-            // SAFETY: i < count, so i * STRIDE + 2 < data.len()
-            unsafe { *self.data.get_unchecked(i * STRIDE + 2) }
+            self.data[i * STRIDE + 2]
         }
     }
 
     #[inline(always)]
-    fn advance(&mut self) {
+    pub(crate) fn advance(&mut self) {
         if self.index < self.count {
             self.index += 1;
         }
+    }
+
+    /// Get total number of tokens (for testing)
+    #[inline(always)]
+    pub(crate) fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Get current index (for testing)
+    #[inline(always)]
+    pub(crate) fn index(&self) -> usize {
+        self.index
     }
 }
 
 // No manual Drop needed - Vec handles memory deallocation automatically
 
 // ============================================================================
-// LexStream - Full-featured streaming lexer
+// LexStream - Minimal Rust structure for fast VM execution
 // ============================================================================
 
-/// LexStream holds token buffer plus metadata for token_name, error?, line_col
+/// LexStream holds token buffer. Higher-level state is managed in Ruby.
 #[repr(C)]
 pub struct LexStream {
     buffer: FastTokenBuffer,
-    /// Ruby Array of token name Symbols
-    token_names: VALUE,
-    /// Error token ID (-1 if none)
-    error_token_id: i32,
-    /// Original input string (for text extraction with encoding)
-    original_input: VALUE,
-    /// Binary input pointer (for line_col calculation)
-    input_ptr: *const u8,
-    /// Input length
-    input_len: usize,
-    /// Compiled program reference (for make_token)
-    program: VALUE,
 }
 
 // ============================================================================
@@ -148,14 +141,7 @@ pub struct LexStream {
 static mut LEX_STREAM_CLASS: VALUE = 0;
 static mut LEX_STREAM_DATA_TYPE: *const rb_data_type_t = ptr::null();
 
-unsafe extern "C" fn lex_stream_mark(ptr: *mut libc::c_void) {
-    if !ptr.is_null() {
-        let stream = &*(ptr as *const LexStream);
-        rb_gc_mark(stream.token_names);
-        rb_gc_mark(stream.original_input);
-        rb_gc_mark(stream.program);
-    }
-}
+// No mark function needed - LexStream no longer holds Ruby VALUEs
 
 unsafe extern "C" fn lex_stream_free(ptr: *mut libc::c_void) {
     if !ptr.is_null() {
@@ -192,30 +178,34 @@ pub fn set_current_program(prog: *const CompiledProgram) {
     });
 }
 
-fn get_current_program() -> *const CompiledProgram {
-    CURRENT_PROGRAM.with(|p| *p.borrow())
+fn take_current_program() -> *const CompiledProgram {
+    CURRENT_PROGRAM.with(|p| {
+        let ptr = *p.borrow();
+        *p.borrow_mut() = ptr::null(); // Clear after taking
+        ptr
+    })
 }
 
 // ============================================================================
 // Ruby method implementations
 // ============================================================================
 
-extern "C" {
-    fn rb_str_subseq(str: VALUE, beg: libc::c_long, len: libc::c_long) -> VALUE;
-}
-
 /// LexStream.create(program, input) -> LexStream
+///
+/// SAFETY: This method requires CURRENT_PROGRAM to be set via set_current_program()
+/// before calling. It is intended to be called only from CompiledProgram#stream.
+/// Direct calls will fail with an error.
 unsafe extern "C" fn lex_stream_create(
     _klass: VALUE,
     program: VALUE,
     input: VALUE,
 ) -> VALUE {
-    // Get the compiled program from thread-local
-    let prog_ptr = get_current_program();
+    // Take the compiled program from thread-local (clears it to prevent reuse)
+    let prog_ptr = take_current_program();
     if prog_ptr.is_null() {
         rb_raise(
             rb_eArgError,
-            c"Program not set. Use CompiledProgram#stream".as_ptr(),
+            c"LexStream.create must be called via CompiledProgram#stream".as_ptr(),
         );
     }
 
@@ -245,6 +235,16 @@ unsafe extern "C" fn lex_stream_create(
         }
     };
 
+    // Create LexStream (minimal Rust struct)
+    let stream = Box::new(LexStream { buffer });
+    let stream_ptr = Box::into_raw(stream);
+
+    let obj = rb_data_typed_object_wrap(
+        LEX_STREAM_CLASS,
+        stream_ptr as *mut libc::c_void,
+        LEX_STREAM_DATA_TYPE,
+    );
+
     // Get token_names from program
     let token_names = rb_funcall(program, rb_intern(c"token_names".as_ptr()), 0);
 
@@ -252,28 +252,18 @@ unsafe extern "C" fn lex_stream_create(
     let invalid_sym = rb_id2sym(rb_intern(c"INVALID".as_ptr()));
     let error_id_val = rb_funcall(program, rb_intern(c"token_id".as_ptr()), 1, invalid_sym);
     let error_token_id = if error_id_val == Qnil as VALUE {
-        -1i32
+        rb_int2inum(-1)
     } else {
-        rb_num2int(error_id_val) as i32
+        error_id_val
     };
 
-    // Create LexStream
-    let stream = Box::new(LexStream {
-        buffer,
-        token_names,
-        error_token_id,
-        original_input: input,
-        input_ptr: input_ptr as *const u8,
-        input_len,
-        program,
-    });
-    let stream_ptr = Box::into_raw(stream);
+    // Set instance variables directly (avoids rb_funcall overhead)
+    rb_ivar_set(obj, rb_intern(c"@input".as_ptr()), input);
+    rb_ivar_set(obj, rb_intern(c"@token_names".as_ptr()), token_names);
+    rb_ivar_set(obj, rb_intern(c"@error_token_id".as_ptr()), error_token_id);
+    rb_ivar_set(obj, rb_intern(c"@program".as_ptr()), program);
 
-    rb_data_typed_object_wrap(
-        LEX_STREAM_CLASS,
-        stream_ptr as *mut libc::c_void,
-        LEX_STREAM_DATA_TYPE,
-    )
+    obj
 }
 
 /// eof? -> bool
@@ -304,41 +294,9 @@ unsafe extern "C" fn lex_stream_token_id(slf: VALUE) -> VALUE {
     }
 }
 
-/// token_name([id]) -> Symbol or nil
-unsafe extern "C" fn lex_stream_token_name(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
-    let stream = get_stream(slf);
-
-    let id = if argc == 0 {
-        (*stream).buffer.token_id()
-    } else {
-        let rb_id = *argv;
-        if rb_id == Qnil as VALUE {
-            (*stream).buffer.token_id()
-        } else {
-            rb_num2int(rb_id) as i32
-        }
-    };
-
-    if id < 0 {
-        return Qnil as VALUE;
-    }
-
-    // Get from token_names array
-    let names = (*stream).token_names;
-    let len = RARRAY_LEN(names) as isize;
-    if (id as isize) >= len {
-        Qnil as VALUE
-    } else {
-        rb_ary_entry(names, id as libc::c_long)
-    }
-}
-
 /// start -> Integer or nil
 unsafe extern "C" fn lex_stream_start(slf: VALUE) -> VALUE {
     let stream = get_stream(slf);
-    if (*stream).buffer.eof() {
-        return Qnil as VALUE;
-    }
     let s = (*stream).buffer.start();
     if s < 0 {
         Qnil as VALUE
@@ -350,140 +308,12 @@ unsafe extern "C" fn lex_stream_start(slf: VALUE) -> VALUE {
 /// len -> Integer or nil
 unsafe extern "C" fn lex_stream_len(slf: VALUE) -> VALUE {
     let stream = get_stream(slf);
-    if (*stream).buffer.eof() {
-        return Qnil as VALUE;
-    }
     let l = (*stream).buffer.len();
     if l < 0 {
         Qnil as VALUE
     } else {
         rb_int2inum(l as isize)
     }
-}
-
-/// text -> String or nil (alias: value)
-unsafe extern "C" fn lex_stream_text(slf: VALUE) -> VALUE {
-    let stream = get_stream(slf);
-    if (*stream).buffer.eof() {
-        return Qnil as VALUE;
-    }
-    let s = (*stream).buffer.start();
-    let l = (*stream).buffer.len();
-    if s < 0 || l < 0 {
-        Qnil as VALUE
-    } else {
-        rb_str_subseq((*stream).original_input, s as libc::c_long, l as libc::c_long)
-    }
-}
-
-/// error?([id]) -> bool
-unsafe extern "C" fn lex_stream_error_p(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
-    let stream = get_stream(slf);
-
-    let id = if argc == 0 {
-        (*stream).buffer.token_id()
-    } else {
-        let rb_id = *argv;
-        if rb_id == Qnil as VALUE {
-            (*stream).buffer.token_id()
-        } else {
-            rb_num2int(rb_id) as i32
-        }
-    };
-
-    if id < 0 {
-        return Qfalse as VALUE;
-    }
-
-    if id == (*stream).error_token_id {
-        Qtrue as VALUE
-    } else {
-        Qfalse as VALUE
-    }
-}
-
-/// line_col -> [Integer, Integer] or nil
-unsafe extern "C" fn lex_stream_line_col(slf: VALUE) -> VALUE {
-    let stream = get_stream(slf);
-    let s = (*stream).buffer.start();
-    if s < 0 {
-        return Qnil as VALUE;
-    }
-
-    let start = s as usize;
-    let input = std::slice::from_raw_parts((*stream).input_ptr, (*stream).input_len);
-
-    // Count newlines before start position
-    let mut line = 1i64;
-    let mut last_newline: Option<usize> = None;
-    for (i, &b) in input[..start].iter().enumerate() {
-        if b == b'\n' {
-            line += 1;
-            last_newline = Some(i);
-        }
-    }
-
-    let col = match last_newline {
-        Some(pos) => (start - pos) as i64,
-        None => (start + 1) as i64,
-    };
-
-    let result = rb_ary_new_capa(2);
-    rb_ary_push(result, rb_int2inum(line as isize));
-    rb_ary_push(result, rb_int2inum(col as isize));
-    result
-}
-
-extern "C" {
-    fn rb_funcallv_kw(recv: VALUE, id: ID, argc: libc::c_int, argv: *const VALUE, kw_splat: libc::c_int) -> VALUE;
-}
-const RB_PASS_KEYWORDS: libc::c_int = 1;
-
-/// make_token(filename: nil) -> Token or nil
-unsafe extern "C" fn lex_stream_make_token(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
-    let stream = get_stream(slf);
-
-    let tok_id = (*stream).buffer.token_id();
-    let s = (*stream).buffer.start();
-    let l = (*stream).buffer.len();
-
-    if tok_id < 0 || s < 0 || l < 0 {
-        return Qnil as VALUE;
-    }
-
-    // Parse keyword argument
-    let mut opts: VALUE = Qnil as VALUE;
-    rb_scan_args(argc, argv, c":".as_ptr(), &mut opts);
-
-    let filename = if opts != Qnil as VALUE {
-        let filename_id = rb_intern(c"filename".as_ptr());
-        let filename_sym = rb_id2sym(filename_id);
-        rb_hash_lookup2(opts, filename_sym, Qnil as VALUE)
-    } else {
-        Qnil as VALUE
-    };
-
-    // Build kwargs hash for make_token(tok_id, start, len, input:, filename:)
-    let kwargs = rb_hash_new();
-    rb_hash_aset(kwargs, rb_id2sym(rb_intern(c"input".as_ptr())), (*stream).original_input);
-    if filename != Qnil as VALUE {
-        rb_hash_aset(kwargs, rb_id2sym(rb_intern(c"filename".as_ptr())), filename);
-    }
-
-    // Use rb_funcallv_kw with RB_PASS_KEYWORDS to pass kwargs properly
-    let args = [
-        rb_int2inum(tok_id as isize),
-        rb_int2inum(s as isize),
-        rb_int2inum(l as isize),
-        kwargs,
-    ];
-    rb_funcallv_kw(
-        (*stream).program,
-        rb_intern(c"make_token".as_ptr()),
-        4,
-        args.as_ptr(),
-        RB_PASS_KEYWORDS,
-    )
 }
 
 /// peek_token_id(n = 1) -> Integer or nil
@@ -505,34 +335,6 @@ unsafe extern "C" fn lex_stream_peek_token_id(argc: libc::c_int, argv: *const VA
         Qnil as VALUE
     } else {
         rb_int2inum(id as isize)
-    }
-}
-
-/// peek_token_name(n = 1) -> Symbol or nil
-unsafe extern "C" fn lex_stream_peek_token_name(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
-    let n = if argc == 0 {
-        1
-    } else {
-        let n_val = rb_num2long(*argv);
-        if n_val < 0 {
-            rb_raise(rb_eArgError, c"offset must be non-negative".as_ptr());
-            unreachable!()
-        }
-        n_val as usize
-    };
-
-    let stream = get_stream(slf);
-    let id = (*stream).buffer.peek_token_id(n);
-    if id < 0 {
-        return Qnil as VALUE;
-    }
-
-    let names = (*stream).token_names;
-    let len = RARRAY_LEN(names) as isize;
-    if (id as isize) >= len {
-        Qnil as VALUE
-    } else {
-        rb_ary_entry(names, id as libc::c_long)
     }
 }
 
@@ -580,29 +382,6 @@ unsafe extern "C" fn lex_stream_peek_len(argc: libc::c_int, argv: *const VALUE, 
     }
 }
 
-/// peek_text(n = 1) -> String or nil
-unsafe extern "C" fn lex_stream_peek_text(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
-    let n = if argc == 0 {
-        1
-    } else {
-        let n_val = rb_num2long(*argv);
-        if n_val < 0 {
-            rb_raise(rb_eArgError, c"offset must be non-negative".as_ptr());
-            unreachable!()
-        }
-        n_val as usize
-    };
-
-    let stream = get_stream(slf);
-    let s = (*stream).buffer.peek_start(n);
-    let l = (*stream).buffer.peek_len(n);
-    if s < 0 || l < 0 {
-        Qnil as VALUE
-    } else {
-        rb_str_subseq((*stream).original_input, s as libc::c_long, l as libc::c_long)
-    }
-}
-
 // ============================================================================
 // Initialization
 // ============================================================================
@@ -612,7 +391,7 @@ pub fn init_lex_stream() {
         let data_type = Box::new(rb_data_type_t {
             wrap_struct_name: c"LexerKit::LexStream".as_ptr(),
             function: rb_data_type_struct__bindgen_ty_1 {
-                dmark: Some(lex_stream_mark),
+                dmark: None, // No Ruby VALUEs to mark
                 dfree: Some(lex_stream_free),
                 dsize: Some(lex_stream_size),
                 dcompact: None,
@@ -650,7 +429,7 @@ pub fn init_lex_stream() {
             2,
         );
 
-        // Instance methods
+        // Instance methods (performance-critical, kept in Rust)
         rb_define_method(
             LEX_STREAM_CLASS,
             c"eof?".as_ptr(),
@@ -683,16 +462,6 @@ pub fn init_lex_stream() {
 
         rb_define_method(
             LEX_STREAM_CLASS,
-            c"token_name".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_token_name)),
-            -1,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
             c"start".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(VALUE) -> VALUE,
@@ -713,63 +482,11 @@ pub fn init_lex_stream() {
 
         rb_define_method(
             LEX_STREAM_CLASS,
-            c"text".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_text)),
-            0,
-        );
-
-        rb_define_alias(LEX_STREAM_CLASS, c"value".as_ptr(), c"text".as_ptr());
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"error?".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_error_p)),
-            -1,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"line_col".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_line_col)),
-            0,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"make_token".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_make_token)),
-            -1,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
             c"peek_token_id".as_ptr(),
             Some(std::mem::transmute::<
                 unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
                 unsafe extern "C" fn() -> VALUE,
             >(lex_stream_peek_token_id)),
-            -1,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"peek_token_name".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_peek_token_name)),
             -1,
         );
 
@@ -793,14 +510,7 @@ pub fn init_lex_stream() {
             -1,
         );
 
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"peek_text".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_peek_text)),
-            -1,
-        );
+        // Note: token_name, text, error?, line_col, make_token, peek_token_name, peek_text
+        // are implemented in Ruby (lib/lexer_kit/lex_stream.rb)
     }
 }

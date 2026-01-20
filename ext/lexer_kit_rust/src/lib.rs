@@ -16,8 +16,6 @@ pub mod fast_stream; // テスト時は公開
 mod opcodes;
 #[cfg(test)]
 pub mod opcodes; // テスト時は公開
-#[cfg(test)]
-pub mod safe_ptr; // マクロによる安全なポインタ操作の例
 #[cfg(not(test))]
 mod trie;
 #[cfg(test)]

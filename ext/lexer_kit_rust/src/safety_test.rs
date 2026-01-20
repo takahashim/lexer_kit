@@ -3,8 +3,7 @@
 //! Run with: cargo +nightly miri test
 //!
 //! These tests verify memory safety for:
-//! - FastTokenBuffer (raw pointer operations)
-//! - SafeI32Array (manual memory management)
+//! - FastTokenBuffer (Vec-based token buffer)
 //! - DFA execution (boundary conditions)
 //! - Trie execution (malformed data handling)
 //! - VM execution (infinite loop detection, stack overflow)
@@ -13,7 +12,6 @@
 mod tests {
     use crate::dfa::{match_literal, scan_until, scan_until_escape};
     use crate::fast_stream::FastTokenBuffer;
-    use crate::safe_ptr::SafeI32Array;
     use crate::trie;
     use crate::types::{
         CompiledProgram, DfaTable as DfaTableType, Instruction, KeywordEntry, KeywordTable, Mode,
@@ -123,57 +121,6 @@ mod tests {
         buffer.advance();
         assert!(buffer.eof());
         assert_eq!(buffer.token_id(), -1);
-    }
-
-    // =========================================================================
-    // SafeI32Array tests
-    // =========================================================================
-
-    #[test]
-    fn test_safe_array_basic() {
-        let mut arr = SafeI32Array::with_capacity(10);
-        assert!(arr.push(42));
-        assert!(arr.push(123));
-        assert_eq!(arr.get(0), Some(42));
-        assert_eq!(arr.get(1), Some(123));
-        assert_eq!(arr.get(2), None);
-    }
-
-    #[test]
-    fn test_safe_array_from_vec() {
-        let arr = SafeI32Array::from_vec(vec![1, 2, 3, 4, 5]);
-        assert_eq!(arr.len(), 5);
-        assert_eq!(arr.get(0), Some(1));
-        assert_eq!(arr.get(4), Some(5));
-        assert_eq!(arr.get(5), None);
-    }
-
-    #[test]
-    fn test_empty_array() {
-        let arr = SafeI32Array::with_capacity(0);
-        assert!(arr.is_empty());
-        assert_eq!(arr.get(0), None);
-    }
-
-    #[test]
-    fn test_array_capacity_limit() {
-        let mut arr = SafeI32Array::with_capacity(3);
-        assert!(arr.push(1));
-        assert!(arr.push(2));
-        assert!(arr.push(3));
-        assert!(!arr.push(4)); // Should fail - at capacity
-        assert_eq!(arr.len(), 3);
-    }
-
-    #[test]
-    fn test_array_large() {
-        let mut arr = SafeI32Array::with_capacity(10000);
-        for i in 0..10000 {
-            assert!(arr.push(i));
-        }
-        assert_eq!(arr.len(), 10000);
-        assert_eq!(arr.get(0), Some(0));
-        assert_eq!(arr.get(9999), Some(9999));
     }
 
     // =========================================================================
@@ -555,17 +502,4 @@ mod tests {
         assert!(buffer.eof());
     }
 
-    #[test]
-    fn test_stress_safe_array() {
-        let count = if cfg!(miri) { 100 } else { 10000 };
-
-        let mut arr = SafeI32Array::with_capacity(count);
-        for i in 0..count {
-            assert!(arr.push(i as i32));
-        }
-
-        for i in 0..count {
-            assert_eq!(arr.get(i), Some(i as i32));
-        }
-    }
 }

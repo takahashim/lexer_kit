@@ -10,6 +10,40 @@ use crate::types::{
     Mode,
 };
 
+// =============================================================================
+// Safety Helpers for Ruby String Access
+// =============================================================================
+
+/// Extract bytes from a Ruby String as a slice.
+///
+/// # Safety Contract
+/// The returned slice is valid only for the duration of the current function call.
+/// The caller must:
+/// - Use the slice immediately without storing it
+/// - Not call any Ruby methods that could trigger GC while using the slice
+/// - Not return the slice to the caller
+///
+/// This is safe within deserialization functions because:
+/// - The RString is rooted by Ruby's stack during the function call
+/// - No Ruby code runs between obtaining the slice and consuming it
+#[inline]
+fn rstring_as_bytes(rb_str: &RString) -> &[u8] {
+    // SAFETY: See function documentation. The slice is used immediately
+    // within deserialization and no GC can occur.
+    unsafe { rb_str.as_slice() }
+}
+
+/// Copy bytes from a Ruby String into an owned Vec.
+///
+/// This is the preferred method when the data needs to outlive the current scope.
+/// The data is immediately copied, avoiding any lifetime concerns.
+#[inline]
+fn rstring_to_vec(rb_str: &RString) -> Vec<u8> {
+    // SAFETY: We immediately copy the data into an owned Vec,
+    // so the temporary slice lifetime is not an issue.
+    unsafe { rb_str.as_slice() }.to_vec()
+}
+
 /// Parse Ruby data hash into CompiledProgram
 pub fn parse_ruby_data(rb_data: RHash) -> Result<CompiledProgram, Error> {
     let ruby = Ruby::get().unwrap();
@@ -17,7 +51,7 @@ pub fn parse_ruby_data(rb_data: RHash) -> Result<CompiledProgram, Error> {
 
     // Instructions
     let rb_instructions: RString = rb_data.fetch::<_, RString>(ruby.sym_new("instructions"))?;
-    let instr_bytes = unsafe { rb_instructions.as_slice() };
+    let instr_bytes = rstring_as_bytes(&rb_instructions);
     let instr_count = instr_bytes.len() / 4;
     prog.instructions = (0..instr_count)
         .map(|i| Instruction::from_bytes(&instr_bytes[i * 4..(i + 1) * 4]))
@@ -51,7 +85,7 @@ pub fn parse_ruby_data(rb_data: RHash) -> Result<CompiledProgram, Error> {
     let rb_pool: RArray = rb_data.fetch(ruby.sym_new("constant_pool"))?;
     for i in 0..rb_pool.len() {
         let rb_entry: RString = rb_pool.entry(i as isize)?;
-        let data = unsafe { rb_entry.as_slice().to_vec() };
+        let data = rstring_to_vec(&rb_entry);
         prog.constant_pool.entries.push(ConstantEntry { data });
     }
 
@@ -62,7 +96,7 @@ pub fn parse_ruby_data(rb_data: RHash) -> Result<CompiledProgram, Error> {
         let rb_name: RString = rb_mode.entry(0)?;
         let rb_offset: u32 = rb_mode.entry(1)?;
 
-        let name = unsafe { rb_name.as_slice() };
+        let name = rstring_as_bytes(&rb_name);
         prog.modes.push(Mode {
             start_offset: rb_offset,
         });
@@ -85,7 +119,7 @@ fn parse_dfa_table(ruby: &Ruby, rb_dfa: RHash) -> Result<DfaTable, Error> {
 
     // Byte class
     let rb_byte_class: RString = rb_dfa.fetch(ruby.sym_new("byte_class"))?;
-    let byte_class_data = unsafe { rb_byte_class.as_slice() };
+    let byte_class_data = rstring_as_bytes(&rb_byte_class);
     if byte_class_data.len() < 256 {
         return Err(Error::new(
             ruby.exception_arg_error(),
@@ -96,7 +130,7 @@ fn parse_dfa_table(ruby: &Ruby, rb_dfa: RHash) -> Result<DfaTable, Error> {
 
     // Transitions (big-endian u16 packed) - validate size
     let rb_trans: RString = rb_dfa.fetch(ruby.sym_new("transitions"))?;
-    let trans_data = unsafe { rb_trans.as_slice() };
+    let trans_data = rstring_as_bytes(&rb_trans);
     let trans_size = (dfa.state_count as usize) * (dfa.class_count as usize);
     let required_trans_bytes = trans_size * 2;
     if trans_data.len() < required_trans_bytes {
@@ -114,7 +148,7 @@ fn parse_dfa_table(ruby: &Ruby, rb_dfa: RHash) -> Result<DfaTable, Error> {
 
     // Accept tokens (big-endian u16 packed) - validate size
     let rb_accept: RString = rb_dfa.fetch(ruby.sym_new("accept_tokens"))?;
-    let accept_data = unsafe { rb_accept.as_slice() };
+    let accept_data = rstring_as_bytes(&rb_accept);
     let required_accept_bytes = (dfa.state_count as usize) * 2;
     if accept_data.len() < required_accept_bytes {
         return Err(Error::new(
@@ -138,7 +172,7 @@ fn parse_jump_table(ruby: &Ruby, rb_jt: RHash) -> Result<JumpTable, Error> {
 
     // Lookup table (big-endian u32 packed, 256 entries) - validate size
     let rb_lookup: RString = rb_jt.fetch(ruby.sym_new("lookup"))?;
-    let lookup_data = unsafe { rb_lookup.as_slice() };
+    let lookup_data = rstring_as_bytes(&rb_lookup);
     if lookup_data.len() < 256 * 4 {
         return Err(Error::new(
             ruby.exception_arg_error(),
@@ -171,7 +205,7 @@ fn parse_keyword_table(ruby: &Ruby, rb_kt: RHash) -> Result<KeywordTable, Error>
         let rb_key: RString = rb_entry.entry(0)?;
         let token_id: u16 = rb_entry.entry(1)?;
 
-        let keyword = unsafe { rb_key.as_slice().to_vec() };
+        let keyword = rstring_to_vec(&rb_key);
         kt.entries.push(KeywordEntry { keyword, token_id });
     }
 
