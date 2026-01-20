@@ -67,8 +67,8 @@ pub fn collect_tokens(
     loop {
         match step(&mut vm) {
             StepResult::Emit(emit) => {
-                // Skip empty tokens unless token_id is non-zero
-                if emit.length > 0 || emit.token_id != 0 {
+                // Skip zero-length tokens
+                if emit.length > 0 {
                     tokens.push((emit.token_id, emit.start, emit.length));
                 }
             }
@@ -112,8 +112,8 @@ impl<'a> Iterator for TokenIterator<'a> {
         loop {
             match step(&mut self.vm) {
                 StepResult::Emit(emit) => {
-                    // Skip empty tokens unless token_id is non-zero
-                    if emit.length > 0 || emit.token_id != 0 {
+                    // Skip zero-length tokens
+                    if emit.length > 0 {
                         return Some((emit.token_id, emit.start, emit.length));
                     }
                 }

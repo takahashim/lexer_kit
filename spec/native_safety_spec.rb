@@ -8,7 +8,6 @@ RSpec.describe "Native extension safety" do
     LexerKit.build do
       token :A, "a"
       token :B, "b"
-      error :INVALID
     end.compile
   end
 
@@ -18,7 +17,6 @@ RSpec.describe "Native extension safety" do
     it "loads valid native data successfully" do
       program = LexerKit.build do
         token :X, "x"
-        error :INVALID
       end.compile
       expect { program.load_native! }.not_to raise_error
       expect(LexerKit.native?).to be true
@@ -27,7 +25,6 @@ RSpec.describe "Native extension safety" do
     it "raises error on invalid data type" do
       program = LexerKit.build do
         token :X, "x"
-        error :INVALID
       end.compile
       expect { program.load_rust_native("not a hash") }.to raise_error(TypeError)
     end
@@ -42,7 +39,6 @@ RSpec.describe "Native extension safety" do
             token :CONTENT, /[^}]+/
             token :RBRACE, "}", pop: true
           end
-          error :INVALID
         end.compile
       end
 
@@ -70,7 +66,6 @@ RSpec.describe "Native extension safety" do
             token :IDENT, /[a-z]+/
             token :CLOSE, "]}", pop: true
           end
-          error :INVALID
         end.compile
       end
 
@@ -98,7 +93,6 @@ RSpec.describe "Native extension safety" do
           token :IDENT, /[a-z]+/
           keyword :IF, "if"
           keyword :ELSE, "else"
-          error :INVALID
         end.compile
       end
 
@@ -117,7 +111,6 @@ RSpec.describe "Native extension safety" do
       LexerKit.build do
         token :WORD, /[a-z]+/
         token :WS, /\s+/, skip: true
-        error :INVALID
       end.compile
     end
 
@@ -145,7 +138,6 @@ RSpec.describe "Native extension safety" do
       utf8_lexer = LexerKit.build do
         token :WORD, /\w+/
         token :OTHER, /[^\w]+/
-        error :INVALID
       end.compile
 
       tokens = []

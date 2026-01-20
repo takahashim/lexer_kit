@@ -17,5 +17,4 @@ LexerKit.build do
   token :NUMBER, /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/
   token :WHITESPACE, /[ \t\r\n]+/, skip: true
 
-  error :INVALID
 end

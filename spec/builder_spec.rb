@@ -9,10 +9,12 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :A, "a"
         token :B, "b"
         token :C, /c+/
-        error :INVALID
       end.compile
 
-      expect(compiled.tokens).to eq([:A, :B, :C, :INVALID])
+      # :INVALID is reserved at ID 1, user tokens start at ID 8
+      expect(compiled.tokens).to eq([:INVALID, :A, :B, :C])
+      expect(compiled.token_id(:INVALID)).to eq(LexerKit::INVALID_TOKEN_ID)
+      expect(compiled.token_id(:A)).to eq(LexerKit::FIRST_USER_TOKEN_ID)
     end
 
     it "generates KEYWORD_LOOKUP instruction for regex with keywords" do
@@ -20,7 +22,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :IDENT, /[a-z]+/
         keyword :IF, "if"
         keyword :ELSE, "else"
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -31,7 +32,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
         token :NUMBER, /[0-9]+/
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -43,7 +43,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :IDENT, /[a-z]+/
         keyword :IF, "if"
         keyword :ELSE, "else"
-        error :INVALID
       end.compile
 
       expect(compiled.tokens).to include(:IF, :ELSE)
@@ -55,10 +54,10 @@ RSpec.describe LexerKit::Builder::Compiler do
         mode :inner do
           token :B, "b", pop: true
         end
-        error :INVALID
       end.compile
 
-      expect(compiled.tokens).to eq([:A, :B, :INVALID])
+      # :INVALID is reserved at ID 1, user tokens start at ID 8
+      expect(compiled.tokens).to eq([:INVALID, :A, :B])
       expect(compiled.tokens).not_to include(:default)
       expect(compiled.tokens).not_to include(:inner)
       expect(compiled.modes).to include(:default, :inner)
@@ -70,7 +69,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         mode :inner do
           token :B, "b", pop: true
         end
-        error :INVALID
       end.compile
 
       default_offset = compiled.mode_offset(:default)
@@ -86,7 +84,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       # the compiler uses the optimized DFA_RUN_IF_MATCH opcode with embedded fail target
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -113,7 +110,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
         token :KEYWORD_IF, /if/
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -128,7 +124,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :LBRACE, "{"
         token :RBRACE, "}"
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -141,7 +136,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :LBRACE, "{"
         token :RBRACE, "}"
         token :ARROW, "->"
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -156,7 +150,6 @@ RSpec.describe LexerKit::Builder::Compiler do
     it "encodes MATCH_LITERAL_OR_JUMP with const_id and fail_target" do
       compiled = LexerKit.build do
         token :ARROW, "->"
-        error :INVALID
       end.compile
 
       match_literal_or_jump_instr = compiled.instructions.find do |i|
@@ -179,7 +172,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :LBRACE, "{"
         token :RBRACE, "}"
         token :ARROW, "->"
-        error :INVALID
       end.compile
 
       compiled.load_native!
@@ -193,7 +185,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :A, "a"
         token :B, "b"
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -210,7 +201,6 @@ RSpec.describe LexerKit::Builder::Compiler do
     it "encodes EMIT_AND_JUMP with token_id and jump_target" do
       compiled = LexerKit.build do
         token :A, "a"
-        error :INVALID
       end.compile
 
       emit_and_jump_instr = compiled.instructions.find do |i|
@@ -219,9 +209,9 @@ RSpec.describe LexerKit::Builder::Compiler do
 
       expect(emit_and_jump_instr).not_to be_nil
 
-      # Verify encoding: (token_id << 16) | jump_target
-      token_id = (emit_and_jump_instr.arg >> 16) & 0xFF
-      jump_target = emit_and_jump_instr.arg & 0xFFFF
+      # Verify encoding: (token_id << 14) | jump_target (10+14 bits)
+      token_id = (emit_and_jump_instr.arg >> 14) & 0x3FF
+      jump_target = emit_and_jump_instr.arg & 0x3FFF
 
       expect(token_id).to eq(compiled.token_id(:A))
       expect(jump_target).to eq(0) # Should jump back to start (loop_start)
@@ -233,7 +223,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         mode :inner do
           token :CLOSE, "}", pop: true
         end
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -248,7 +237,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         mode :inner do
           token :CLOSE, "}", pop: true
         end
-        error :INVALID
       end.compile
 
       # Find instructions in inner mode (after mode offset)
@@ -266,7 +254,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :A, "a"
         token :B, "b"
         token :C, "c"
-        error :INVALID
       end.compile
 
       compiled.load_native!
@@ -282,7 +269,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         mode :inner do
           token :B, "b", pop: true
         end
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -293,7 +279,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :WS, /\s+/, skip: true
         token :A, "a"
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -306,7 +291,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       # candidate set, they should share a single handler instead of 26 copies
       compiled = LexerKit.build do
         token :LOWER, /[a-z]+/
-        error :INVALID
       end.compile
 
       # All 26 bytes (a-z) should point to the same offset in the jump table
@@ -320,7 +304,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :LOWER, /[a-z]+/
         token :DIGIT, /[0-9]+/
-        error :INVALID
       end.compile
 
       jump_table = compiled.jump_tables.first
@@ -342,7 +325,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :LOWER, /[a-z]+/
         token :HEX, /[a-f0-9]+/
-        error :INVALID
       end.compile
 
       jump_table = compiled.jump_tables.first
@@ -373,7 +355,6 @@ RSpec.describe LexerKit::Builder::Compiler do
           token :IDENT, /[a-z]+/
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -386,7 +367,6 @@ RSpec.describe LexerKit::Builder::Compiler do
           token :IDENT, /[a-z]+/
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       expect(compiled.modes).to include(:TEXT_inner)
@@ -397,7 +377,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         delimited :TEXT, delimiter: "{[" do
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       # Constant pool should contain the delimiter
@@ -409,7 +388,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         delimited :TEXT, delimiter: "{[", escape: "{[{]}" do
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       opcodes = compiled.instructions.map(&:opcode)
@@ -423,7 +401,6 @@ RSpec.describe LexerKit::Builder::Compiler do
           token :IDENT, /[a-z]+/
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       # Test with escaped delimiter
@@ -443,7 +420,6 @@ RSpec.describe LexerKit::Builder::Compiler do
           token :IDENT, /[a-z]+/
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       # Test without escaped delimiter
@@ -462,7 +438,6 @@ RSpec.describe LexerKit::Builder::Compiler do
           token :IDENT, /[a-z]+/
           token :CLOSE, "]}", pop: true
         end
-        error :INVALID
       end.compile
 
       tokens = compiled.tokenize("a{[{]}b{[{]}c{[x]}")
@@ -480,7 +455,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :IDENT, /[a-z]+/
         keyword :IF, "if"
-        error :INVALID
       end.compile
 
       expect(compiled.keyword_tables.size).to eq(1)
@@ -494,7 +468,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         keyword :IF, "if"
         keyword :ELSE, "else"
         keyword :WHILE, "while"
-        error :INVALID
       end.compile
 
       table = compiled.keyword_tables.first
@@ -506,7 +479,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :IDENT, /[a-z]+/
         keyword :IF, "if"
         keyword :ELSE, "else"
-        error :INVALID
       end.compile
 
       table = compiled.keyword_tables.first
@@ -519,7 +491,6 @@ RSpec.describe LexerKit::Builder::Compiler do
     it "uses default version 1" do
       compiled = LexerKit.build do
         token :A, "a"
-        error :INVALID
       end.compile
 
       expect(compiled.version).to eq(1)
@@ -529,7 +500,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         version 42
         token :A, "a"
-        error :INVALID
       end.compile
 
       expect(compiled.version).to eq(42)
@@ -542,7 +512,6 @@ RSpec.describe LexerKit::Builder::Compiler do
         token :OPEN, "{[", meta: { strip: :before }
         token :CLOSE, "]}", meta: { strip: :after }
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       expect(compiled.token_meta[compiled.token_id(:OPEN)]).to eq({ strip: :before })
@@ -554,7 +523,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       compiled = LexerKit.build do
         token :A, "a", meta: { category: "letter" }
         token :B, "b"
-        error :INVALID
       end.compile
 
       expect(compiled.token_meta_for(compiled.token_id(:A))).to eq({ category: "letter" })
@@ -564,7 +532,6 @@ RSpec.describe LexerKit::Builder::Compiler do
     it "passes metadata to Token via make_token" do
       compiled = LexerKit.build do
         token :A, "a", meta: { foo: "bar" }
-        error :INVALID
       end.compile
 
       token = compiled.make_token(compiled.token_id(:A), 0, 1, input: "a")
@@ -574,7 +541,6 @@ RSpec.describe LexerKit::Builder::Compiler do
     it "passes metadata to Token via tokenize" do
       compiled = LexerKit.build do
         token :A, "a", meta: { foo: "bar" }
-        error :INVALID
       end.compile
 
       compiled.load_native!

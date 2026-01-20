@@ -184,10 +184,13 @@ module LexerKit
         end
       end
 
-      # Define error token
-      # @param name [Symbol] error token name
+      # Define error token (deprecated)
+      # @deprecated :INVALID is automatically used as the error token
+      # @param name [Symbol] error token name (ignored)
       def error(name)
-        @error_token = name
+        location = caller_locations(1, 1).first
+        message = "error DSL is deprecated. :INVALID is automatically used as the error token"
+        warn "#{location}: warning: #{message}"
       end
 
       # Get or set the version
@@ -204,14 +207,19 @@ module LexerKit
 
     include DSL
 
-    attr_reader :token_defs, :mode_defs, :keywords, :error_token
+    attr_reader :token_defs, :mode_defs, :keywords
+
+    # Error token is always :INVALID
+    # @return [Symbol] :INVALID
+    def error_token
+      :INVALID
+    end
 
     def initialize
       @token_defs = []
       @mode_defs = { default: ModeDef.new(:default, location: nil) }
       @current_mode = :default
       @keywords = {}
-      @error_token = nil
       @version = 1
       @internal_mode_counter = 0
     end

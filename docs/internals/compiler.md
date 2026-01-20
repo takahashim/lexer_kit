@@ -50,7 +50,6 @@ LexerKit.build do
 
   define_keywords :if, :else, :while
 
-  error :INVALID
 end
 ```
 

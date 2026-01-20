@@ -12,9 +12,19 @@ module LexerKit
       # @raise [LexerKit::BuildError] if validation fails
       def validate!
         validate_mode_references!
+        validate_reserved_token_names!
       end
 
       private
+
+      def validate_reserved_token_names!
+        @builder.token_defs.each do |token_def|
+          next unless token_def.name == :INVALID
+
+          message = ":INVALID is reserved for error tokens"
+          raise LexerKit::BuildError.from_location(token_def.location, message)
+        end
+      end
 
       def validate_mode_references!
         defined_modes = @builder.mode_defs.keys.to_set

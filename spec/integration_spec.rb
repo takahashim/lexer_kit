@@ -18,7 +18,6 @@ RSpec.describe "Integration Tests" do
         token :STRING,   /"(?:[^"\\]|\\.)*"/
         token :NUMBER,   /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/
         token :WS,       /[ \t\r\n]+/, skip: true
-        error :INVALID
       end.compile
     end
 
@@ -114,7 +113,6 @@ RSpec.describe "Integration Tests" do
         token :FLOAT2,       /-?(?:0|[1-9]\d*)\.\d+/
         token :INT,          /-?(?:0|[1-9]\d*)/
         token :NAME,         /[_A-Za-z][_0-9A-Za-z]*/
-        error :INVALID
       end.compile
     end
 

@@ -37,7 +37,6 @@ builder = LexerKit.build do
   token :LPAREN,     "("
   token :RPAREN,     ")"
   token :WHITESPACE, /[ \t\n]+/, skip: true
-  error :INVALID
 end
 
 # コンパイル
@@ -158,7 +157,6 @@ token :DQUOTE, '"', push: :string_mode
 マッチしない文字に対するフォールバックトークンを定義します。
 
 ```ruby
-error :INVALID
 ```
 
 エラートークンは1文字ずつマッチし、どのパターンにもマッチしなかった場合に発行されます。
@@ -187,7 +185,6 @@ LexerKit.build do
   # デフォルトモード
   token :DQUOTE, '"', push: :string
   token :IDENT,  /[a-z]+/
-  error :INVALID
 
   # 文字列モード
   mode :string do
@@ -209,7 +206,6 @@ LexerKit.build do
 
   token :LINE_COMMENT, %r{//[^\n]*}, skip: true
   token :IDENT, /[a-z]+/
-  error :INVALID
 end
 ```
 
@@ -224,7 +220,6 @@ LexerKit.build do
     token :DOT,   "."
     token :CLOSE, "}}", pop: true
   end
-  error :INVALID
 end
 ```
 
@@ -243,7 +238,6 @@ LexerKit.build do
   # 複数範囲
   token :JP_CHAR, LexerKit.utf8_range("ぁ".."ん", "ァ".."ヶ")
 
-  error :INVALID
 end
 ```
 
@@ -456,7 +450,6 @@ json_lexer = LexerKit.build do
   token :WHITESPACE, /[ \t\r\n]+/, skip: true
 
   # エラー: どのパターンにもマッチしない文字
-  error :INVALID
 end.compile
 ```
 

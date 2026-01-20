@@ -8,7 +8,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       builder = LexerKit.build do
         token :ARROW1, "->"
         token :ARROW2, "->"
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts
@@ -21,7 +20,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       builder = LexerKit.build do
         token :MINUS, "-"
         token :ARROW, "->"
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts
@@ -34,7 +32,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       builder = LexerKit.build do
         token :IF, "if"
         token :IDENT, /[a-z]+/
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts
@@ -48,7 +45,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       builder = LexerKit.build do
         token :WORD, /[a-z]+/
         token :ALPHA, /[a-zA-Z]+/
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts
@@ -63,7 +59,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
         token :RBRACE, "}"
         token :NUMBER, /[0-9]+/
         token :IDENT, /[a-zA-Z]+/
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts
@@ -73,7 +68,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
     it "does not report conflicts for the same token defined in different modes" do
       builder = LexerKit.build do
         token :DQUOTE, '"', push: :string
-        error :INVALID
 
         mode :string do
           token :CONTENT, /[^"]+/
@@ -92,7 +86,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
         token :IDENT, /[a-z]+/
         keyword :IF, "if"
         keyword :ELSE, "else"
-        error :INVALID
       end
 
       # Keywords are handled by KEYWORD_LOOKUP, not as separate patterns
@@ -107,7 +100,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       builder = LexerKit.build do
         token :A, "a"
         token :B, "a"
-        error :INVALID
       end
 
       output = StringIO.new
@@ -124,7 +116,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
         token :FALSE, "false"
         token :NULL, "null"
         token :IDENT, /[a-z]+/ # This would conflict with keywords
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts
@@ -141,7 +132,6 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
         token :MINUS, "-"
         token :MINUS_MINUS, "--"
         token :ARROW, "->"
-        error :INVALID
       end
 
       conflicts = builder.check_conflicts

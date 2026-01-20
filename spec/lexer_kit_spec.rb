@@ -64,7 +64,6 @@ RSpec.describe LexerKit do
         token :LBRACE, "{"
         token :RBRACE, "}"
         token :IDENT, /[a-z]+/
-        error :INVALID
       end
 
       expect(builder.token_defs.size).to eq(3)
@@ -82,9 +81,10 @@ RSpec.describe LexerKit do
 
       compiled = builder.compile
       expect(compiled).to be_a(LexerKit::IR::CompiledProgram)
-      expect(compiled.token_id(:LBRACE)).to eq(0)
-      expect(compiled.token_id(:RBRACE)).to eq(1)
-      expect(compiled.token_name(0)).to eq(:LBRACE)
+      # User tokens start at FIRST_USER_TOKEN_ID (8)
+      expect(compiled.token_id(:LBRACE)).to eq(LexerKit::FIRST_USER_TOKEN_ID)
+      expect(compiled.token_id(:RBRACE)).to eq(LexerKit::FIRST_USER_TOKEN_ID + 1)
+      expect(compiled.token_name(LexerKit::FIRST_USER_TOKEN_ID)).to eq(:LBRACE)
     end
   end
 
@@ -159,23 +159,23 @@ RSpec.describe LexerKit do
     end
 
     it "detects error tokens" do
+      # Error tokens have id == INVALID_TOKEN_ID (1)
       token = LexerKit::Core::Token.new(
-        id: 99,
+        id: LexerKit::INVALID_TOKEN_ID,
         name: :INVALID,
         start: 0,
         len: 1,
-        source: source,
-        error_token_id: 99
+        source: source
       )
       expect(token.error?).to be true
 
+      # Normal tokens have id != INVALID_TOKEN_ID
       normal_token = LexerKit::Core::Token.new(
-        id: 1,
+        id: LexerKit::FIRST_USER_TOKEN_ID,
         name: :WORD,
         start: 0,
         len: 5,
-        source: source,
-        error_token_id: 99
+        source: source
       )
       expect(normal_token.error?).to be false
     end
@@ -214,7 +214,6 @@ RSpec.describe LexerKit do
         token :WORD, /[a-z]+/
         token :NUMBER, /[0-9]+/
         token :WS, /\s+/, skip: true
-        error :INVALID
       end.compile
     end
 

@@ -14,7 +14,6 @@ RSpec.describe "Native Rust Extension" do
         token :MINUS, "-"
         token :WS, /[ \t]+/, skip: true
         token :NUM, /[0-9]+/
-        error :INVALID
       end
 
       compiled = builder.compile
@@ -39,7 +38,6 @@ RSpec.describe "Native Rust Extension" do
         token :IDENT, /[a-z][a-z0-9]*/
         token :NUMBER, /[0-9]+/
         token :WS, /[ \t\n]+/, skip: true
-        error :INVALID
       end
 
       compiled = builder.compile
@@ -64,7 +62,6 @@ RSpec.describe "Native Rust Extension" do
         token :MINUS, "-"
         token :GT, ">"
         token :WS, / +/, skip: true
-        error :INVALID
       end
 
       compiled = builder.compile
@@ -90,7 +87,6 @@ RSpec.describe "Native Rust Extension" do
         token :NUM, /[0-9]+/
         token :WS, /[ \t\n]+/, skip: true
         token :PUNCT, /[.,;:!?]/
-        error :INVALID
       end
 
       compiled = builder.compile

@@ -7,7 +7,6 @@ RSpec.describe LexerKit::Builder::Validator do
     it "raises error for undefined mode" do
       builder = LexerKit.build do
         token :OPEN, "{", push: :undefined_mode
-        error :INVALID
       end
 
       expect { described_class.new(builder).validate! }.to raise_error(LexerKit::BuildError, /undefined mode :undefined_mode/)
@@ -19,7 +18,6 @@ RSpec.describe LexerKit::Builder::Validator do
         mode :string do
           token :CLOSE, "}", pop: true
         end
-        error :INVALID
       end
 
       expect { described_class.new(builder).validate! }.to raise_error(LexerKit::BuildError) do |error|
@@ -34,7 +32,6 @@ RSpec.describe LexerKit::Builder::Validator do
         mode :inner do
           token :CLOSE, "}", pop: true
         end
-        error :INVALID
       end
 
       expect { described_class.new(builder).validate! }.not_to raise_error
@@ -46,7 +43,6 @@ RSpec.describe LexerKit::Builder::Validator do
         mode :string do
           token :CLOSE, "}", pop: true
         end
-        error :INVALID
       end
 
       expect { described_class.new(builder).validate! }.to raise_error(LexerKit::BuildError) do |error|
@@ -61,7 +57,6 @@ RSpec.describe LexerKit::Builder::Validator do
           token :CLOSE, "}", push: :default
         end
         token :OPEN, "{", push: :inner
-        error :INVALID
       end
 
       expect { described_class.new(builder).validate! }.not_to raise_error

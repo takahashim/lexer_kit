@@ -8,7 +8,6 @@ RSpec.describe "LexerKit.utf8_range" do
       LexerKit.build do
         token :HIRAGANA, LexerKit.utf8_range("ぁ".."ん")
         token :WS, /[ \t\n]+/, skip: true
-        error :INVALID
       end.compile
     end
 
@@ -47,7 +46,6 @@ RSpec.describe "LexerKit.utf8_range" do
     let(:lexer) do
       LexerKit.build do
         token :HIRAGANA, LexerKit.utf8_range("ぁ".."ん")
-        error :INVALID
       end.compile
     end
 
@@ -121,7 +119,6 @@ RSpec.describe "LexerKit.utf8_range" do
     let(:lexer) do
       LexerKit.build do
         token :JP_CHAR, LexerKit.utf8_range("ぁ".."ん", "ァ".."ヶ")
-        error :INVALID
       end.compile
     end
 
@@ -149,7 +146,6 @@ RSpec.describe "LexerKit.utf8_range" do
       LexerKit.build do
         # CJK Unified Ideographs (common kanji)
         token :CJK, LexerKit.utf8_range(0x4E00..0x4E10)
-        error :INVALID
       end.compile
     end
 

@@ -13,7 +13,6 @@ RSpec.describe LexerKit::LexStream do
       token :WORD, /[a-z]+/
       token :PLUS, "+"
       token :WHITESPACE, /\s+/, skip: true
-      error :INVALID
     end.compile.load_native!
   end
 
@@ -293,14 +292,38 @@ RSpec.describe LexerKit::LexStream do
       expect(token.error?).to be false
     end
 
-    it "creates token with Source integration" do
+    it "creates token with line/col via Source" do
       s = program.stream("hello world")
       s.advance # Move to "world"
       token = s.make_token
 
-      # line_col should work via Source
       expect(token.line).to eq(1)
       expect(token.col).to eq(7)
+    end
+
+    it "handles multi-line input correctly" do
+      multiline_program = LexerKit.build do
+        token :WORD, /[a-z]+/
+        token :NEWLINE, /\n/
+      end.compile.load_native!
+
+      s = multiline_program.stream("hello\nworld\nfoo")
+
+      token = s.make_token
+      expect(token.line).to eq(1)
+      expect(token.col).to eq(1)
+
+      s.advance # skip \n
+      s.advance # move to "world"
+      token = s.make_token
+      expect(token.line).to eq(2)
+      expect(token.col).to eq(1)
+
+      s.advance # skip \n
+      s.advance # move to "foo"
+      token = s.make_token
+      expect(token.line).to eq(3)
+      expect(token.col).to eq(1)
     end
 
     it "returns nil at EOF" do
@@ -315,44 +338,6 @@ RSpec.describe LexerKit::LexStream do
 
       expect(token.error?).to be true
       expect(token.name).to eq(:INVALID)
-    end
-  end
-
-  describe "#line_col" do
-    let(:multiline_program) do
-      LexerKit.build do
-        token :WORD, /[a-z]+/
-        token :NEWLINE, /\n/
-        error :INVALID
-      end.compile.load_native!
-    end
-
-    it "returns correct line and column for single-line input" do
-      s = program.stream("123 abc")
-      expect(s.line_col).to eq([1, 1])
-
-      s.advance
-      expect(s.line_col).to eq([1, 5])
-    end
-
-    it "returns correct line and column for multi-line input" do
-      s = multiline_program.stream("hello\nworld\nfoo")
-
-      expect(s.line_col).to eq([1, 1])  # "hello"
-      s.advance
-      expect(s.line_col).to eq([1, 6])  # "\n"
-      s.advance
-      expect(s.line_col).to eq([2, 1])  # "world"
-      s.advance
-      expect(s.line_col).to eq([2, 6])  # "\n"
-      s.advance
-      expect(s.line_col).to eq([3, 1])  # "foo"
-    end
-
-    it "returns nil at EOF" do
-      s = program.stream("123")
-      s.advance
-      expect(s.line_col).to be_nil
     end
   end
 

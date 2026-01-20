@@ -62,6 +62,25 @@ module LexerKit
       private
 
       def assign_token_ids
+        # Reserved token IDs (0-7)
+        # 0: Reserved (unused)
+        # 1: :INVALID
+        # 2-7: Reserved for future use
+        @token_names = [
+          :__RESERVED_0__,  # 0: reserved
+          :INVALID,         # 1: error token
+          :__RESERVED_2__,  # 2: reserved
+          :__RESERVED_3__,  # 3: reserved
+          :__RESERVED_4__,  # 4: reserved
+          :__RESERVED_5__,  # 5: reserved
+          :__RESERVED_6__,  # 6: reserved
+          :__RESERVED_7__,  # 7: reserved
+        ]
+        @token_ids = {
+          INVALID: LexerKit::INVALID_TOKEN_ID,
+        }
+
+        # User-defined tokens start from FIRST_USER_TOKEN_ID (8)
         @builder.token_defs.each do |token_def|
           next if @token_ids.key?(token_def.name)
 
@@ -69,13 +88,6 @@ module LexerKit
           @token_names << token_def.name
           @token_ids[token_def.name] = id
           token_def.token_id = id
-        end
-
-        # Error token
-        if @builder.error_token && !@token_ids.key?(@builder.error_token)
-          id = @token_names.size
-          @token_names << @builder.error_token
-          @token_ids[@builder.error_token] = id
         end
 
         # Keywords as separate tokens

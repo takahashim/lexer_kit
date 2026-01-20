@@ -66,10 +66,10 @@ module LexerKit
         @token_names[id]
       end
 
-      # Get all token names
+      # Get all token names (excludes reserved placeholder tokens)
       # @return [Array<Symbol>]
       def tokens
-        @token_names.dup
+        @token_names.reject { |name| name.to_s.start_with?("__RESERVED_") }
       end
 
       # Get all mode names
@@ -109,8 +109,7 @@ module LexerKit
       # @param tok [Integer] token ID
       # @return [Boolean]
       def error_token?(tok)
-        @error_token_id ||= token_id(:INVALID)
-        tok == @error_token_id
+        tok == LexerKit::INVALID_TOKEN_ID
       end
 
       # Get metadata for a token ID
@@ -130,7 +129,6 @@ module LexerKit
       # @param filename [String, nil] optional filename for diagnostics
       # @return [Core::Token]
       def make_token(tok, start, len, input:, filename: nil)
-        @error_token_id ||= token_id(:INVALID)
         source = Core::Source.new(input, filename: filename)
         Core::Token.new(
           id: tok,
@@ -138,7 +136,6 @@ module LexerKit
           start: start,
           len: len,
           source: source,
-          error_token_id: @error_token_id,
           meta: @token_meta[tok]
         )
       end
@@ -162,7 +159,6 @@ module LexerKit
       def tokenize(input, filename: nil)
         bytes = input.b
         source = Core::Source.new(bytes, filename: filename)
-        error_token_id = token_id(:INVALID)
 
         tokens = []
         lowlevel_each(bytes) do |tok_id, start, len|
@@ -172,7 +168,6 @@ module LexerKit
             start: start,
             len: len,
             source: source,
-            error_token_id: error_token_id,
             meta: @token_meta[tok_id]
           )
         end

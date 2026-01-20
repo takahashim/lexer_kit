@@ -9,7 +9,6 @@ RSpec.describe "Serialization" do
         token :PLUS, "+"
         token :MINUS, "-"
         token :WS, /[ \t]+/, skip: true
-        error :INVALID
       end
 
       original = builder.compile
@@ -28,7 +27,6 @@ RSpec.describe "Serialization" do
       builder = LexerKit.build do
         token :IDENT, /[a-z]+/
         token :NUMBER, /[0-9]+/
-        error :INVALID
       end
 
       original = builder.compile
@@ -52,7 +50,6 @@ RSpec.describe "Serialization" do
         token :ARROW, "->"
         token :DOUBLE_ARROW, "=>"
         token :LBRACE, "{"
-        error :INVALID
       end
 
       original = builder.compile
@@ -146,7 +143,6 @@ RSpec.describe "Serialization" do
           keyword :IF, "if"
           keyword :ELSE, "else"
           keyword :WHILE, "while"
-          error :INVALID
         end.compile
       end
 
@@ -192,7 +188,6 @@ RSpec.describe "Serialization" do
             token :ESCAPE, /\\./
             token :DQUOTE, '"', pop: true
           end
-          error :INVALID
         end.compile
       end
 
@@ -227,7 +222,6 @@ RSpec.describe "Serialization" do
             token :IDENT, /[a-z]+/
             token :CLOSE, "]}", pop: true
           end
-          error :INVALID
         end.compile
       end
 
@@ -252,7 +246,6 @@ RSpec.describe "Serialization" do
         original = LexerKit.build do
           version 42
           token :A, "a"
-          error :INVALID
         end.compile
 
         binary = original.to_binary
@@ -275,7 +268,6 @@ RSpec.describe "Serialization" do
             token :CONTENT, /[^}]+/
             token :RBRACE, "}", pop: true
           end
-          error :INVALID
         end.compile
       end
 
@@ -306,7 +298,6 @@ RSpec.describe "Serialization" do
         mode :inner do
           token :X, "x", pop: true
         end
-        error :INVALID
       end.compile
     end
 
@@ -372,7 +363,6 @@ RSpec.describe "Serialization" do
         token :OPEN, "{[", meta: { strip: "before", priority: 1 }
         token :CLOSE, "]}", meta: { strip: "after" }
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       binary = original.to_binary
@@ -387,7 +377,6 @@ RSpec.describe "Serialization" do
       original = LexerKit.build do
         token :A, "a"
         token :B, "b"
-        error :INVALID
       end.compile
 
       binary = original.to_binary
@@ -399,7 +388,6 @@ RSpec.describe "Serialization" do
     it "handles complex metadata values" do
       original = LexerKit.build do
         token :A, "a", meta: { tags: ["keyword", "control"], nested: { foo: "bar" } }
-        error :INVALID
       end.compile
 
       binary = original.to_binary

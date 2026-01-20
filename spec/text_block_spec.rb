@@ -21,7 +21,6 @@ RSpec.describe "text block lexing" do
                  indent: indent,
                  escape: escape
       token :WHITESPACE, /[ \t\r\n]+/, skip: true
-      error :INVALID
     end.compile
   end
 

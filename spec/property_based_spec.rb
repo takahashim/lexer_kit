@@ -107,7 +107,6 @@ RSpec.describe "Property-Based Tests" do
       token :NUMBER, /[0-9]+/
       token :WS, /[ \t\n]+/, skip: true
       token :PUNCT, %r{[.,;:!?@#$%^&*()\-+=\[\]{}<>/\\'"]+}
-      error :INVALID
     end.compile
   end
 
@@ -132,7 +131,6 @@ RSpec.describe "Property-Based Tests" do
       keyword :WHILE, "while"
       keyword :FOR, "for"
       keyword :RETURN, "return"
-      error :INVALID
     end.compile
   end
 
@@ -347,7 +345,6 @@ RSpec.describe "Property-Based Tests" do
           token :ESCAPE, /\\./
           token :DQUOTE, '"', pop: true
         end
-        error :INVALID
       end.compile
 
       skip "Native extension not available" unless LexerKit.native?

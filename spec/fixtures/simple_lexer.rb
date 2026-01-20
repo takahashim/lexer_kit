@@ -6,5 +6,4 @@ LexerKit.build do
   token :MINUS, "-"
   token :NUMBER, /[0-9]+/
   token :WS, /[ \t]+/, skip: true
-  error :INVALID
 end

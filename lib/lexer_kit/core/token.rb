@@ -57,7 +57,7 @@ module LexerKit
       # Check if this is an error token
       # @return [Boolean]
       def error?
-        @error_token_id && @id == @error_token_id
+        @id == LexerKit::INVALID_TOKEN_ID
       end
 
       # Create a Diagnostic from this token

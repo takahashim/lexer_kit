@@ -288,7 +288,6 @@ RSpec.describe LexerKit::DFA do
       builder = LexerKit.build do
         token :IDENT, /[a-z][a-z0-9]*/
         token :NUMBER, /[0-9]+/
-        error :INVALID
       end
 
       compiled = builder.compile
@@ -486,7 +485,6 @@ RSpec.describe LexerKit::DFA do
       lexer = LexerKit.build do
         token :SELECT, /select/i
         token :IDENT, /[a-zA-Z]+/
-        error :INVALID
       end.compile
 
       test_input = lambda { |str|
@@ -534,7 +532,6 @@ RSpec.describe LexerKit::DFA do
         token :SLASH, "/"
         token :IDENT, /[a-z]+/
         token :WS, /[ \t\n]+/, skip: true
-        error :INVALID
       end.compile
 
       tokens = []
@@ -556,7 +553,6 @@ RSpec.describe LexerKit::DFA do
         token :SLASH, "/"
         token :IDENT, /[a-z]+/
         token :WS, /[ \t\n]+/, skip: true
-        error :INVALID
       end.compile
 
       tokens = []
@@ -578,7 +574,6 @@ RSpec.describe LexerKit::DFA do
         token :STAR, "*"
         token :IDENT, /[a-z]+/
         token :WS, /[ \t\n]+/, skip: true
-        error :INVALID
       end.compile
 
       tokens = []

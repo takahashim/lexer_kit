@@ -44,7 +44,6 @@ RSpec.describe "RE2 Compatibility" do
     LexerKit.build do
       token :MATCH, re
       token :OTHER, /./
-      error :INVALID
     end.compile
   rescue StandardError
     nil # Pattern couldn't be compiled

@@ -10,7 +10,6 @@ RSpec.describe "Keyword Support" do
       keyword :IF, "if"
       keyword :ELSE, "else"
       keyword :WHILE, "while"
-      error :INVALID
     end.compile
   end
 
@@ -54,12 +53,12 @@ RSpec.describe "Mode Separation" do
       mode :inner do
         token :B, "b", pop: true
       end
-      error :INVALID
     end.compile
   end
 
   it "tokens does not include mode names" do
-    expect(lexer.tokens).to eq([:A, :B, :INVALID])
+    # :INVALID is reserved at ID 1, user tokens start at ID 8
+    expect(lexer.tokens).to eq([:INVALID, :A, :B])
     expect(lexer.tokens).not_to include(:default)
     expect(lexer.tokens).not_to include(:inner)
   end

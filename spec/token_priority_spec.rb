@@ -8,7 +8,6 @@ RSpec.describe "Token priority" do
       lexer = LexerKit.build do
         token :IF,    "if"
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("if")
@@ -19,7 +18,6 @@ RSpec.describe "Token priority" do
       lexer = LexerKit.build do
         token :IF,    "if"
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("iffy")
@@ -31,7 +29,6 @@ RSpec.describe "Token priority" do
       lexer = LexerKit.build do
         token :IDENT, /[a-z]+/
         token :IF,    "if"
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("if")
@@ -43,7 +40,6 @@ RSpec.describe "Token priority" do
         token :IF,    "if"
         token :IN,    "in"
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       expect(lexer.tokenize("if").first.name).to eq(:IF)
@@ -56,7 +52,6 @@ RSpec.describe "Token priority" do
         token :EQ,    "="
         token :EQEQ,  "=="
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("==")
@@ -68,7 +63,6 @@ RSpec.describe "Token priority" do
       lexer = LexerKit.build do
         token :WORD, /[a-z]+/
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("if")
@@ -79,7 +73,6 @@ RSpec.describe "Token priority" do
       lexer = LexerKit.build do
         token :ALPHA, "a"
         token :A,     "a"
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("a")
@@ -91,7 +84,6 @@ RSpec.describe "Token priority" do
         token :BANG, "!"
         token :BANG_BANG, "!!"
         token :IDENT, /[a-z]+/
-        error :INVALID
       end.compile
 
       tokens = lexer.tokenize("!!")

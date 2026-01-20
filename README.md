@@ -37,7 +37,6 @@ builder = LexerKit.build do
   token :LPAREN,     "("
   token :RPAREN,     ")"
   token :WHITESPACE, /[ \t\n]+/, skip: true
-  error :INVALID
 end
 
 # Compile
@@ -158,7 +157,6 @@ token :DQUOTE, '"', push: :string_mode
 Defines a fallback token for unmatched characters.
 
 ```ruby
-error :INVALID
 ```
 
 Error tokens match one character at a time when no pattern matches.
@@ -187,7 +185,6 @@ LexerKit.build do
   # Default mode
   token :DQUOTE, '"', push: :string
   token :IDENT,  /[a-z]+/
-  error :INVALID
 
   # String mode
   mode :string do
@@ -209,7 +206,6 @@ LexerKit.build do
 
   token :LINE_COMMENT, %r{//[^\n]*}, skip: true
   token :IDENT, /[a-z]+/
-  error :INVALID
 end
 ```
 
@@ -224,7 +220,6 @@ LexerKit.build do
     token :DOT,   "."
     token :CLOSE, "}}", pop: true
   end
-  error :INVALID
 end
 ```
 
@@ -243,7 +238,6 @@ LexerKit.build do
   # Multiple ranges
   token :JP_CHAR, LexerKit.utf8_range("ぁ".."ん", "ァ".."ヶ")
 
-  error :INVALID
 end
 ```
 
@@ -449,7 +443,6 @@ json_lexer = LexerKit.build do
   token :WHITESPACE, /[ \t\r\n]+/, skip: true
 
   # Error token
-  error :INVALID
 end.compile
 ```
 

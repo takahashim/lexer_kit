@@ -23,6 +23,14 @@ rescue LoadError
 end
 
 module LexerKit
+  # Reserved token IDs
+  # 0:   Reserved (unused/future EOF marker)
+  # 1:   INVALID (error token)
+  # 2-7: Reserved for future use
+  # 8+:  User-defined tokens
+  RESERVED_TOKEN_ID = 0
+  INVALID_TOKEN_ID = 1
+  FIRST_USER_TOKEN_ID = 8
 
   module RegexAstProvider
     def to_ast
