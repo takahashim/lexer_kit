@@ -8,6 +8,36 @@ use crate::vm;
 use rb_sys::*;
 use std::ptr;
 
+/// Define a Ruby method with no arguments
+macro_rules! define_ruby_method_noarg {
+    ($class:expr, $name:expr, $fn:expr) => {
+        rb_define_method(
+            $class,
+            $name.as_ptr(),
+            Some(std::mem::transmute::<
+                unsafe extern "C" fn(VALUE) -> VALUE,
+                unsafe extern "C" fn() -> VALUE,
+            >($fn)),
+            0,
+        )
+    };
+}
+
+/// Define a Ruby method with variable arguments
+macro_rules! define_ruby_method_vararg {
+    ($class:expr, $name:expr, $fn:expr) => {
+        rb_define_method(
+            $class,
+            $name.as_ptr(),
+            Some(std::mem::transmute::<
+                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
+                unsafe extern "C" fn() -> VALUE,
+            >($fn)),
+            -1,
+        )
+    };
+}
+
 const STRIDE: usize = 3;
 
 /// Token buffer using Vec for safe memory management
@@ -422,87 +452,15 @@ pub fn init_lex_stream() {
         );
 
         // Instance methods (performance-critical, kept in Rust)
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"eof?".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_eof)),
-            0,
-        );
+        define_ruby_method_noarg!(LEX_STREAM_CLASS, c"eof?", lex_stream_eof);
+        define_ruby_method_noarg!(LEX_STREAM_CLASS, c"advance", lex_stream_advance);
+        define_ruby_method_noarg!(LEX_STREAM_CLASS, c"token_id", lex_stream_token_id);
+        define_ruby_method_noarg!(LEX_STREAM_CLASS, c"start", lex_stream_start);
+        define_ruby_method_noarg!(LEX_STREAM_CLASS, c"len", lex_stream_len);
+        define_ruby_method_noarg!(LEX_STREAM_CLASS, c"input", lex_stream_input);
 
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"advance".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_advance)),
-            0,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"token_id".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_token_id)),
-            0,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"start".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_start)),
-            0,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"len".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_len)),
-            0,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"peek_token_id".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_peek_token_id)),
-            -1,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"peek_start".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_peek_start)),
-            -1,
-        );
-
-        rb_define_method(
-            LEX_STREAM_CLASS,
-            c"peek_len".as_ptr(),
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(libc::c_int, *const VALUE, VALUE) -> VALUE,
-                unsafe extern "C" fn() -> VALUE,
-            >(lex_stream_peek_len)),
-            -1,
-        );
-
-        // Note: token_name, text, error?, line_col, make_token, peek_token_name, peek_text
-        // are implemented in Ruby (lib/lexer_kit/lex_stream.rb)
+        define_ruby_method_vararg!(LEX_STREAM_CLASS, c"peek_token_id", lex_stream_peek_token_id);
+        define_ruby_method_vararg!(LEX_STREAM_CLASS, c"peek_start", lex_stream_peek_start);
+        define_ruby_method_vararg!(LEX_STREAM_CLASS, c"peek_len", lex_stream_peek_len);
     }
 }
