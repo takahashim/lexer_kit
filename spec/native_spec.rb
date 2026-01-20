@@ -2,7 +2,7 @@
 
 require_relative "../lib/lexer_kit"
 
-RSpec.describe "Native C Extension" do
+RSpec.describe "Native Rust Extension" do
   it "is loaded" do
     expect(LexerKit.native?).to be true
   end

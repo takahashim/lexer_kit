@@ -2,7 +2,7 @@
 
 require_relative "../lib/lexer_kit"
 
-RSpec.describe LexerKit::LexStreamNative do
+RSpec.describe LexerKit::LexStream do
   before(:all) do
     skip "Native extension not available" unless LexerKit.native?
   end

@@ -8,51 +8,18 @@ require_relative "lexer_kit/dfa"
 require_relative "lexer_kit/builder"
 require_relative "lexer_kit/format"
 
-# Load LexStream base class first (before C extension)
-require_relative "lexer_kit/lex_stream"
-
-# Load VM module (provides Ruby API for internal operations)
-require_relative "lexer_kit/vm"
-
 # Load Trie class (for testing and internal use)
 require_relative "lexer_kit/trie"
 
-# Try to load C extension (defines LexStreamNative < LexStream)
+# Try to load Rust extension
 begin
-  require "lexer_kit/lexer_kit_ext"
+  require "lexer_kit_rust/lexer_kit_rust"
   LEXER_KIT_NATIVE = true
 rescue LoadError
   LEXER_KIT_NATIVE = false
 end
 
 module LexerKit
-  # Backend configuration for VM execution
-  # :c (default) - Use C extension
-  # :rust - Use Rust extension
-  @backend = :c
-
-  class << self
-    attr_accessor :backend
-
-    # Check if Rust backend should be used
-    # @return [Boolean]
-    def use_rust?
-      @backend == :rust
-    end
-
-    # Configure backend from environment variable
-    # Call this in spec_helper to enable LEXER_KIT_BACKEND=rust
-    def configure_backend_from_env!
-      if ENV["LEXER_KIT_BACKEND"] == "rust"
-        require_relative "lexer_kit/rust_vm"
-        if RustVM.available?
-          @backend = :rust
-        else
-          warn "LEXER_KIT_BACKEND=rust but Rust extension not available, using C"
-        end
-      end
-    end
-  end
 
   module RegexAstProvider
     def to_ast
@@ -105,7 +72,7 @@ module LexerKit
   private_class_method :parse_range_codepoints
   private_class_method :single_char_ord
 
-  # Check if native C extension is available
+  # Check if native Rust extension is available
   # @return [Boolean]
   def self.native?
     LEXER_KIT_NATIVE

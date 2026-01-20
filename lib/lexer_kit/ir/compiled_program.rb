@@ -6,7 +6,7 @@ module LexerKit
     # It contains instructions, DFA tables, constants, and metadata.
     # Binary serialization is handled by Serializer class.
     #
-    # Note: Native methods are included by C extension when loaded.
+    # Note: Native methods are included by Rust extension when loaded.
     class CompiledProgram
       attr_reader :instructions, :dfa_tables, :jump_tables, :constant_pool
       attr_reader :token_names, :mode_names, :keyword_tables, :version, :mode_offsets
@@ -95,21 +95,11 @@ module LexerKit
       # Low-level lexing with callback (for performance-critical code)
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
-      # @raise [RuntimeError] if native extension is not loaded
+      # @raise [NativeExtensionError] if Rust extension is not loaded
       def lowlevel_each(bytes, &block)
         bytes = bytes.b
+        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
 
-        if LexerKit.use_rust?
-          rust_lowlevel_each(bytes, &block)
-        else
-          raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
-          lex_native(bytes, &block)
-        end
-      end
-
-      # Rust implementation of lowlevel_each
-      # @api private
-      def rust_lowlevel_each(bytes, &block)
         ensure_rust_native!
         lex_rust_native(bytes, &block)
       end
@@ -155,16 +145,13 @@ module LexerKit
 
       # Create a stream-based lexer with lookahead support
       # @param input [String] input string
-      # @return [LexStreamNative, RustVM::RustLexStream]
-      # @raise [RuntimeError] if native extension is not loaded
+      # @return [LexStream]
+      # @raise [NativeExtensionError] if Rust extension is not loaded
       def stream(input)
-        if LexerKit.use_rust?
-          ensure_rust_native!
-          RustVM::RustLexStream.new(self, input)
-        else
-          raise LexerKit::NativeExtensionError, "C extension not loaded. Call load_native! first." unless LexerKit.native?
-          LexStreamNative.new(self, input)
-        end
+        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+
+        ensure_rust_native!
+        create_rust_stream(input)
       end
 
       # Tokenize input and return array of Token objects
@@ -197,12 +184,12 @@ module LexerKit
       def load_native!
         return self unless LexerKit.native?
 
-        load_from_ruby(to_native_data) if respond_to?(:load_from_ruby)
+        load_rust_native(to_native_data)
         self
       end
 
-      # Convert to data format for C native loading
-      # @return [Hash] data for C extension
+      # Convert to data format for Rust native loading
+      # @return [Hash] data for Rust extension
       def to_native_data
         {
           instructions: @instructions.map(&:to_binary).join,
@@ -233,13 +220,10 @@ module LexerKit
 
       private
 
-      # Ensure Rust native is loaded for Rust backend
+      # Ensure Rust native is loaded
       # @api private
       def ensure_rust_native!
         return if respond_to?(:rust_native_loaded?) && rust_native_loaded?
-
-        require_relative "../rust_vm"
-        raise LexerKit::NativeExtensionError, "Rust extension not available" unless RustVM.available?
 
         load_rust_native(to_native_data)
       end

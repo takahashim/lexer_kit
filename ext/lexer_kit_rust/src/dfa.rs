@@ -100,7 +100,7 @@ pub fn scan_until(bytes: &[u8], delim: &[u8]) -> usize {
     bytes.len()
 }
 
-/// Simple memchr implementation (could be replaced with the memchr crate for SIMD)
+/// Simple memchr implementation
 #[inline]
 fn memchr_single(haystack: &[u8], needle: u8) -> Option<usize> {
     haystack.iter().position(|&b| b == needle)

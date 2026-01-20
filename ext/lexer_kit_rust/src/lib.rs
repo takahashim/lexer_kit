@@ -268,39 +268,6 @@ impl RustHandle {
         Ok(ruby.qnil().as_value())
     }
 
-    /// Create a FastLexStream (rb-sys based, no RefCell overhead)
-    /// Returns the raw VALUE which magnus will convert
-    fn create_fast_stream(&self, rb_bytes: RString) -> Result<Value, Error> {
-        use magnus::IntoValue;
-        let prog = self.prog.borrow();
-
-        // Set current program for fast_stream to use
-        fast_stream::set_current_program(&*prog as *const CompiledProgram);
-
-        // Create FastLexStream directly using rb-sys
-        let ruby = Ruby::get().unwrap();
-        let result = unsafe {
-            let klass = rb_sys::rb_const_get(
-                rb_sys::rb_const_get(
-                    rb_sys::rb_cObject,
-                    rb_sys::rb_intern(c"LexerKit".as_ptr()),
-                ),
-                rb_sys::rb_intern(c"FastLexStream".as_ptr()),
-            );
-            // Get the raw VALUE from RString
-            let input_value: rb_sys::VALUE = std::mem::transmute(rb_bytes.into_value_with(&ruby));
-            rb_sys::rb_funcall(
-                klass,
-                rb_sys::rb_intern(c"create".as_ptr()),
-                2,
-                rb_sys::Qnil as rb_sys::VALUE, // dummy handle, not used
-                input_value,
-            )
-        };
-
-        // Convert raw VALUE to magnus Value using transmute
-        Ok(unsafe { std::mem::transmute::<rb_sys::VALUE, Value>(result) })
-    }
 }
 
 /// Internal variable name for Rust handle (non-@ name, inaccessible from Ruby)
@@ -341,10 +308,37 @@ impl RustNative {
         handle.lex_native_block(rb_bytes)
     }
 
-    /// Create a FastLexStream
+    /// Create a LexStream
     fn create_rust_stream(rb_self: Value, rb_bytes: RString) -> Result<Value, Error> {
+        use magnus::IntoValue;
         let handle = Self::get_handle(rb_self)?;
-        handle.create_fast_stream(rb_bytes)
+        let prog = handle.prog.borrow();
+        let ruby = Ruby::get().unwrap();
+
+        // Set current program for LexStream to use
+        fast_stream::set_current_program(&*prog as *const CompiledProgram);
+
+        // Create LexStream directly using rb-sys
+        let result = unsafe {
+            let klass = rb_sys::rb_const_get(
+                rb_sys::rb_const_get(
+                    rb_sys::rb_cObject,
+                    rb_sys::rb_intern(c"LexerKit".as_ptr()),
+                ),
+                rb_sys::rb_intern(c"LexStream".as_ptr()),
+            );
+            let program_value: rb_sys::VALUE = std::mem::transmute(rb_self);
+            let input_value: rb_sys::VALUE = std::mem::transmute(rb_bytes.into_value_with(&ruby));
+            rb_sys::rb_funcall(
+                klass,
+                rb_sys::rb_intern(c"create".as_ptr()),
+                2,
+                program_value,
+                input_value,
+            )
+        };
+
+        Ok(unsafe { std::mem::transmute::<rb_sys::VALUE, Value>(result) })
     }
 
     /// Get handle from internal variable
@@ -384,10 +378,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
         .define_singleton_method("load_from_ruby", function!(RustHandle::load_from_ruby, 1))?;
     rust_handle.define_method("lex_native", method!(RustHandle::lex_native, 1))?;
     rust_handle.define_method("lex_native_block", method!(RustHandle::lex_native_block, 1))?;
-    rust_handle.define_method(
-        "create_fast_stream",
-        method!(RustHandle::create_fast_stream, 1),
-    )?;
 
     // Define RustNative module (to be included in CompiledProgram)
     let rust_native = ir.define_module("RustNative")?;
@@ -413,8 +403,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
         }
     }
 
-    // Initialize FastLexStream class (rb-sys based, no RefCell overhead)
-    fast_stream::init_fast_stream();
+    // Initialize LexStream class (rb-sys based, no RefCell overhead)
+    fast_stream::init_lex_stream();
 
     Ok(())
 }

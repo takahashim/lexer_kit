@@ -1,15 +1,10 @@
 # frozen_string_literal: true
 
-# Load LexerKit and configure backend from environment
+# Load LexerKit
 require_relative "../lib/lexer_kit"
-LexerKit.configure_backend_from_env!
 
 # Show which backend is being used
-if LexerKit.use_rust?
-  puts "Running tests with Rust backend"
-else
-  puts "Running tests with C backend"
-end
+puts "Running tests with Rust backend"
 
 # Load support files
 Dir[File.join(__dir__, "support", "**", "*.rb")].each { |f| require f }

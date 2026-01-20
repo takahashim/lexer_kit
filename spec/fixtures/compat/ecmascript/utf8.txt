@@ -1,4 +1,0 @@
-const 日本語変数 = "こんにちは";
-const greeting = `Hello 世界! 🌸`;
-const emoji = "🚀💻🎉";
-function 挨拶() { return 日本語変数; }

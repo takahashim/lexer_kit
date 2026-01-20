@@ -21,7 +21,7 @@ Gem::Specification.new do |spec|
 
   spec.files = Dir.glob(%w[
     lib/**/*.rb
-    ext/**/*.{c,h,rb}
+    ext/**/*.{rb,rs,toml}
     exe/*
     LICENSE.txt
     README.md
@@ -29,7 +29,7 @@ Gem::Specification.new do |spec|
   spec.bindir = "exe"
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ["lib"]
-  spec.extensions = ["ext/lexer_kit/extconf.rb"]
+  spec.extensions = ["ext/lexer_kit_rust/extconf.rb"]
 
   spec.add_dependency "base64"
 end

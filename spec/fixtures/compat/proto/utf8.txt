@@ -1,6 +1,0 @@
-syntax = "proto3";
-// コメント: 日本語サポート
-message User {
-  string name = 1; // ユーザー名
-  string greeting = 2; // "こんにちは🌸"
-}

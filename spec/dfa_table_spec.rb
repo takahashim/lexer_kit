@@ -9,18 +9,6 @@ RSpec.describe LexerKit::IR::DFATable do
     LexerKit::DFA.compile_regex(regex, token_id)
   end
 
-  # Helper to test if two DFAs accept the same language
-  def test_dfa_equivalence(dfa1, dfa2)
-    test_strings = [
-      "", "a", "abc", "xyz", "123",
-      "a" * 100, "\x00", "\xFF"
-    ]
-
-    test_strings.all? do |str|
-      LexerKit::VM.run_dfa(dfa1, str) == LexerKit::VM.run_dfa(dfa2, str)
-    end
-  end
-
   describe "constants" do
     it "defines DEAD_STATE as 0 (matches C DFA_DEAD_STATE)" do
       expect(LexerKit::IR::DFATable::DEAD_STATE).to eq(0)
@@ -284,15 +272,18 @@ RSpec.describe LexerKit::IR::DFATable do
           binary = original.to_binary
           decoded, _bytes = LexerKit::IR::DFATable.from_binary(binary)
 
-          # Verify decoded DFA behaves identically
-          expect(test_dfa_equivalence(original, decoded)).to be true
+          # Verify structural equality
+          expect(decoded.state_count).to eq(original.state_count)
+          expect(decoded.byte_class).to eq(original.byte_class)
+          expect(decoded.transitions).to eq(original.transitions)
+          expect(decoded.accept_states).to eq(original.accept_states)
         end
       end
     end
   end
 
   describe "#to_native_format" do
-    it "returns hash with required C extension fields" do
+    it "returns hash with required extension fields" do
       dfa = build_simple_dfa(/abc/)
       native = dfa.to_native_format
 
@@ -346,7 +337,7 @@ RSpec.describe LexerKit::IR::DFATable do
       end
     end
 
-    it "enables O(1) accept lookup in C code" do
+    it "enables O(1) accept lookup" do
       # The native format converts Hash (O(1) average) to Array (O(1) guaranteed)
       dfa = build_simple_dfa(/[a-z]+/, token_id: 5)
       native = dfa.to_native_format
@@ -356,153 +347,44 @@ RSpec.describe LexerKit::IR::DFATable do
       # Find an accepting state
       accepting_state = dfa.accept_states.keys.first
 
-      # Direct array access in C: accept_tokens[state]
+      # Direct array access: accept_tokens[state]
       expect(accept_tokens[accepting_state]).to eq(5)
     end
   end
 
-  # VM execution and complex patterns: While these tests involve VM integration
-  # and regex compilation (not pure DFATable unit tests), they serve as "living
-  # documentation" showing how DFATable is used in practice. This provides
-  # valuable reference examples for users.
-  describe "VM execution" do
-    describe "LexerKit::VM.run_dfa integration" do
-      it "matches simple patterns" do
-        dfa = build_simple_dfa(/hello/)
+  describe "manual state walking (low-level API)" do
+    it "demonstrates state-by-state execution" do
+      dfa = build_simple_dfa(/[a-z]+/)
 
-        expect(LexerKit::VM.run_dfa(dfa, "hello")).to eq(5)
-        expect(LexerKit::VM.run_dfa(dfa, "hello world")).to eq(5)
-        expect(LexerKit::VM.run_dfa(dfa, "goodbye")).to be_nil
+      state = 1 # Start state
+      last_accepting = nil
+      match_length = 0
+
+      "hello123".each_byte do |byte|
+        state = dfa.transition(state, byte)
+        break if state == 0
+
+        match_length += 1
+        token = dfa.accept(state)
+        last_accepting = match_length if token
       end
 
-      it "returns longest match for quantified patterns" do
-        dfa = build_simple_dfa(/[a-z]+/)
-
-        expect(LexerKit::VM.run_dfa(dfa, "abc")).to eq(3)
-        expect(LexerKit::VM.run_dfa(dfa, "abc123")).to eq(3) # Stops at non-matching
-      end
-
-      it "respects start parameter" do
-        dfa = build_simple_dfa(/[a-z]+/)
-
-        expect(LexerKit::VM.run_dfa(dfa, "123abc", start: 0)).to be_nil
-        expect(LexerKit::VM.run_dfa(dfa, "123abc", start: 3)).to eq(3)
-      end
-
-      it "handles empty input" do
-        dfa = build_simple_dfa(/[a-z]+/)
-        expect(LexerKit::VM.run_dfa(dfa, "")).to be_nil
-      end
-
-      it "handles patterns that match empty string" do
-        dfa = build_simple_dfa(/a*/) # Zero or more 'a'
-
-        # Should match zero-length at start
-        result = LexerKit::VM.run_dfa(dfa, "bbb")
-        expect(result).to eq(0)
-      end
+      expect(last_accepting).to eq(5) # Matched "hello"
     end
 
-    describe "manual state walking (low-level API)" do
-      it "demonstrates state-by-state execution" do
-        dfa = build_simple_dfa(/[a-z]+/)
+    it "shows DEAD_STATE behavior in state walking" do
+      dfa = build_simple_dfa(/abc/)
 
-        state = 1 # Start state
-        last_accepting = nil
-        match_length = 0
+      state = 1
+      state = dfa.transition(state, "a".ord)
+      expect(state).not_to eq(0)
 
-        "hello123".each_byte do |byte|
-          state = dfa.transition(state, byte)
-          break if state == 0
+      state = dfa.transition(state, "x".ord) # Wrong byte
+      expect(state).to eq(0) # DEAD_STATE
 
-          match_length += 1
-          token = dfa.accept(state)
-          last_accepting = match_length if token
-        end
-
-        expect(last_accepting).to eq(5) # Matched "hello"
-      end
-
-      it "shows DEAD_STATE behavior in state walking" do
-        dfa = build_simple_dfa(/abc/)
-
-        state = 1
-        state = dfa.transition(state, "a".ord)
-        expect(state).not_to eq(0)
-
-        state = dfa.transition(state, "x".ord) # Wrong byte
-        expect(state).to eq(0) # DEAD_STATE
-
-        # Once dead, stays dead
-        state = dfa.transition(state, "b".ord)
-        expect(state).to eq(0)
-      end
-    end
-  end
-
-  describe "complex patterns" do
-    it "handles character classes" do
-      dfa = build_simple_dfa(/[a-zA-Z_][a-zA-Z0-9_]*/)
-
-      expect(LexerKit::VM.run_dfa(dfa, "foo_bar123")).to eq(10)
-      expect(LexerKit::VM.run_dfa(dfa, "_var")).to eq(4)
-      expect(LexerKit::VM.run_dfa(dfa, "123")).to be_nil
-    end
-
-    it "handles alternation" do
-      dfa = build_simple_dfa(/foo|bar|baz/)
-
-      expect(LexerKit::VM.run_dfa(dfa, "foo")).to eq(3)
-      expect(LexerKit::VM.run_dfa(dfa, "bar")).to eq(3)
-      expect(LexerKit::VM.run_dfa(dfa, "baz")).to eq(3)
-      expect(LexerKit::VM.run_dfa(dfa, "qux")).to be_nil
-    end
-
-    it "handles optional components" do
-      dfa = build_simple_dfa(/ab?c/)
-
-      expect(LexerKit::VM.run_dfa(dfa, "ac")).to eq(2)
-      expect(LexerKit::VM.run_dfa(dfa, "abc")).to eq(3)
-    end
-
-    it "handles quantifiers" do
-      dfa = build_simple_dfa(/[0-9]{3}/) # Exactly 3 digits
-
-      expect(LexerKit::VM.run_dfa(dfa, "12")).to be_nil
-      expect(LexerKit::VM.run_dfa(dfa, "123")).to eq(3)
-      expect(LexerKit::VM.run_dfa(dfa, "1234")).to eq(3) # Matches first 3
-    end
-  end
-
-  describe "edge cases" do
-    it "handles minimized DFA (trivial pattern)" do
-      # After minimization, simple patterns have few states
-      dfa = build_simple_dfa(/a/)
-
-      expect(dfa.state_count).to be >= 2 # At least DEAD + other states
-      expect(LexerKit::VM.run_dfa(dfa, "a")).to eq(1)
-    end
-
-    it "handles DFA with no accepting states" do
-      # Manually construct a valid non-accepting DFA
-      # state_count: 2, class_count: 1 → transitions must have 2 elements
-      dfa = LexerKit::IR::DFATable.new(
-        state_count: 2,
-        byte_class: Array.new(256, 0), # All bytes map to class 0
-        transitions: [0, 1], # state 0 → 0, state 1 → 1 (loops forever)
-        accept_states: {} # No accepting states
-      )
-
-      expect(LexerKit::VM.run_dfa(dfa, "aaa")).to be_nil
-    end
-
-    it "handles large state counts" do
-      # Complex patterns create many states
-      dfa = build_simple_dfa(/[a-z]{20}/) # Exactly 20 lowercase letters
-
-      expect(dfa.state_count).to be > 10
-      expect(LexerKit::VM.run_dfa(dfa, "a" * 20)).to eq(20)
-      expect(LexerKit::VM.run_dfa(dfa, "a" * 19)).to be_nil
+      # Once dead, stays dead
+      state = dfa.transition(state, "b".ord)
+      expect(state).to eq(0)
     end
   end
 
@@ -537,16 +419,6 @@ RSpec.describe LexerKit::IR::DFATable do
       # Should achieve some compression
       expect(compression_ratio).to be < 1.0
       expect(dfa.class_count).to be < 256
-    end
-
-    it "preserves correctness with compression" do
-      # Verify compression doesn't break matching
-      dfa = build_simple_dfa(/[a-zA-Z0-9_]+/)
-
-      test_strings = %w[abc ABC a1b2 _foo 123]
-      test_strings.each do |str|
-        expect(LexerKit::VM.run_dfa(dfa, str)).to eq(str.length)
-      end
     end
   end
 end

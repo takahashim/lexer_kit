@@ -29,7 +29,7 @@ RSpec.describe "Native extension safety" do
         token :X, "x"
         error :INVALID
       end.compile
-      expect { program.send(:load_from_ruby, "not a hash") }.to raise_error(TypeError)
+      expect { program.load_rust_native("not a hash") }.to raise_error(TypeError)
     end
   end
 
