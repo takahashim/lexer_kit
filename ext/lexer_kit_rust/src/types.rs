@@ -289,4 +289,31 @@ impl<'a> VmState<'a> {
     pub fn current_byte(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
     }
+
+    /// Update best match if current last_match is better (longer, or same length with earlier order)
+    #[inline]
+    pub fn update_best_if_better(&mut self) {
+        if self.last_match_len > self.best_match_len
+            || (self.last_match_len == self.best_match_len
+                && self.last_match_order < self.best_match_order)
+        {
+            self.best_match_len = self.last_match_len;
+            self.best_match_order = self.last_match_order;
+            self.best_match_ip = self.last_match_ip;
+        }
+    }
+
+    /// Clear best match tracking state
+    #[inline]
+    pub fn clear_best(&mut self) {
+        self.best_match_len = 0;
+        self.best_match_order = 0xFFFF;
+        self.best_match_ip = 0;
+    }
+
+    /// Reset position to mark
+    #[inline]
+    pub fn reset_pos_to_mark(&mut self) {
+        self.pos = self.mark;
+    }
 }

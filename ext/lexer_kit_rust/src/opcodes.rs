@@ -58,6 +58,37 @@ pub const OP_EMIT_SKIP_AND_JUMP: u8 = 0x4F;
 pub const OP_HALT: u8 = 0xFF;
 
 // =============================================================================
+// Helper Types
+// =============================================================================
+
+/// Packed argument with two fields: upper 10 bits and lower 14 bits
+///
+/// Used by opcodes that encode two values in a single 24-bit argument:
+/// - DFA_RUN_IF_MATCH: dfa_id (10) + fail_target (14)
+/// - MATCH_LITERAL_OR_JUMP: const_id (10) + fail_target (14)
+/// - EMIT_AND_JUMP: token_id (10) + jump_target (14)
+/// - SET_MATCH: order (10) + action_ip (14)
+/// - LITERAL_TRIE_COMMIT: const_id (10) + fail_target (14)
+#[derive(Debug, Clone, Copy)]
+pub struct PackedArg {
+    /// Upper 10 bits (bits 23:14)
+    pub upper: u16,
+    /// Lower 14 bits (bits 13:0)
+    pub lower: u32,
+}
+
+impl PackedArg {
+    /// Extract packed argument from a 24-bit value
+    #[inline]
+    pub fn from_u32(val: u32) -> Self {
+        Self {
+            upper: ((val >> 14) & 0x3FF) as u16,
+            lower: val & 0x3FFF,
+        }
+    }
+}
+
+// =============================================================================
 // Helper Functions
 // =============================================================================
 
@@ -68,6 +99,21 @@ fn validate_jump(target: u32, prog: &CompiledProgram) -> VmResult {
         VmResult::Continue
     } else {
         VmResult::Halt
+    }
+}
+
+/// Load constant from pool, setting failure state if not found
+///
+/// Returns Some(data) if constant exists, None if not found (and sets vm.failed)
+#[inline]
+fn load_constant_or_fail<'a>(vm: &mut VmState<'a>, const_id: usize) -> Option<&'a [u8]> {
+    match vm.prog.constant_pool.get(const_id) {
+        Some(data) => Some(data),
+        None => {
+            vm.failed = true;
+            vm.ip += 1;
+            None
+        }
     }
 }
 
@@ -237,8 +283,9 @@ fn op_dfa_run(vm: &mut VmState, arg: u32) {
 ///   - arg[23:14] = dfa_id (10 bits)
 ///   - arg[13:0]  = fail_target (14 bits)
 fn op_dfa_run_if_match(vm: &mut VmState, arg: u32) -> VmResult {
-    let dfa_id = ((arg >> 14) & 0x3FF) as usize;
-    let fail_target = arg & 0x3FFF;
+    let packed = PackedArg::from_u32(arg);
+    let dfa_id = packed.upper as usize;
+    let fail_target = packed.lower;
 
     if dfa_id >= vm.prog.dfa_tables.len() {
         vm.failed = true;
@@ -264,14 +311,8 @@ fn op_dfa_run_if_match(vm: &mut VmState, arg: u32) -> VmResult {
 
 /// OP_SCAN_UNTIL: Scan until delimiter found
 fn op_scan_until(vm: &mut VmState, arg: u32) {
-    let const_id = arg as usize;
-    let delim = match vm.prog.constant_pool.get(const_id) {
-        Some(d) => d,
-        None => {
-            vm.failed = true;
-            vm.ip += 1;
-            return;
-        }
+    let Some(delim) = load_constant_or_fail(vm, arg as usize) else {
+        return;
     };
 
     let remaining = vm.remaining_bytes();
@@ -283,15 +324,14 @@ fn op_scan_until(vm: &mut VmState, arg: u32) {
 
 /// OP_SCAN_UNTIL_ESCAPE: Scan until delimiter found, skipping escape sequences
 fn op_scan_until_escape(vm: &mut VmState, arg: u32) {
-    let const_id = arg as usize;
-    let config = match vm.prog.constant_pool.get(const_id) {
-        Some(c) if c.len() >= 4 => c,
-        _ => {
-            vm.failed = true;
-            vm.ip += 1;
-            return;
-        }
+    let Some(config) = load_constant_or_fail(vm, arg as usize) else {
+        return;
     };
+    if config.len() < 4 {
+        vm.failed = true;
+        vm.ip += 1;
+        return;
+    }
 
     let close_len = read_u16(&config[0..2]) as usize;
     let escape_len = read_u16(&config[2..4]) as usize;
@@ -319,15 +359,14 @@ fn op_scan_until_escape(vm: &mut VmState, arg: u32) {
 
 /// OP_SCAN_INDENTED_DELIM: Scan for indented delimiter close
 fn op_scan_indented_delim(vm: &mut VmState, arg: u32) {
-    let const_id = arg as usize;
-    let config = match vm.prog.constant_pool.get(const_id) {
-        Some(c) if c.len() >= 8 => c,
-        _ => {
-            vm.failed = true;
-            vm.ip += 1;
-            return;
-        }
+    let Some(config) = load_constant_or_fail(vm, arg as usize) else {
+        return;
     };
+    if config.len() < 8 {
+        vm.failed = true;
+        vm.ip += 1;
+        return;
+    }
 
     let version = config[0];
     if version != 2 {
@@ -474,15 +513,9 @@ fn op_scan_indented_delim(vm: &mut VmState, arg: u32) {
 
 /// OP_MATCH_LITERAL: Match literal string
 fn op_match_literal(vm: &mut VmState, arg: u32) {
-    let const_id = arg as usize;
-    let lit = match vm.prog.constant_pool.get(const_id) {
-        Some(l) => l,
-        None => {
-            vm.failed = true;
-            vm.last_match_len = 0;
-            vm.ip += 1;
-            return;
-        }
+    let Some(lit) = load_constant_or_fail(vm, arg as usize) else {
+        vm.last_match_len = 0;
+        return;
     };
 
     if match_literal(vm.remaining_bytes(), lit) {
@@ -508,8 +541,9 @@ fn op_advance_match(vm: &mut VmState) {
 ///   - arg[23:14] = const_id (10 bits)
 ///   - arg[13:0]  = fail_target (14 bits)
 fn op_match_literal_or_jump(vm: &mut VmState, arg: u32) -> VmResult {
-    let const_id = ((arg >> 14) & 0x3FF) as usize;
-    let fail_target = arg & 0x3FFF;
+    let packed = PackedArg::from_u32(arg);
+    let const_id = packed.upper as usize;
+    let fail_target = packed.lower;
 
     let lit = match vm.prog.constant_pool.get(const_id) {
         Some(l) => l,
@@ -691,8 +725,9 @@ fn op_emit_skip(vm: &mut VmState) -> VmResult {
 ///   - arg[23:14] = token_id (10 bits)
 ///   - arg[13:0]  = jump_target (14 bits)
 fn op_emit_and_jump(vm: &mut VmState, arg: u32) -> (VmResult, Option<EmitResult>) {
-    let token_id_arg = ((arg >> 14) & 0x3FF) as u16;
-    let target = arg & 0x3FFF;
+    let packed = PackedArg::from_u32(arg);
+    let token_id_arg = packed.upper;
+    let target = packed.lower;
 
     let token_id = if vm.has_pending_token {
         let id = vm.pending_token_id;
@@ -770,16 +805,10 @@ fn op_keyword_lookup(vm: &mut VmState, arg: u32) {
 
 /// OP_LITERAL_TRIE_RUN: Run literal trie with integrated UPDATE_BEST + RESET_POS
 fn op_literal_trie_run(vm: &mut VmState, arg: u32) {
-    let const_id = arg as usize;
-    let trie_data = match vm.prog.constant_pool.get(const_id) {
-        Some(t) => t,
-        None => {
-            vm.failed = true;
-            vm.last_match_len = 0;
-            vm.pos = vm.mark;
-            vm.ip += 1;
-            return;
-        }
+    let Some(trie_data) = load_constant_or_fail(vm, arg as usize) else {
+        vm.last_match_len = 0;
+        vm.reset_pos_to_mark();
+        return;
     };
 
     if let Some(m) = trie::run(trie_data, vm.remaining_bytes()) {
@@ -790,20 +819,14 @@ fn op_literal_trie_run(vm: &mut VmState, arg: u32) {
         vm.last_match_ip = m.action_ip;
 
         // UPDATE_BEST: update if longer or same length with earlier order
-        if m.length > vm.best_match_len
-            || (m.length == vm.best_match_len && m.order < vm.best_match_order)
-        {
-            vm.best_match_len = m.length;
-            vm.best_match_order = m.order;
-            vm.best_match_ip = m.action_ip;
-        }
+        vm.update_best_if_better();
     } else {
         vm.failed = true;
         vm.last_match_len = 0;
     }
 
     // RESET_POS: reset to mark for next candidate
-    vm.pos = vm.mark;
+    vm.reset_pos_to_mark();
     vm.ip += 1;
 }
 
@@ -819,17 +842,11 @@ fn op_set_match_ip(vm: &mut VmState, arg: u32) {
 
     // UPDATE_BEST: update if longer or same length with earlier order
     if vm.last_match_len > 0 {
-        if vm.last_match_len > vm.best_match_len
-            || (vm.last_match_len == vm.best_match_len && vm.last_match_order < vm.best_match_order)
-        {
-            vm.best_match_len = vm.last_match_len;
-            vm.best_match_order = vm.last_match_order;
-            vm.best_match_ip = vm.last_match_ip;
-        }
+        vm.update_best_if_better();
     }
 
     // RESET_POS: reset to mark for next candidate
-    vm.pos = vm.mark;
+    vm.reset_pos_to_mark();
     vm.ip += 1;
 }
 
@@ -839,55 +856,37 @@ fn op_set_match_ip(vm: &mut VmState, arg: u32) {
 ///   - arg[23:14] = order (10 bits)
 ///   - arg[13:0]  = action_ip (14 bits)
 fn op_set_match(vm: &mut VmState, arg: u32) {
-    let order = ((arg >> 14) & 0x3FF) as u16;
-    let action_ip = arg & 0x3FFF;
-
-    vm.last_match_order = order;
-    vm.last_match_ip = action_ip;
+    let packed = PackedArg::from_u32(arg);
+    vm.last_match_order = packed.upper;
+    vm.last_match_ip = packed.lower;
 
     // UPDATE_BEST: update if longer or same length with earlier order
     if vm.last_match_len > 0 {
-        if vm.last_match_len > vm.best_match_len
-            || (vm.last_match_len == vm.best_match_len && vm.last_match_order < vm.best_match_order)
-        {
-            vm.best_match_len = vm.last_match_len;
-            vm.best_match_order = vm.last_match_order;
-            vm.best_match_ip = vm.last_match_ip;
-        }
+        vm.update_best_if_better();
     }
 
     // RESET_POS: reset to mark for next candidate
-    vm.pos = vm.mark;
+    vm.reset_pos_to_mark();
     vm.ip += 1;
 }
 
 /// OP_CLEAR_BEST: Reset best match tracking
 fn op_clear_best(vm: &mut VmState) {
-    vm.best_match_len = 0;
-    vm.best_match_order = 0xFFFF;
-    vm.best_match_ip = 0;
+    vm.clear_best();
     vm.ip += 1;
 }
 
 /// OP_UPDATE_BEST: Record best match if longer or earlier in order
 fn op_update_best(vm: &mut VmState) {
-    if vm.last_match_len == 0 {
-        vm.ip += 1;
-        return;
-    }
-    if vm.last_match_len > vm.best_match_len
-        || (vm.last_match_len == vm.best_match_len && vm.last_match_order < vm.best_match_order)
-    {
-        vm.best_match_len = vm.last_match_len;
-        vm.best_match_order = vm.last_match_order;
-        vm.best_match_ip = vm.last_match_ip;
+    if vm.last_match_len > 0 {
+        vm.update_best_if_better();
     }
     vm.ip += 1;
 }
 
 /// OP_RESET_POS: Reset position to mark
 fn op_reset_pos(vm: &mut VmState) {
-    vm.pos = vm.mark;
+    vm.reset_pos_to_mark();
     vm.ip += 1;
 }
 
@@ -914,13 +913,12 @@ fn op_commit_best(vm: &mut VmState, arg: u32) -> VmResult {
 ///   - arg[23:14] = const_id (10 bits)
 ///   - arg[13:0]  = fail_target (14 bits)
 fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
-    let const_id = ((arg >> 14) & 0x3FF) as usize;
-    let fail_target = arg & 0x3FFF;
+    let packed = PackedArg::from_u32(arg);
+    let const_id = packed.upper as usize;
+    let fail_target = packed.lower;
 
     // CLEAR_BEST
-    vm.best_match_len = 0;
-    vm.best_match_order = 0xFFFF;
-    vm.best_match_ip = 0;
+    vm.clear_best();
 
     // LITERAL_TRIE_RUN logic
     let trie_data = match vm.prog.constant_pool.get(const_id) {
