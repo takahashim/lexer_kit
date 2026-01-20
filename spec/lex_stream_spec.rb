@@ -2,7 +2,9 @@
 
 require_relative "../lib/lexer_kit"
 
-RSpec.describe LexerKit::LexStream do
+# Tests the stream interface provided by program.stream().
+# Note: stream() returns a Runner that duck-types as LexStream.
+RSpec.describe "stream interface" do
   before(:all) do
     skip "Native extension not available" unless LexerKit.native?
   end
@@ -17,7 +19,7 @@ RSpec.describe LexerKit::LexStream do
   end
 
   describe "basic traversal" do
-    it "initializes with program and input" do
+    it "creates stream with program.stream" do
       s = program.stream("123 abc")
       # Check for stream interface, not specific class
       expect(s).to respond_to(:advance, :eof?, :token_id, :token_name, :start, :len, :text)

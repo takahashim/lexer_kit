@@ -96,12 +96,12 @@ module LexerKit
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
       # @raise [NativeExtensionError] if Rust extension is not loaded
-      def lowlevel_each(bytes, &block)
+      def lowlevel_each(bytes, &)
         bytes = bytes.b
         raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
 
         ensure_rust_native!
-        lex_rust_native(bytes, &block)
+        lex_rust_native(bytes, &)
       end
 
       # Check if a token ID is an error token
@@ -141,14 +141,17 @@ module LexerKit
       end
 
       # Create a stream-based lexer with lookahead support
+      # Returns a Runner that wraps the underlying LexStream.
       # @param input [String] input string
-      # @return [LexStream]
+      # @param filename [String, nil] optional filename for diagnostics
+      # @return [Runner]
       # @raise [NativeExtensionError] if Rust extension is not loaded
-      def stream(input)
+      def stream(input, filename: nil)
         raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
 
         ensure_rust_native!
-        create_rust_stream(input)
+        lex_stream = create_rust_stream(input)
+        Runner.new(self, lex_stream, filename: filename)
       end
 
       # Tokenize input and return array of Token objects

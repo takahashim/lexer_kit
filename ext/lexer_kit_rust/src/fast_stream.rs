@@ -283,7 +283,6 @@ unsafe extern "C" fn lex_stream_create(
     rb_ivar_set(obj, rb_intern(c"@input".as_ptr()), input);
     rb_ivar_set(obj, rb_intern(c"@token_names".as_ptr()), token_names);
     rb_ivar_set(obj, rb_intern(c"@error_token_id".as_ptr()), rb_int2inum(1));
-    rb_ivar_set(obj, rb_intern(c"@program".as_ptr()), program);
 
     obj
 }
@@ -314,6 +313,11 @@ unsafe extern "C" fn lex_stream_token_id(slf: VALUE) -> VALUE {
     } else {
         rb_int2inum(id as isize)
     }
+}
+
+/// input -> String
+unsafe extern "C" fn lex_stream_input(slf: VALUE) -> VALUE {
+    rb_ivar_get(slf, rb_intern(c"@input".as_ptr()))
 }
 
 /// start -> Integer or nil
