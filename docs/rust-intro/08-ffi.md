@@ -1,248 +1,192 @@
-# 第8章: FFIとRuby拡張
+# 第8章: RubyとRustの連携（FFI）
 
 [← 第7章](./07-performance.md) | [目次](./README.md) | [第9章 →](./09-patterns.md)
 
 ---
 
+この章では、異なるプログラミング言語間でコードを呼び出すための技術である **Foreign Function Interface (FFI)** について学びます。特に、RubyアプリケーションからRustの高性能なコードを利用するための具体的な方法に焦点を当てます。
+
+LexerKitはRubyの字句解析ライブラリですが、その中核部分がパフォーマンスのためにRustで書かれています。この連携を実現しているのがFFIです。
+
 ## この章で学ぶこと
 
-- FFI（Foreign Function Interface）の基礎
-- rb-sys: Ruby C APIの低レベルバインディング
-- magnus: 安全な高レベルラッパー
-- LexerKitでのRuby連携パターン
+- **FFIの基礎**: RustがC言語互換のライブラリを生成する方法
+- **`rb-sys`**: RubyのC APIを直接呼び出す低レベルな方法と、その注意点
+- **`magnus`**: `rb-sys` の上に構築された、より安全でRustらしい高レベルラッパー
+- **Ruby GCとの連携**: FFIにおいてRubyのガベージコレクションを正しく扱う方法
+- **LexerKitでの実践**: `rb-sys` と `magnus` がLexerKitでどのように使い分けられているか
 
 ---
 
-## 8.1 FFIとは
+## 8.1 `rb-sys`: RubyのC APIを直接叩く
 
-FFI（Foreign Function Interface）は、異なるプログラミング言語間でコードを呼び出す仕組みです。
+`rb-sys` クレートは、Rubyの内部で使われているC APIをそのままRustから呼び出せるようにした低レベルなバインディングです。Rubyの挙動を完全に制御できる反面、Rustの安全保障の多くが失われます。
 
-```
-┌─────────┐     FFI      ┌─────────┐
-│  Ruby   │ ◄─────────► │  Rust   │
-└─────────┘              └─────────┘
-```
+### `VALUE` 型と型安全性
 
-Rustは C ABI（Application Binary Interface）と互換性があり、C言語として動作するライブラリを作れます。
-
-### cdylib
-
-```toml
-# Cargo.toml
-[lib]
-crate-type = ["cdylib"]  # 動的ライブラリとしてビルド
-```
-
-これにより `liblexer_kit_rust.dylib`（macOS）や `lexer_kit_rust.so`（Linux）が生成されます。
-
----
-
-## 8.2 rb-sys: 低レベルAPI
-
-`rb-sys` は Ruby の C API を直接呼び出すためのクレートです。
-
-### 基本概念
+Rubyのオブジェクトは、C APIではすべて `VALUE` という単一の型で表現されます。これは `void*` に近い概念で、実際のRubyのオブジェクト（整数、文字列、配列、ハッシュなど）を指すポインタです。
 
 ```rust
-use rb_sys;
-
-// VALUE: Rubyオブジェクトを表すポインタ
 // 64-bit環境では u64 と同じサイズ
-let value: rb_sys::VALUE;
+type VALUE = u64;
 
-// Rubyオブジェクトは全てVALUE型で表現
-// - 整数
-// - 文字列
-// - 配列
-// - オブジェクト
-// 全て同じ型なので、型安全性はない
+// RubyのC APIでは、すべてのオブジェクトがこのVALUE型で扱われる
+// 例えば、rb_sys::rb_str_new("hello") は VALUE を返す
+// rb_sys::rb_int2inum(42) も VALUE を返す
 ```
 
-### 基本操作
+RubyのC APIでは、どの `VALUE` がどのような種類のRubyオブジェクトを指しているのかは実行時までわかりません。そのため、`VALUE` を間違った種類のオブジェクトとして扱っても、コンパイラは何も警告してくれません。これは**型安全性が全くない**ことを意味します。
+
+### GC (ガベージコレクション) との連携
+
+Rubyのオブジェクトはガベージコレクタによって自動的にメモリが管理されます。Rust側で `VALUE` を直接操作する際に最も注意すべき点の一つが、このGCとの連携です。
+
+もしRust側で `VALUE` を長期的に保持した場合、RubyのGCはその `VALUE` がRust側でまだ使われていることを知らないため、**勝手にメモリを解放してしまう可能性**があります。これは**use-after-free**を引き起こし、プログラムをクラッシュさせます。
+
+**安全な運用のためには、Rust側で保持する `VALUE` は必ずRubyのGCに「まだ使われている」と認識させる必要があります。** 主な方法は以下の通りです。
+1.  **Rubyのオブジェクトにインスタンス変数として格納する**: 最も一般的な方法。親となるRubyオブジェクトがGCされるまで、子オブジェクトも保護されます。
+2.  **GCにマークを付ける**: Rust側で直接 `VALUE` を保持する構造体の場合、RubyのGCフックを使って「この `VALUE` はまだ生きている」とGCに伝える必要があります。`magnus`のような高レベルラッパーはこれを自動で行ってくれます。
+
+```rust
+// ❌ 危険な例: Rustの構造体が直接VALUEを保持すると、GCによって解放される可能性がある
+struct BadHolder {
+    value: rb_sys::VALUE,
+}
+
+// ✅ 安全な例: Rubyのオブジェクト(obj)にインスタンス変数として格納
+unsafe { // FFI操作はunsafeブロック内で実行される
+    let obj_self: rb_sys::VALUE = /* ... Rubyから渡されたselfなど ... */;
+    let input_value: rb_sys::VALUE = /* ... Rubyの文字列など ... */;
+
+    let ivar_id = rb_sys::rb_intern(c"@input".as_ptr()); // @inputというインスタンス変数IDを取得
+    rb_sys::rb_ivar_set(obj_self, ivar_id, input_value); // obj_selfにinput_valueを格納
+    // これで input_value は obj_self がGCされるまで保護される
+}
+```
+
+### `unsafe` な操作
+
+`rb-sys` を使うコードのほとんどは `unsafe` ブロックで囲む必要があります。これは、Rustコンパイラがこれらの操作の安全性を検証できないためです。生ポインタの操作、GCとの連携、型変換など、すべてプログラマが責任を持って安全性を保証しなければなりません。
 
 ```rust
 unsafe {
     // 整数の生成
     let num = rb_sys::rb_int2inum(42);
 
-    // 文字列の生成
+    // 文字列の生成 (Rustの文字列リテラルはC文字列に変換)
     let str = rb_sys::rb_str_new_cstr(c"hello".as_ptr());
 
-    // 配列の生成
+    // 配列の生成と追加
     let arr = rb_sys::rb_ary_new();
     rb_sys::rb_ary_push(arr, num);
 
-    // メソッド呼び出し
+    // Rubyオブジェクトのメソッド呼び出し
+    // obj: レシーバ、rb_intern: メソッド名（シンボル）、2: 引数の数、...: 引数
     let result = rb_sys::rb_funcall(obj, rb_sys::rb_intern(c"method_name".as_ptr()), 0);
-
-    // インスタンス変数の設定
-    let ivar_id = rb_sys::rb_intern(c"@value".as_ptr());
-    rb_sys::rb_ivar_set(obj, ivar_id, num);
-
-    // インスタンス変数の取得
-    let value = rb_sys::rb_ivar_get(obj, ivar_id);
 }
 ```
 
-### 注意点
-
-- **全て `unsafe`**: Rustコンパイラは安全性を保証できない
-- **型安全性なし**: 全て VALUE 型、間違った操作も実行時までわからない
-- **GCとの連携**: Rubyオブジェクトの寿命管理が必要
-
 ---
 
-## 8.3 magnus: 安全なラッパー
+## 8.2 `magnus`: Rustの安全性をRubyへ
 
-`magnus` は `rb-sys` を安全にラップした高レベルAPIです。
+`rb-sys` が低レベルなC APIバインディングだったのに対し、`magnus` は `rb-sys` の上に構築された高レベルなラッパーです。`magnus` を使うことで、Rustの型システムや借用チェッカの恩恵を受けながら、より安全でRustらしいコードでRubyの拡張を記述できます。
 
 ### 型安全なラッパー
+
+`magnus` は `VALUE` 型をRustの具体的な型（`RArray`, `RString` など）にマッピングし、自動的に型変換やGCとの連携を処理してくれます。これにより、Rustコンパイラが型チェックや借用チェックを行うことが可能になり、実行時エラーのリスクを大幅に減らせます。
 
 ```rust
 use magnus::{Ruby, RArray, RString, Error, IntoValue};
 
 fn create_array(ruby: &Ruby) -> Result<RArray, Error> {
-    // 型安全な配列操作
-    let arr = ruby.ary_new();
-    arr.push(42)?;                    // i32を自動変換
-    arr.push("hello")?;               // &strを自動変換
+    let arr = ruby.ary_new(); // 型安全な新しいRuby配列を作成
+    arr.push(42)?;            // i32 は自動的にRubyのFixnumへ変換
+    arr.push("hello")?;       // &str は自動的にRubyのStringへ変換
     Ok(arr)
 }
 ```
 
-### クラス定義
+### Rustの構造体をRubyクラスとして公開
+
+`#[magnus::wrap]` マクロを使うと、Rustの構造体を簡単にRubyのクラスとして公開できます。このマクロはGCとの連携（Rubyから参照されている間はRustの構造体が解放されないようにする）も自動的に処理してくれます。
 
 ```rust
 use magnus::{method, function, prelude::*};
 
-// Rustの構造体をRubyクラスとしてラップ
-#[magnus::wrap(class = "MyClass", free_immediately, size)]
+#[magnus::wrap(class = "MyClass")] // MyClassというRubyクラスとしてラップ
 struct MyClass {
     value: i32,
 }
 
 impl MyClass {
+    // Rubyから呼び出されるコンストラクタ（Rubyの `MyClass.new` に対応）
     fn new(value: i32) -> Self {
         Self { value }
     }
 
+    // Rubyのインスタンスメソッド `value` に対応
     fn get_value(&self) -> i32 {
         self.value
     }
 
+    // Rubyのインスタンスメソッド `value=` に対応
     fn set_value(&mut self, value: i32) {
         self.value = value;
     }
 }
 
-// Rubyに公開
+// Rubyの初期化時に呼ばれる関数 (gemの読み込み時に実行)
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let class = ruby.define_class("MyClass", ruby.class_object())?;
-    class.define_singleton_method("new", function!(MyClass::new, 1))?;
-    class.define_method("value", method!(MyClass::get_value, 0))?;
-    class.define_method("value=", method!(MyClass::set_value, 1))?;
+    class.define_singleton_method("new", function!(MyClass::new, 1))?; // クラスメソッドとして登録
+    class.define_method("value", method!(MyClass::get_value, 0))?;      // インスタンスメソッドとして登録
+    class.define_method("value=", method!(MyClass::set_value, 1))?;     // インスタンスメソッドとして登録
     Ok(())
 }
 ```
 
-### magnus vs rb-sys
+### `magnus` と `rb-sys` の比較
 
-| 観点 | magnus | rb-sys |
-|------|--------|--------|
-| 安全性 | 型安全、Rustの借用チェック | unsafe必須 |
-| パフォーマンス | 若干のオーバーヘッド | 最小限 |
-| 使いやすさ | Rustらしい書き方 | C APIそのまま |
-| 柔軟性 | 制限あり | 何でもできる |
+| 観点 | `magnus` | `rb-sys` |
+|---|---|---|
+| 安全性 | **高**（型安全、借用チェック） | **低**（unsafe必須、型安全性なし） |
+| パフォーマンス | **高**（最小限のオーバーヘッド） | **最高**（C API直接呼び出し） |
+| 使いやすさ | **高**（Rustらしい書き方） | **低**（C APIそのまま、C言語レベルの知識が必要） |
+| 柔軟性 | **中**（提供される機能の範囲内） | **最高**（Rubyのあらゆる内部機能にアクセス可能） |
 
-**LexerKitでの使い分け**:
-- `magnus`: RustHandle、RustNative（型安全性を重視）
-- `rb-sys`: LexStream（パフォーマンス重視）
+**結論**: ほとんどのケースでは `magnus` を使うべきです。`rb-sys` は、`magnus` が対応していない特殊なケースや、LexerKitのLexStreamのように「1フレームの実行にかかる時間を極限まで削りたい」といった非常にパフォーマンスがクリティカルな部分でのみ検討します。
 
 ---
 
-## 8.4 VALUE と GC
+## 8.3 LexerKitにおけるRuby-Rust連携の実践
 
-### VALUE とは
+LexerKitは、これまでに学んだ `magnus` と `rb-sys` を賢く使い分け、Rubyの使いやすさとRustのパフォーマンスを両立しています。
 
-Ruby の VALUE 型は、すべてのRubyオブジェクトを表す型です:
+### 全体のアーキテクチャ
 
-```rust
-// 64-bit環境でのVALUE
-type VALUE = u64;
-
-// VALUEの内部構造（概念的）
-// - 整数: 下位ビットがフラグ、上位ビットが値
-// - オブジェクト: ヒープへのポインタ
-// - nil, true, false: 特別な値
-```
-
-### GCとの連携
-
-Rubyオブジェクトは GC によって管理されます。Rust側で参照を保持する場合は注意が必要です:
-
-```rust
-// ❌ 危険: VALUEをRust側で長期保持
-struct BadHolder {
-    value: rb_sys::VALUE,  // GCされる可能性がある
-}
-
-// ✅ 安全: インスタンス変数に格納
-unsafe {
-    let ivar_id = rb_sys::rb_intern(c"@input".as_ptr());
-    rb_sys::rb_ivar_set(obj, ivar_id, input_value);
-    // inputはobjが生きている間GCされない
-}
-```
-
-### LexerKitのパターン
-
-```rust
-// fast_stream.rsより
-unsafe extern "C" fn lex_stream_init(
-    slf: rb_sys::VALUE,
-    _klass: rb_sys::VALUE,
-    program: rb_sys::VALUE,
-    input: rb_sys::VALUE,
-) -> rb_sys::VALUE {
-    // inputをインスタンス変数に格納 → GCから保護
-    rb_sys::rb_ivar_set(slf, IVAR_INPUT, input);
-
-    // inputからバイト列を取得
-    let ptr = rb_sys::rb_string_value_ptr(&input as *const _ as *mut _);
-    let len = rb_sys::RSTRING_LEN(input) as usize;
-
-    // バイト列へのポインタを保持
-    // inputがGCされない限り有効
-    // ...
-
-    slf
-}
-```
-
----
-
-## 8.5 LexerKitの Ruby-Rust 連携
-
-### アーキテクチャ
+LexerKitのRuby-Rust連携は以下の図のように機能します。
 
 ```
 Ruby側                          Rust側
 ──────                          ──────
-CompiledProgram ───────────► RustHandle
+CompiledProgram ───────────► RustHandle  (magnus)
       │                            │
       │ load_rust_native()         │
       └────────────────────────────┘
 
       │ stream(input)
       ▼
-    Runner ◄─────────────────► LexStream
+    Runner ◄─────────────────► LexStream (rb-sys)
       │                            │
       │ eof?, advance, etc.        │
       └────────────────────────────┘
 ```
 
-### RustHandle: データの保持
+### `RustHandle`: `magnus` による安全なデータ保持
+
+`CompiledProgram` のような、複雑だが頻繁に低レベル操作をしないデータ構造は `magnus` の `#[magnus::wrap]` を使ってRuby側に公開されています。これにより、Rustの構造体がRubyのGCによって誤って解放されないように安全に保持され、Rubyのコードからは通常のRubyオブジェクトのように扱えます。
 
 ```rust
 // lib.rsより
@@ -262,55 +206,60 @@ impl RustHandle {
 }
 ```
 
-### LexStream: 高速トークナイズ
+### `LexStream`: `rb-sys` による超高速トークナイズ
+
+一方、字句解析のコアロジックである `LexStream` は、1バイトずつ入力を読み込み、状態を遷移させるという極めてパフォーマンスがクリティカルな部分です。このため、`magnus` のオーバーヘッドを避け、`rb-sys` を直接使ってRubyのC APIを叩いています。
+
+`LexStream` はRubyの `String` オブジェクトへのポインタを直接保持し、そのバイト列を処理します。これは、`rb-sys` を使う上で最も注意すべきGCとの連携を慎重に管理している例でもあります。
 
 ```rust
 // fast_stream.rsより（rb-sys使用）
+// RubyのC APIの規約に従い、`unsafe extern "C"` で定義
 unsafe extern "C" fn lex_stream_advance(slf: rb_sys::VALUE) -> rb_sys::VALUE {
+    // Rust側で保持しているLexStreamのデータ構造へのポインタを取得
     let data = get_stream_data(slf);
 
     if (*data).done {
-        return rb_sys::Qnil as rb_sys::VALUE;
+        return rb_sys::Qnil as rb_sys::VALUE; // Rubyのnilを返す
     }
 
     // トークンバッファから次のトークンを取得
-    // Ruby境界をまたがない高速な操作
+    // Ruby境界をまたがないため、GCの心配が少なく、高速に処理可能
     (*data).current_index += 1;
 
     if (*data).current_index >= (*data).token_count {
         (*data).done = true;
     }
 
-    rb_sys::Qtrue as rb_sys::VALUE
+    rb_sys::Qtrue as rb_sys::VALUE // Rubyのtrueを返す
 }
 ```
 
 ---
 
-## 8.6 この章のまとめ
+## 8.4 この章のまとめ
 
-✅ **FFI**
+✅ **FFIの基礎**
 - Rustは C ABI 互換のライブラリを生成できる
 - `cdylib` で動的ライブラリをビルド
 
-✅ **rb-sys**
+✅ **`rb-sys`**
 - Ruby C API の低レベルバインディング
 - 全て `unsafe`、型安全性なし
-- 最大のパフォーマンス
+- 最大のパフォーマンスと柔軟性
 
-✅ **magnus**
+✅ **`magnus`**
 - 安全な高レベルラッパー
 - 型安全、借用チェック適用
 - Rustらしい書き方
 
-✅ **GC連携**
-- VALUE を長期保持しない
-- インスタンス変数に格納してGCから保護
-- 参照の寿命に注意
+✅ **Ruby GCとの連携**
+- `VALUE` をRust側で長期保持する際はGC保護が必須
+- インスタンス変数への格納やGCマークで対応
 
 ---
 
-## 確認問題
+## 8.5 確認問題
 
 1. `rb-sys` と `magnus` の主な違いは何ですか？
 
@@ -327,15 +276,12 @@ unsafe extern "C" fn lex_stream_advance(slf: rb_sys::VALUE) -> rb_sys::VALUE {
 <summary>回答を見る</summary>
 
 1.
-   - **rb-sys**: Ruby C API の生のバインディング。unsafe必須、型安全性なし、最高のパフォーマンス
-   - **magnus**: rb-sys の安全なラッパー。型安全、Rustの借用チェック適用、若干のオーバーヘッド
+   - **`rb-sys`**: Ruby C API の生のバインディング。`unsafe` 必須、型安全性なし、最高のパフォーマンスと柔軟性。
+   - **`magnus`**: `rb-sys` の安全なラッパー。型安全、Rustの借用チェック適用、若干のオーバーヘッドがあるがRustらしい書き方。
 
-2. **GCされる可能性がある**。Rust側で VALUE を保持しても、RubyのGCは知らないので回収されることがあります。安全に保持するには、インスタンス変数に格納するか、GCでマークする必要があります。
+2. **GCされる可能性がある**。Rust側で `VALUE` を直接保持しても、RubyのGCはその `VALUE` がRust側でまだ使われていることを知らないため、回収されメモリが解放されてしまうことがあります。
 
-3. **LexStream（fast_stream.rs）**で使用しています。理由は:
-   - トークナイズは非常に頻繁に呼び出される
-   - magnus のラッパーのオーバーヘッドを避けたい
-   - 直接 rb-sys を使うことで最大のパフォーマンスを得る
+3. **`LexStream` (fast_stream.rs)** で使われています。理由は、トークナイズ処理が非常に頻繁に呼び出されるため、`magnus` のオーバーヘッドを避け、最大限のパフォーマンスを得るためです。
 
 </details>
 
