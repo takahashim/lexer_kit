@@ -27,8 +27,9 @@ LexerKitはRubyの字句解析ライブラリですが、その中核部分が�
 Rubyのオブジェクトは、C APIではすべて `VALUE` という単一の型で表現されます。これは `void*` に近い概念で、実際のRubyのオブジェクト（整数、文字列、配列、ハッシュなど）を指すポインタです。
 
 ```rust
-// 64-bit環境では u64 と同じサイズ
-type VALUE = u64;
+// rb_sys::VALUE は usize 相当（プラットフォーム依存）
+// 64-bit環境では 8バイト、32-bit環境では 4バイト
+// rb_sys クレートで定義されている
 
 // RubyのC APIでは、すべてのオブジェクトがこのVALUE型で扱われる
 // 例えば、rb_sys::rb_str_new("hello") は VALUE を返す

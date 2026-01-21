@@ -103,19 +103,23 @@ pub struct VmState<'a> {
 
     // ------ 可変な状態（VmStateが所有） ------
     // これらは `VmState` 自身が所有し、内部で値を変更できる
-    pub pos: usize,           // 現在の入力位置
-    pub mark: usize,          // 現在のトークンの開始位置
-    pub ip: u32,              // 命令ポインタ (次に実行する命令のインデックス)
-    pub failed: bool,         // 直前のマッチが失敗したかどうかのフラグ
+    pub pos: usize,              // 現在の入力位置
+    pub mark: usize,             // 現在のトークンの開始位置
+    pub ip: u32,                 // 命令ポインタ (次に実行する命令のインデックス)
+    pub failed: bool,            // 直前のマッチが失敗したかどうかのフラグ
     pub last_match_len: usize,   // 最後にマッチした長さ
     pub last_match_order: u16,   // 最後にマッチしたパターンの優先順位
+    pub last_match_ip: u32,      // 最後にマッチしたときの命令ポインタ
     pub best_match_len: usize,   // 最良マッチの長さ（最長一致判定用）
     pub best_match_order: u16,   // 最良マッチの優先順位
+    pub best_match_ip: u32,      // 最良マッチの命令ポインタ
     pub mode: u16,               // 現在のモード
     pub mode_stack: [u16; MAX_MODE_STACK], // モードスタック（固定サイズ配列）
     pub mode_sp: u8,             // モードスタックのスタックポインタ
     pub pending_token_id: u16,   // 保留中のトークンID
     pub has_pending_token: bool, // 保留中のトークンがあるか
+    pub last_emit_pos: usize,    // 最後にトークンを発行した位置
+    pub zero_progress_count: u16, // ゼロ進行回数（無限ループ検出用）
     pub error: Option<&'static str>, // 発生したエラーメッセージ（あれば）
 }
 ```
@@ -138,23 +142,34 @@ pub struct VmState<'a> {
 impl<'a> VmState<'a> {
     // `prog` と `bytes` は借用として受け取る
     pub fn new(prog: &'a CompiledProgram, bytes: &'a [u8]) -> Self {
+        // default_mode_offset が命令リストの範囲内か境界チェック
+        let ip = if (prog.default_mode_offset as usize) < prog.instructions.len() {
+            prog.default_mode_offset
+        } else {
+            0  // 範囲外なら0にフォールバック
+        };
+
         Self {
             // フィールド初期化のショートハンド (引数名とフィールド名が同じ場合)
             prog,  // prog: prog と同じ意味
             bytes, // bytes: bytes と同じ意味
             pos: 0,
             mark: 0,
-            ip: prog.default_mode_offset,
+            ip,
             failed: false,
             last_match_len: 0,
             last_match_order: 0xFFFF,  // 無効値で初期化
+            last_match_ip: 0,
             best_match_len: 0,
             best_match_order: 0xFFFF,
+            best_match_ip: 0,
             mode: 0,
             mode_stack: [0; MAX_MODE_STACK],  // 固定サイズ配列をゼロで初期化
             mode_sp: 0,
             pending_token_id: 0,
             has_pending_token: false,
+            last_emit_pos: 0,
+            zero_progress_count: 0,
             error: None,
         }
     }
@@ -280,10 +295,12 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
         }
         OP_DFA_RUN => {
             let dfa_idx = arg as usize;
-            // DFAインデックスが範囲外であればエラー（VM停止）
+            // DFAインデックスが範囲外の場合はマッチ失敗として扱い、処理を継続
             if dfa_idx >= vm.prog.dfa_tables.len() {
-                vm.error = Some("Invalid DFA index");
-                return (VmResult::Halt, None);
+                vm.failed = true;
+                vm.last_match_len = 0;
+                vm.ip += 1;
+                return (VmResult::Continue, None);
             }
 
             let dfa = &vm.prog.dfa_tables[dfa_idx]; // 該当DFAテーブルを取得
@@ -297,14 +314,24 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
                 vm.failed = false;            // マッチ成功フラグ
             } else {
                 vm.failed = true;             // マッチ失敗フラグ
+                vm.last_match_len = 0;
             }
             vm.ip += 1;
             (VmResult::Continue, None)
         }
         OP_EMIT => {
-            let token_id = arg as u16;    // 発行するトークンID
-            let start = vm.mark;          // トークンの開始位置
-            let length = vm.pos - vm.mark; // トークンの長さ
+            // pending_token_idがあればそれを優先（キーワード検索等で設定される）
+            let token_id = if vm.has_pending_token {
+                let id = vm.pending_token_id;
+                vm.has_pending_token = false;
+                id
+            } else {
+                arg as u16  // なければ引数のトークンIDを使用
+            };
+
+            let start = vm.mark;               // トークンの開始位置
+            let length = vm.pos - vm.mark;     // トークンの長さ
+            vm.mark = vm.pos;                  // マークを現在位置に更新
 
             vm.ip += 1;
             // `VmResult::Emit` と、発行するトークンの詳細 (`EmitResult`) を返す
