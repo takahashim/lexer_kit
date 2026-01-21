@@ -208,30 +208,36 @@ impl RustHandle {
 
 ### `LexStream`: `rb-sys` による超高速トークナイズ
 
-一方、字句解析のコアロジックである `LexStream` は、1バイトずつ入力を読み込み、状態を遷移させるという極めてパフォーマンスがクリティカルな部分です。このため、`magnus` のオーバーヘッドを避け、`rb-sys` を直接使ってRubyのC APIを叩いています。
+一方、字句解析のコアロジックである `LexStream` は、トークンの読み出しを極めて高速に行う必要がある部分です。このため、`magnus` のオーバーヘッドを避け、`rb-sys` を直接使ってRubyのC APIを叩いています。
 
-`LexStream` はRubyの `String` オブジェクトへのポインタを直接保持し、そのバイト列を処理します。これは、`rb-sys` を使う上で最も注意すべきGCとの連携を慎重に管理している例でもあります。
+`LexStream` は `FastTokenBuffer` を内部に保持し、事前に一括収集されたトークンデータを効率的にRuby側へ提供します。入力文字列はRubyのインスタンス変数に格納することでGCから保護されています。
 
 ```rust
 // fast_stream.rsより（rb-sys使用）
+
+// LexStream は FastTokenBuffer をラップしたシンプルな構造
+pub struct LexStream {
+    buffer: FastTokenBuffer,
+}
+
 // RubyのC APIの規約に従い、`unsafe extern "C"` で定義
-unsafe extern "C" fn lex_stream_advance(slf: rb_sys::VALUE) -> rb_sys::VALUE {
-    // Rust側で保持しているLexStreamのデータ構造へのポインタを取得
-    let data = get_stream_data(slf);
+// advance メソッド: 次のトークンに進む
+unsafe extern "C" fn lex_stream_advance(slf: VALUE) -> VALUE {
+    // TypedData から LexStream へのポインタを取得
+    let stream = get_stream(slf);
+    // バッファのインデックスを進める（内部で境界チェック済み）
+    (*stream).buffer.advance();
+    slf  // メソッドチェーン用に self を返す
+}
 
-    if (*data).done {
-        return rb_sys::Qnil as rb_sys::VALUE; // Rubyのnilを返す
+// eof? メソッド: 終端に達したかどうか
+unsafe extern "C" fn lex_stream_eof(slf: VALUE) -> VALUE {
+    let stream = get_stream(slf);
+    if (*stream).buffer.eof() {
+        Qtrue as VALUE
+    } else {
+        Qfalse as VALUE
     }
-
-    // トークンバッファから次のトークンを取得
-    // Ruby境界をまたがないため、GCの心配が少なく、高速に処理可能
-    (*data).current_index += 1;
-
-    if (*data).current_index >= (*data).token_count {
-        (*data).done = true;
-    }
-
-    rb_sys::Qtrue as rb_sys::VALUE // Rubyのtrueを返す
 }
 ```
 

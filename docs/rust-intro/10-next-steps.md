@@ -165,21 +165,27 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
         // VM自体が所有し、実行中に変化する状態（第9章参照）
 
-        pub pos: usize,           // 現在の入力位置
+        pub pos: usize,              // 現在の入力位置
 
-        pub mark: usize,          // 現在のトークンの開始位置
+        pub mark: usize,             // 現在のトークンの開始位置
 
-        pub ip: u32,              // 命令ポインタ (次に実行する命令のインデックス)
+        pub ip: u32,                 // 命令ポインタ
 
-        pub failed: bool,         // 直前のマッチが失敗したかどうかのフラグ
+        pub failed: bool,            // 直前のマッチが失敗したかどうか
 
-        // ... 他にも、マッチ長、トークンID、モードスタックなど
+        pub last_match_len: usize,   // 最後にマッチした長さ
+
+        pub mode: u16,               // 現在のモード
+
+        pub mode_stack: [u16; MAX_MODE_STACK], // モードスタック（固定サイズ配列）
+
+        // ... 他にも best_match_*, pending_token_id など
 
     }
 
     ```
 
-    → `VmState` がライフタイムパラメータ `'a` を持ち、`CompiledProgram` と `bytes` を**不変参照として借用**している点が重要です。これにより、VMはこれらのデータ自身を所有せず、安全かつ効率的にアクセスできます。VMが所有する他のフィールドは、実行中に頻繁に更新される**可変な状態**です。
+    → `VmState` がライフタイムパラメータ `'a` を持ち、`CompiledProgram` と `bytes` を**不変参照として借用**している点が重要です。これにより、VMはこれらのデータ自身を所有せず、安全かつ効率的にアクセスできます。VMが所有する他のフィールドは、実行中に頻繁に更新される**可変な状態**です。なお、`mode_stack` は `Vec` ではなく固定サイズ配列で、スタックオーバーフローを防ぎつつヒープ割り当てを避けています。
 
 
 
@@ -215,19 +221,21 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
         pub dfa_tables: Vec<DfaTable>,      // DFA（決定性有限オートマトン）のテーブル群
 
-        pub tries: Vec<TrieTable>,          // トライ木（キーワード検索など）のテーブル群
+        pub jump_tables: Vec<JumpTable>,    // ジャンプテーブル（256エントリの高速ルックアップ）
+
+        pub keyword_tables: Vec<KeywordTable>, // キーワードテーブル（予約語検索用）
+
+        pub constant_pool: ConstantPool,    // 定数プール（リテラル文字列など）
 
         pub modes: Vec<Mode>,               // 字句解析モードの定義
 
-        pub token_names: Vec<String>,       // トークンIDから名前へのマッピング
-
-        // ... 他にも様々な設定データ
+        pub default_mode_offset: u32,       // デフォルトモードの開始位置
 
     }
 
     ```
 
-    → `CompiledProgram` は字句解析VMが実行するために必要なすべての「静的な」データを所有しています（`Vec` など、自身がデータを所有する型で構成されています）。`VmState` から参照される `prog` はこの `CompiledProgram` を指します。
+    → `CompiledProgram` は字句解析VMが実行するために必要なすべての「静的な」データを所有しています（`Vec` など、自身がデータを所有する型で構成されています）。`VmState` から参照される `prog` はこの `CompiledProgram` を指します。なお、トークン名（`token_names`）はRuby側で管理されており、Rust側には含まれません。
 
 ---
 
@@ -409,19 +417,21 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 
 
-        if let Some(m) = dfa.run(bytes) { // DFAを実行し、マッチ結果があれば
+        // DFAを実行し、マッチ結果があれば処理
 
-            vm.pos += m.length;       // 入力位置をマッチした長さだけ進める
+        // 注意: DfaMatch は length のみを含み、token_id は含まない
+
+        if let Some(m) = dfa.run(bytes) {
+
+            vm.pos += m.length;           // 入力位置をマッチした長さだけ進める
 
             vm.last_match_len = m.length; // マッチした長さをVMに記録
 
-            vm.last_token_id = m.token_id; // マッチしたトークンIDをVMに記録
-
-            vm.failed = false;        // マッチ成功フラグをセット
+            vm.failed = false;            // マッチ成功フラグをセット
 
         } else {
 
-            vm.failed = true;         // マッチ失敗フラグをセット
+            vm.failed = true;             // マッチ失敗フラグをセット
 
         }
 
@@ -433,7 +443,7 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
     ```
 
-    → 字句解析の最も重要な処理の一つで、`dfa.run()` が第9章で解説したバイト列処理パターンを用いてDFAを実行します。結果に応じて `vm.pos` や `vm.failed` といったVMの状態が更新されます。
+    → 字句解析の最も重要な処理の一つで、`dfa.run()` が第9章で解説したバイト列処理パターンを用いてDFAを実行します。結果に応じて `vm.pos` や `vm.failed` といったVMの状態が更新されます。トークンIDはDFAの結果には含まれず、`OP_EMIT` オペコードの引数として別途指定されます。
 
 
 
@@ -559,25 +569,35 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 2.  **トークンバッファの構造**:
 
-    `LexStreamData` 構造体は、字句解析されたトークンをRust側で効率的に管理するために使われます。
+    `LexStream` と `FastTokenBuffer` 構造体は、字句解析されたトークンをRust側で効率的に管理するために使われます。
 
     ```rust
 
-    struct LexStreamData {
+    // LexStream はミニマルな構造で、FastTokenBuffer をラップしている
 
-        buffer: FastTokenBuffer,    // 字句解析されたトークンデータ本体
+    pub struct LexStream {
 
-        current_index: usize,       // Ruby側から読み出された現在のトークン位置
+        buffer: FastTokenBuffer,
 
-        token_count: usize,         // バッファ内のトークンの総数
+    }
 
-        done: bool,                 // すべてのトークンが読み出されたかを示すフラグ
+
+
+    // FastTokenBuffer はフラット配列でトークンデータを管理
+
+    pub(crate) struct FastTokenBuffer {
+
+        data: Vec<i32>,  // [token_id, start, len] × count の平坦な配列
+
+        count: usize,    // トークンの総数
+
+        index: usize,    // 現在の読み出し位置
 
     }
 
     ```
 
-    → 字句解析で得られたトークンは、Rubyに一つずつ渡すのではなく、一度このバッファに格納されます。これにより、RubyとRustの間で頻繁にコンテキストスイッチが発生するのを防ぎ、パフォーマンスを最適化しています（第8章参照）。
+    → 字句解析で得られたトークンは、Rubyに一つずつ渡すのではなく、一度この `FastTokenBuffer` に格納されます。トークンデータは `[token_id, start, len]` の3要素を1トークンとする平坦な配列として保持され、メモリアクセスの局所性を高めています。これにより、RubyとRustの間で頻繁にコンテキストスイッチが発生するのを防ぎ、パフォーマンスを最適化しています（第8章参照）。
 
 ---
 

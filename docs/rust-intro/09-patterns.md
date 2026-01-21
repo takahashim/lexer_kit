@@ -107,10 +107,15 @@ pub struct VmState<'a> {
     pub mark: usize,          // 現在のトークンの開始位置
     pub ip: u32,              // 命令ポインタ (次に実行する命令のインデックス)
     pub failed: bool,         // 直前のマッチが失敗したかどうかのフラグ
-    pub last_match_len: usize, // 最後にマッチしたトークンの長さ
-    pub last_token_id: u16,    // 最後にマッチしたトークンのID
-    pub mode_stack: Vec<u32>, // 複数の字句解析モードを切り替えるためのスタック
-    pub current_mode_offset: u32, // 現在のモードの命令オフセット
+    pub last_match_len: usize,   // 最後にマッチした長さ
+    pub last_match_order: u16,   // 最後にマッチしたパターンの優先順位
+    pub best_match_len: usize,   // 最良マッチの長さ（最長一致判定用）
+    pub best_match_order: u16,   // 最良マッチの優先順位
+    pub mode: u16,               // 現在のモード
+    pub mode_stack: [u16; MAX_MODE_STACK], // モードスタック（固定サイズ配列）
+    pub mode_sp: u8,             // モードスタックのスタックポインタ
+    pub pending_token_id: u16,   // 保留中のトークンID
+    pub has_pending_token: bool, // 保留中のトークンがあるか
     pub error: Option<&'static str>, // 発生したエラーメッセージ（あれば）
 }
 ```
@@ -142,9 +147,14 @@ impl<'a> VmState<'a> {
             ip: prog.default_mode_offset,
             failed: false,
             last_match_len: 0,
-            last_token_id: 0,
-            mode_stack: Vec::new(),
-            current_mode_offset: prog.default_mode_offset,
+            last_match_order: 0xFFFF,  // 無効値で初期化
+            best_match_len: 0,
+            best_match_order: 0xFFFF,
+            mode: 0,
+            mode_stack: [0; MAX_MODE_STACK],  // 固定サイズ配列をゼロで初期化
+            mode_sp: 0,
+            pending_token_id: 0,
+            has_pending_token: false,
             error: None,
         }
     }
@@ -187,18 +197,22 @@ impl<'a> VmState<'a> {
 
 ### DFA実行におけるバイト処理
 
-DFA (決定性有限オートマトン) による字句解析の核となる部分です。入力バイト列をイテレートし、状態を遷移させながらトークンを識別します。
+DFA (決定性有限オートマトン) による字句解析の核となる部分です。入力バイト列をイテレートし、状態を遷移させながらパターンをマッチさせます。
 
 ```rust
 // dfa.rsより
-pub fn run(&self, bytes: &[u8]) -> Option<DfaMatch> {
-    let mut state = 1u16;  // 開始状態 (DFAの状態は通常1から始まる)
-    let mut last_match: Option<(usize, u16)> = None; // 最長マッチを記録
+// DfaMatch はマッチした長さのみを保持（トークンIDはVM側で管理）
+pub struct DfaMatch {
+    pub length: usize,
+}
 
-    // 開始状態が受理状態（トークンを発行できる状態）かチェック
-    let initial_token = self.accept_tokens[1];
-    if initial_token != 0xFFFF { // 0xFFFFは無効なトークンIDを示す慣習
-        last_match = Some((0, initial_token));
+pub fn run(&self, bytes: &[u8]) -> Option<DfaMatch> {
+    let mut state = 1u16;  // 開始状態 (DFAの状態は通常1から始まる、0はデッド状態)
+    let mut last_accept: Option<DfaMatch> = None; // 最長マッチを記録
+
+    // 開始状態が受理状態（マッチ完了状態）かチェック（ゼロ長マッチ用）
+    if self.accept_tokens[state as usize] != 0xFFFF {
+        last_accept = Some(DfaMatch { length: 0 });
     }
 
     // バイト列をインデックス付きでイテレート
@@ -219,15 +233,13 @@ pub fn run(&self, bytes: &[u8]) -> Option<DfaMatch> {
             break;
         }
 
-        // 現在の状態が受理状態なら、その時点でのマッチを記録
-        let token = self.accept_tokens[state as usize];
-        if token != 0xFFFF {
-            last_match = Some((i + 1, token)); // i+1 はマッチした文字の長さ
+        // 現在の状態が受理状態なら、その時点でのマッチ長を記録
+        if self.accept_tokens[state as usize] != 0xFFFF {
+            last_accept = Some(DfaMatch { length: i + 1 }); // i+1 はマッチした文字の長さ
         }
     }
 
-    // 最長マッチが見つかっていれば `DfaMatch` に変換して返す
-    last_match.map(|(length, token_id)| DfaMatch { length, token_id })
+    last_accept // 最長マッチが見つかっていれば返す
 }
 ```
 
@@ -240,7 +252,8 @@ pub fn run(&self, bytes: &[u8]) -> Option<DfaMatch> {
     - `byte` は `u8` 型なので、その値は `0` から `255` の範囲に収まることが保証されています。
     - `byte_class` 配列のサイズが `256` （`0` から `255` までのインデックス）であるため、`byte as usize` は常に有効なインデックスとなり、**境界チェックは不要とコンパイラが判断**できます。これにより、高速なアクセスが可能です（第7章参照）。
 3.  **`Option` による最長マッチの管理**:
-    - `last_match: Option<(usize, u16)>` を使うことで、DFAが入力の途中で受理状態を通過した場合にその情報を保持しつつ、最終的な最長マッチを効率的に選択しています。`None` で初期化することで、マッチしないケースも安全に表現できます（第5章参照）。
+    - `last_accept: Option<DfaMatch>` を使うことで、DFAが入力の途中で受理状態を通過した場合にその情報を保持しつつ、最終的な最長マッチを効率的に選択しています。`None` で初期化することで、マッチしないケースも安全に表現できます（第5章参照）。
+    - **注意**: `DfaMatch` はマッチした長さのみを返し、トークンIDは含みません。トークンIDはVM側で別途管理されます。
 4.  **コピーなしのバイトスライス**:
     - `run` 関数は `bytes: &[u8]` を引数に取ります。これは入力バイト列への参照であり、関数呼び出し時に**データのコピーは一切発生しません**。これにより、LexerKitの性能が向上します（第4章参照）。
 
@@ -277,13 +290,13 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
             let bytes = vm.remaining_bytes();      // 残りの入力バイト列を取得
 
             // DFAを実行し、マッチ結果があれば`m`に格納
+            // 注意: DfaMatch は length のみを含み、token_id は含まない
             if let Some(m) = dfa.run(bytes) {
-                vm.pos += m.length;       // 入力位置をマッチした長さだけ進める
+                vm.pos += m.length;           // 入力位置をマッチした長さだけ進める
                 vm.last_match_len = m.length; // 最後にマッチした長さを記録
-                vm.last_token_id = m.token_id; // 最後にマッチしたトークンIDを記録
-                vm.failed = false;        // マッチ成功フラグ
+                vm.failed = false;            // マッチ成功フラグ
             } else {
-                vm.failed = true;         // マッチ失敗フラグ
+                vm.failed = true;             // マッチ失敗フラグ
             }
             vm.ip += 1;
             (VmResult::Continue, None)

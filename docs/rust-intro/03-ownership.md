@@ -254,10 +254,11 @@ fn longest<'a>(x: &'a str, y: &'a str) -> &'a str {
 
 ```rust
 pub struct VmState<'a> {
-    pub prog: &'a CompiledProgram,  // プログラムへの参照
-    pub bytes: &'a [u8],            // 入力バイト列への参照
-    pub pos: usize,                 // 現在位置（所有）
-    // ...
+    pub prog: &'a CompiledProgram,  // コンパイル済みプログラムへの参照
+    pub bytes: &'a [u8],            // 字句解析対象の入力バイト列への参照
+    pub pos: usize,                 // 現在の入力位置 (VMが所有)
+    pub ip: u32,                    // 命令ポインタ (VMが所有)
+    // ... 他にもVMの状態を管理するフィールドが多数存在 (例えばモードスタックやマッチ情報など)
 }
 ```
 
