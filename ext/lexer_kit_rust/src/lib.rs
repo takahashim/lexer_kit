@@ -1,7 +1,6 @@
 //! LexerKit Rust Extension
 //!
 //! High-performance VM for executing compiled lexer programs.
-//! This is a Rust reimplementation of the C extension for benchmarking purposes.
 
 mod deserializer;
 #[cfg(not(test))]
