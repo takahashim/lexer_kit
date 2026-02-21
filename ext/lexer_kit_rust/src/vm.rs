@@ -6,7 +6,7 @@ use crate::opcodes::{self, OP_HALT};
 use crate::types::{CompiledProgram, EmitResult, VmResult, VmState, MAX_STEPS_PER_TOKEN};
 
 /// Reserved token IDs (must match lib/lexer_kit.rb)
-/// - 0:   Reserved (unused/future EOF marker)
+/// - 0:   Internal sentinel (never emitted)
 /// - 1:   INVALID (error token)
 /// - 2-7: Reserved for future use
 /// - 8+:  User-defined tokens

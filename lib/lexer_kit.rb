@@ -24,7 +24,7 @@ end
 
 module LexerKit
   # Reserved token IDs
-  # 0:   Reserved (unused/future EOF marker)
+  # 0:   Internal sentinel (never emitted)
   # 1:   INVALID (error token)
   # 2-7: Reserved for future use
   # 8+:  User-defined tokens
@@ -32,7 +32,7 @@ module LexerKit
   # Note: The VM only emits tokens with valid IDs:
   # - INVALID_TOKEN_ID (1) for error tokens
   # - User tokens (>= FIRST_USER_TOKEN_ID)
-  # Tokens with reserved IDs (0, 2-7) or zero length are filtered out.
+  # Tokens with sentinel/reserved IDs (0, 2-7) or zero length are filtered out.
   RESERVED_TOKEN_ID = 0
   INVALID_TOKEN_ID = 1
   FIRST_USER_TOKEN_ID = 8

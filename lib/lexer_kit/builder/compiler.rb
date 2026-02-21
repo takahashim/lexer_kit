@@ -63,7 +63,7 @@ module LexerKit
 
       def assign_token_ids
         # Reserved token IDs (0-7)
-        # 0: Reserved (unused)
+        # 0: Internal sentinel (never emitted)
         # 1: :INVALID
         # 2-7: Reserved for future use
         @token_names = [
@@ -74,10 +74,10 @@ module LexerKit
           :__RESERVED_4__,  # 4: reserved
           :__RESERVED_5__,  # 5: reserved
           :__RESERVED_6__,  # 6: reserved
-          :__RESERVED_7__,  # 7: reserved
+          :__RESERVED_7__ # 7: reserved
         ]
         @token_ids = {
-          INVALID: LexerKit::INVALID_TOKEN_ID,
+          INVALID: LexerKit::INVALID_TOKEN_ID
         }
 
         # User-defined tokens start from FIRST_USER_TOKEN_ID (8)

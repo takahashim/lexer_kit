@@ -34,7 +34,7 @@ Token IDs are 16-bit unsigned integers with the following reservation:
 
 | ID Range | Name | Description |
 |----------|------|-------------|
-| 0 | RESERVED | Reserved (unused/future EOF marker) |
+| 0 | RESERVED | Internal sentinel (never emitted) |
 | 1 | INVALID | Error token (unmatched input) |
 | 2-7 | RESERVED | Reserved for future use |
 | 8+ | User tokens | User-defined tokens |
@@ -43,7 +43,7 @@ The VM only emits tokens with valid IDs:
 - `INVALID_TOKEN_ID` (1) for error tokens
 - User tokens (>= 8)
 
-Tokens with reserved IDs (0, 2-7) or zero length are filtered out by the runtime.
+Tokens with sentinel/reserved IDs (0, 2-7) or zero length are filtered out by the runtime.
 
 ---
 
