@@ -431,11 +431,10 @@ mod tests {
 
         // Instructions:
         // 0: MARK
-        // 1: DFA_RUN 0
-        // 2: JUMP_IF_FAIL 5
-        // 3: EMIT 1
-        // 4: JUMP 0
-        // 5: HALT
+        // 1: DFA_RUN_IF_MATCH (dfa=0, fail->4)
+        // 2: EMIT 1
+        // 3: JUMP 0
+        // 4: HALT
         prog.instructions = vec![
             Instruction {
                 opcode: OP_MARK,
@@ -444,16 +443,10 @@ mod tests {
                 arg_lo: 0,
             },
             Instruction {
-                opcode: OP_DFA_RUN,
+                opcode: OP_DFA_RUN_IF_MATCH,
                 arg_hi: 0,
                 arg_mid: 0,
-                arg_lo: 0,
-            },
-            Instruction {
-                opcode: OP_JUMP_IF_FAIL,
-                arg_hi: 0,
-                arg_mid: 0,
-                arg_lo: 5,
+                arg_lo: 4,
             },
             Instruction {
                 opcode: OP_EMIT,

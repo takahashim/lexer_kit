@@ -152,15 +152,9 @@ token :COMMENT,    /#[^\n]*/, skip: true
 token :DQUOTE, '"', push: :string_mode
 ```
 
-### error - Error Token (Deprecated)
+### Error Token
 
-`error` DSL is deprecated. LexerKit always uses `:INVALID` as the fallback token.
-
-```ruby
-# Deprecated: warning is shown, argument is ignored
-error :UNMATCHED_CHAR
-```
-
+LexerKit always uses `:INVALID` as the fallback token.
 Unmatched input is recovered one byte at a time as `:INVALID`.
 
 ### keyword - Keyword Definition

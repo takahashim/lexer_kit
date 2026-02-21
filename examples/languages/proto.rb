@@ -61,5 +61,5 @@ LexerKit.build do
   token :DOT,      "."
   token :SLASH,    "/"
 
-  error :INVALID
+  # Error handling is automatic (:INVALID)
 end

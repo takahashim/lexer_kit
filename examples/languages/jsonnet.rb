@@ -94,5 +94,5 @@ LexerKit.build do
   token :LESS_THAN,   "<"
   token :GREATER_THAN, ">"
 
-  error :INVALID
+  # Error handling is automatic (:INVALID)
 end

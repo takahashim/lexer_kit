@@ -36,6 +36,5 @@ LexerKit.build do
   # Whitespace: skip and ignore
   token :WHITESPACE, /[ \t\r\n]+/, skip: true
 
-  # Error: characters that don't match any pattern
-  error :INVALID
+  # Error handling is automatic (:INVALID)
 end

@@ -29,7 +29,6 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
 | `SWITCH_BYTE` | `0x20` | table_id | Branch on current byte |
 | `JUMP` | `0x21` | offset | Unconditional jump |
-| `JUMP_IF_FAIL` | `0x23` | offset | Jump if failed |
 | `JUMP_IF_EOF` | `0x24` | offset | Jump at EOF |
 | `PUSH_MODE` | `0x30` | mode_id | Push mode and jump |
 | `POP_MODE` | `0x31` | - | Pop mode and jump |
@@ -40,11 +39,7 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | Emit and jump |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | Keyword table lookup |
 | `LITERAL_TRIE_RUN` | `0x46` | const_id | Run literal trie |
-| `SET_MATCH_ORDER` | `0x47` | order | Set last match order (obsolete) |
-| `SET_MATCH_IP` | `0x48` | offset | Set last match action (obsolete) |
 | `CLEAR_BEST` | `0x49` | - | Clear best match |
-| `UPDATE_BEST` | `0x4A` | - | Update best match (obsolete) |
-| `RESET_POS` | `0x4B` | - | Reset pos to mark (obsolete) |
 | `COMMIT_BEST` | `0x4C` | offset | Commit best match |
 | `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | Combined set match + best update + reset |
 | `LITERAL_TRIE_COMMIT` | `0x4E` | (const_id << 14) \| fail_target | Literal trie run + commit |
@@ -55,5 +50,3 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 
 - DFA opcodes allow zero-length matches when the start state is accepting.
 - Emit/skip opcodes may halt after too many consecutive zero-length operations.
-- Obsolete opcodes remain for `.lkt1` backward compatibility.
-

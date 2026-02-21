@@ -184,15 +184,6 @@ module LexerKit
         end
       end
 
-      # Define error token (deprecated)
-      # @deprecated :INVALID is automatically used as the error token
-      # @param name [Symbol] error token name (ignored)
-      def error(name)
-        location = caller_locations(1, 1).first
-        message = "error DSL is deprecated. :INVALID is automatically used as the error token"
-        warn "#{location}: warning: #{message}"
-      end
-
       # Get or set the version
       # @param v [Integer, nil] version to set, or nil to get current
       # @return [Integer] current version

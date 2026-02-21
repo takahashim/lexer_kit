@@ -29,7 +29,6 @@
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | リテラル＋失敗時ジャンプ |
 | `SWITCH_BYTE` | `0x20` | table_id | バイト値で分岐 |
 | `JUMP` | `0x21` | offset | 無条件ジャンプ |
-| `JUMP_IF_FAIL` | `0x23` | offset | 失敗時ジャンプ |
 | `JUMP_IF_EOF` | `0x24` | offset | EOF時ジャンプ |
 | `PUSH_MODE` | `0x30` | mode_id | モードをプッシュ |
 | `POP_MODE` | `0x31` | - | モードをポップ |
@@ -40,11 +39,7 @@
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | 発行＋ジャンプ |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | キーワード検索 |
 | `LITERAL_TRIE_RUN` | `0x46` | const_id | リテラルTrie実行 |
-| <del>`SET_MATCH_ORDER`</del> | `0x47` | order | マッチ順序設定（旧互換） |
-| <del>`SET_MATCH_IP`</del> | `0x48` | offset | マッチIP設定（旧互換） |
 | `CLEAR_BEST` | `0x49` | - | 最良マッチクリア |
-| <del>`UPDATE_BEST`</del> | `0x4A` | - | 最良マッチ更新（旧互換） |
-| <del>`RESET_POS`</del> | `0x4B` | - | 位置リセット（旧互換） |
 | `COMMIT_BEST` | `0x4C` | offset | 最良マッチ確定 |
 | `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | マッチ統合設定 |
 | `LITERAL_TRIE_COMMIT` | `0x4E` | (const_id << 14) \| fail_target | リテラルTrie＋確定 |
@@ -55,5 +50,3 @@
 
 - DFA系は開始状態が受理の場合、ゼロ長マッチを許可します。
 - emit/skip系は連続ゼロ長操作が閾値を超えると停止します。
-- 旧互換オペコードは `.lkt1` 互換のために残されています。
-

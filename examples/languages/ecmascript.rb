@@ -314,8 +314,5 @@ LexerKit.build do
   token :AT,            "@"   # Decorators (stage 3 proposal)
 
   # ============================================================================
-  # Error handling
-  # ============================================================================
-
-  error :INVALID
+  # Error handling is automatic (:INVALID)
 end

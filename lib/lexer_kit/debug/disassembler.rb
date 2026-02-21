@@ -86,8 +86,6 @@ module LexerKit
           "table=#{instr.arg}"
         when IR::Opcode::JUMP
           "-> #{format('%04d', instr.arg)}"
-        when IR::Opcode::JUMP_IF_FAIL
-          "-> #{format('%04d', instr.arg)}"
         when IR::Opcode::JUMP_IF_EOF
           "-> #{format('%04d', instr.arg)}"
         when IR::Opcode::PUSH_MODE
@@ -114,15 +112,7 @@ module LexerKit
           "table=#{instr.arg}"
         when IR::Opcode::LITERAL_TRIE_RUN
           "const=#{instr.arg}"
-        when IR::Opcode::SET_MATCH_ORDER
-          "order=#{instr.arg}"
-        when IR::Opcode::SET_MATCH_IP
-          "-> #{format('%04d', instr.arg)}"
         when IR::Opcode::CLEAR_BEST
-          ""
-        when IR::Opcode::UPDATE_BEST
-          ""
-        when IR::Opcode::RESET_POS
           ""
         when IR::Opcode::COMMIT_BEST
           "-> #{format('%04d', instr.arg)}"

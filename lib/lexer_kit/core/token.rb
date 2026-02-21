@@ -12,15 +12,13 @@ module LexerKit
       # @param start [Integer] start byte offset
       # @param len [Integer] length in bytes
       # @param source [Source] source object for location lookup
-      # @param error_token_id [Integer, nil] ID of error token for error? check
       # @param meta [Hash, nil] optional metadata for this token
-      def initialize(id:, name:, start:, len:, source:, error_token_id: nil, meta: nil)
+      def initialize(id:, name:, start:, len:, source:, meta: nil)
         @id = id
         @name = name
         @start = start
         @len = len
         @source = source
-        @error_token_id = error_token_id
         @meta = meta || {}
         @line = nil
         @col = nil

@@ -279,10 +279,8 @@ unsafe extern "C" fn lex_stream_create(
     let token_names = rb_funcall(program, rb_intern(c"token_names".as_ptr()), 0);
 
     // Set instance variables directly (avoids rb_funcall overhead)
-    // error_token_id is always 1 (LexerKit::INVALID_TOKEN_ID)
     rb_ivar_set(obj, rb_intern(c"@input".as_ptr()), input);
     rb_ivar_set(obj, rb_intern(c"@token_names".as_ptr()), token_names);
-    rb_ivar_set(obj, rb_intern(c"@error_token_id".as_ptr()), rb_int2inum(1));
 
     obj
 }

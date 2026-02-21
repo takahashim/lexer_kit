@@ -90,7 +90,6 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN_IF_MATCH)
 
       # DFA_RUN_IF_MATCH encodes both dfa_id and fail_target in arg
-      # No separate JUMP_IF_FAIL needed after regex-based DFA_RUN_IF_MATCH
       dfa_run_if_match_instr = compiled.instructions.find do |i|
         i.opcode == LexerKit::IR::Opcode::DFA_RUN_IF_MATCH
       end
@@ -114,7 +113,7 @@ RSpec.describe LexerKit::Builder::Compiler do
 
       opcodes = compiled.instructions.map(&:opcode)
       # Multiple candidates use DFA_RUN (not DFA_RUN_IF_MATCH) with best-match tracking
-      # SET_MATCH combines SET_MATCH_ORDER + SET_MATCH_IP + UPDATE_BEST + RESET_POS
+      # SET_MATCH combines order/action tracking and best-match update
       expect(opcodes).to include(LexerKit::IR::Opcode::DFA_RUN)
       expect(opcodes).to include(LexerKit::IR::Opcode::CLEAR_BEST)
       expect(opcodes).to include(LexerKit::IR::Opcode::SET_MATCH)
@@ -141,7 +140,7 @@ RSpec.describe LexerKit::Builder::Compiler do
       opcodes = compiled.instructions.map(&:opcode)
       expect(opcodes).to include(LexerKit::IR::Opcode::MATCH_LITERAL_OR_JUMP)
 
-      # MATCH_LITERAL_OR_JUMP replaces MATCH_LITERAL + JUMP_IF_FAIL
+      # MATCH_LITERAL_OR_JUMP performs literal match with embedded fail target
       # For single-candidate literals, we should use the optimized opcode
       match_literal_or_jump_count = opcodes.count { |op| op == LexerKit::IR::Opcode::MATCH_LITERAL_OR_JUMP }
       expect(match_literal_or_jump_count).to be >= 1

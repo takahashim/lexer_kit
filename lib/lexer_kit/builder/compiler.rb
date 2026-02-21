@@ -301,11 +301,11 @@ module LexerKit
             token_def = candidates.first
             if token_def.literal?
               const_id = @constant_pool.add(token_def.pattern)
-              # MATCH_LITERAL_OR_JUMP has embedded fail_target, no separate JUMP_IF_FAIL needed
+              # MATCH_LITERAL_OR_JUMP has embedded fail_target
               emit_match_literal_or_jump(const_id, default_label)
             elsif token_def.regex?
               dfa_id = compile_regex_to_dfa(token_def.pattern)
-              # DFA_RUN_IF_MATCH has embedded fail_target, no separate JUMP_IF_FAIL needed
+              # DFA_RUN_IF_MATCH has embedded fail_target
               emit_dfa_run_if_match(dfa_id, default_label)
             else
               emit_jump(IR::Opcode::JUMP, default_label)
@@ -337,14 +337,14 @@ module LexerKit
 
             if literal_tokens.any?
               trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
-              # LITERAL_TRIE_RUN now includes UPDATE_BEST + RESET_POS internally
+              # LITERAL_TRIE_RUN updates best match and restores pos to mark
               emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
             end
 
             regex_tokens.each do |token_def|
               dfa_id = compile_regex_to_dfa(token_def.pattern)
               emit(IR::Opcode::DFA_RUN, dfa_id)
-              # SET_MATCH combines SET_MATCH_ORDER + SET_MATCH_IP with UPDATE_BEST + RESET_POS
+              # SET_MATCH sets candidate order/action and updates best match
               emit_set_match(order_map[token_def], action_label_map[token_def])
             end
 
@@ -360,15 +360,9 @@ module LexerKit
         # Default branch (error handling)
         mark_label(default_label)
 
-        # Error: advance one byte and emit error
-        if @builder.error_token
-          error_id = @token_ids[@builder.error_token]
-          emit(IR::Opcode::MATCH_RANGE, (0 << 8) | 255) # Match any byte
-          emit(IR::Opcode::EMIT_ERROR, error_id)
-        else
-          emit(IR::Opcode::MATCH_RANGE, (0 << 8) | 255)
-          emit(IR::Opcode::EMIT_SKIP)
-        end
+        # Error: advance one byte and emit :INVALID
+        emit(IR::Opcode::MATCH_RANGE, (0 << 8) | 255) # Match any byte
+        emit(IR::Opcode::EMIT_ERROR, LexerKit::INVALID_TOKEN_ID)
         emit(IR::Opcode::JUMP, loop_start)
 
         # Now resolve the jump table

@@ -52,6 +52,5 @@ LexerKit.build do
   define_keywords :extend, :implements, :directive, :schema
   define_keywords :true, :false, :null
 
-  # Error token
-  error :INVALID
+  # Error handling is automatic (:INVALID)
 end

@@ -29,7 +29,6 @@ pub const OP_MATCH_LITERAL_OR_JUMP: u8 = 0x16;
 /// Branch/control operations
 pub const OP_SWITCH_BYTE: u8 = 0x20;
 pub const OP_JUMP: u8 = 0x21;
-pub const OP_JUMP_IF_FAIL: u8 = 0x23;
 pub const OP_JUMP_IF_EOF: u8 = 0x24;
 
 /// Mode operations
@@ -44,11 +43,7 @@ pub const OP_MARK: u8 = 0x43;
 pub const OP_EMIT_AND_JUMP: u8 = 0x44;
 pub const OP_KEYWORD_LOOKUP: u8 = 0x45;
 pub const OP_LITERAL_TRIE_RUN: u8 = 0x46;
-pub const OP_SET_MATCH_ORDER: u8 = 0x47;
-pub const OP_SET_MATCH_IP: u8 = 0x48;
 pub const OP_CLEAR_BEST: u8 = 0x49;
-pub const OP_UPDATE_BEST: u8 = 0x4A;
-pub const OP_RESET_POS: u8 = 0x4B;
 pub const OP_COMMIT_BEST: u8 = 0x4C;
 pub const OP_SET_MATCH: u8 = 0x4D;
 pub const OP_LITERAL_TRIE_COMMIT: u8 = 0x4E;
@@ -186,7 +181,6 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
         // Branch/control operations
         OP_SWITCH_BYTE => (op_switch_byte(vm, arg), None),
         OP_JUMP => (op_jump(vm, arg), None),
-        OP_JUMP_IF_FAIL => (op_jump_if_fail(vm, arg), None),
         OP_JUMP_IF_EOF => (op_jump_if_eof(vm, arg), None),
 
         // Mode operations
@@ -212,24 +206,8 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
             op_literal_trie_run(vm, arg);
             (VmResult::Continue, None)
         }
-        OP_SET_MATCH_ORDER => {
-            op_set_match_order(vm, arg);
-            (VmResult::Continue, None)
-        }
-        OP_SET_MATCH_IP => {
-            op_set_match_ip(vm, arg);
-            (VmResult::Continue, None)
-        }
         OP_CLEAR_BEST => {
             op_clear_best(vm);
-            (VmResult::Continue, None)
-        }
-        OP_UPDATE_BEST => {
-            op_update_best(vm);
-            (VmResult::Continue, None)
-        }
-        OP_RESET_POS => {
-            op_reset_pos(vm);
             (VmResult::Continue, None)
         }
         OP_COMMIT_BEST => (op_commit_best(vm, arg), None),
@@ -624,19 +602,6 @@ fn op_jump(vm: &mut VmState, arg: u32) -> VmResult {
     VmResult::Continue
 }
 
-/// OP_JUMP_IF_FAIL: Jump if last match failed
-fn op_jump_if_fail(vm: &mut VmState, arg: u32) -> VmResult {
-    if vm.failed {
-        if validate_jump(arg, vm.prog) == VmResult::Halt {
-            return VmResult::Halt;
-        }
-        vm.ip = arg;
-    } else {
-        vm.ip += 1;
-    }
-    VmResult::Continue
-}
-
 /// OP_JUMP_IF_EOF: Jump if at end of input
 fn op_jump_if_eof(vm: &mut VmState, arg: u32) -> VmResult {
     if vm.is_eof() {
@@ -803,7 +768,7 @@ fn op_keyword_lookup(vm: &mut VmState, arg: u32) {
     vm.ip += 1;
 }
 
-/// OP_LITERAL_TRIE_RUN: Run literal trie with integrated UPDATE_BEST + RESET_POS
+/// OP_LITERAL_TRIE_RUN: Run literal trie with integrated best-match update
 fn op_literal_trie_run(vm: &mut VmState, arg: u32) {
     let Some(trie_data) = load_constant_or_fail(vm, arg as usize) else {
         vm.last_match_len = 0;
@@ -818,39 +783,19 @@ fn op_literal_trie_run(vm: &mut VmState, arg: u32) {
         vm.last_match_order = m.order;
         vm.last_match_ip = m.action_ip;
 
-        // UPDATE_BEST: update if longer or same length with earlier order
+        // Update best match if longer or same length with earlier order
         vm.update_best_if_better();
     } else {
         vm.failed = true;
         vm.last_match_len = 0;
     }
 
-    // RESET_POS: reset to mark for next candidate
+    // Reset to mark for next candidate
     vm.reset_pos_to_mark();
     vm.ip += 1;
 }
 
-/// OP_SET_MATCH_ORDER: Set last match order
-fn op_set_match_order(vm: &mut VmState, arg: u32) {
-    vm.last_match_order = arg as u16;
-    vm.ip += 1;
-}
-
-/// OP_SET_MATCH_IP: Set last match action offset with integrated UPDATE_BEST + RESET_POS
-fn op_set_match_ip(vm: &mut VmState, arg: u32) {
-    vm.last_match_ip = arg;
-
-    // UPDATE_BEST: update if longer or same length with earlier order
-    if vm.last_match_len > 0 {
-        vm.update_best_if_better();
-    }
-
-    // RESET_POS: reset to mark for next candidate
-    vm.reset_pos_to_mark();
-    vm.ip += 1;
-}
-
-/// OP_SET_MATCH: Combined SET_MATCH_ORDER + SET_MATCH_IP
+/// OP_SET_MATCH: Combined regex candidate match update
 ///
 /// Argument encoding:
 ///   - arg[23:14] = order (10 bits)
@@ -860,12 +805,12 @@ fn op_set_match(vm: &mut VmState, arg: u32) {
     vm.last_match_order = packed.upper;
     vm.last_match_ip = packed.lower;
 
-    // UPDATE_BEST: update if longer or same length with earlier order
+    // Update best match if longer or same length with earlier order
     if vm.last_match_len > 0 {
         vm.update_best_if_better();
     }
 
-    // RESET_POS: reset to mark for next candidate
+    // Reset to mark for next candidate
     vm.reset_pos_to_mark();
     vm.ip += 1;
 }
@@ -873,20 +818,6 @@ fn op_set_match(vm: &mut VmState, arg: u32) {
 /// OP_CLEAR_BEST: Reset best match tracking
 fn op_clear_best(vm: &mut VmState) {
     vm.clear_best();
-    vm.ip += 1;
-}
-
-/// OP_UPDATE_BEST: Record best match if longer or earlier in order
-fn op_update_best(vm: &mut VmState) {
-    if vm.last_match_len > 0 {
-        vm.update_best_if_better();
-    }
-    vm.ip += 1;
-}
-
-/// OP_RESET_POS: Reset position to mark
-fn op_reset_pos(vm: &mut VmState) {
-    vm.reset_pos_to_mark();
     vm.ip += 1;
 }
 

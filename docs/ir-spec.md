@@ -101,7 +101,7 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 
 `DFA_RUN`: Execute DFA starting at current position. On success, advances position to end of match and sets `failed = 0` and `last_match_len`. On failure, position unchanged and `failed = 1` and `last_match_len = 0`. Zero-length matches are allowed when the start state is accepting.
 
-`DFA_RUN_IF_MATCH`: Optimized DFA run for single-candidate regex tokens. The argument encodes the DFA table ID (10 bits, max 1024) and the fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction (`pc++`). On failure, jumps directly to `fail_target`. Zero-length matches are allowed when the start state is accepting. This eliminates the need for a separate `JUMP_IF_FAIL` instruction.
+`DFA_RUN_IF_MATCH`: Optimized DFA run for single-candidate regex tokens. The argument encodes the DFA table ID (10 bits, max 1024) and the fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction (`pc++`). On failure, jumps directly to `fail_target`. Zero-length matches are allowed when the start state is accepting.
 
 #### Literal/Delimiter Operations
 
@@ -130,7 +130,7 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 
 `MATCH_LITERAL_OR_JUMP`: Optimized literal match for single-candidate tokens. The argument encodes the constant pool ID (10 bits, max 1024) and fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction. On failure, jumps directly to `fail_target`.
 
-`LITERAL_TRIE_RUN`: Executes a literal trie (from constant pool) to find the longest literal match. On success, advances position by the match length and sets `last_match_len`, `last_match_order`, and `last_match_ip`. The optimized VM also updates `best_match_*` and resets `pos` to `mark` (equivalent to the legacy `UPDATE_BEST` + `RESET_POS` sequence). On failure, sets `last_match_len = 0` and resets `pos` to `mark`.
+`LITERAL_TRIE_RUN`: Executes a literal trie (from constant pool) to find the longest literal match. On success, advances position by the match length and sets `last_match_len`, `last_match_order`, and `last_match_ip`. The optimized VM also updates `best_match_*` and resets `pos` to `mark`. On failure, sets `last_match_len = 0` and resets `pos` to `mark`.
 
 #### Control Flow Operations
 
@@ -138,7 +138,6 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 |--------|-------|----------|-------------|
 | `SWITCH_BYTE` | `0x20` | table_id | Branch based on next byte |
 | `JUMP` | `0x21` | offset | Unconditional jump to instruction offset |
-| `JUMP_IF_FAIL` | `0x23` | offset | Jump if last match failed (obsolete) |
 | `JUMP_IF_EOF` | `0x24` | offset | Jump if at end of input |
 
 `SWITCH_BYTE`: Reads next byte without advancing position, looks up in jump table, jumps to corresponding offset. If byte not in table, jumps to default offset.
@@ -162,11 +161,7 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 | `MARK` | `0x43` | - | Mark current position as token start |
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | Emit token and jump in one instruction |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | Look up matched text in keyword table |
-| `SET_MATCH_ORDER` | `0x47` | order | Set last match order (obsolete) |
-| `SET_MATCH_IP` | `0x48` | offset | Set last match action offset (obsolete) |
 | `CLEAR_BEST` | `0x49` | - | Clear best match tracking |
-| `UPDATE_BEST` | `0x4A` | - | Update best match from last match (obsolete) |
-| `RESET_POS` | `0x4B` | - | Reset position to mark (obsolete) |
 | `COMMIT_BEST` | `0x4C` | offset | Jump to best action or default |
 | `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | Combined set match + best update + reset |
 | `LITERAL_TRIE_COMMIT` | `0x4E` | (const_id << 14) \| fail_target | Combined literal trie run + commit |
@@ -178,17 +173,9 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 
 `KEYWORD_LOOKUP`: Looks up the text from mark to current position in the keyword table. If found, replaces the pending token ID with the keyword's token ID.
 
-`SET_MATCH_ORDER`: Sets `last_match_order` for the current candidate. This opcode is obsolete but retained for backward compatibility with older `.lkt1` files.
-
-`SET_MATCH_IP`: Sets `last_match_ip` to the action offset for the current candidate. This opcode is obsolete but retained for backward compatibility with older `.lkt1` files.
-
 `CLEAR_BEST`: Resets best-match tracking (`best_match_len = 0`, `best_match_order = 0xFFFF`).
 
-`SET_MATCH`: Combined opcode for regex candidates. The argument encodes the order (10 bits, max 1024) and action offset (14 bits, max 16384). It sets `last_match_order` and `last_match_ip`, updates `best_match_*` if better, and resets `pos` to `mark` (equivalent to `SET_MATCH_ORDER` + `SET_MATCH_IP` + `UPDATE_BEST` + `RESET_POS`).
-
-`UPDATE_BEST`: If `last_match_len` is greater than the current best length, or if the lengths are equal and `last_match_order` is smaller, updates `best_match_len`, `best_match_order`, and `best_match_ip`. This opcode is obsolete but retained for backward compatibility with older `.lkt1` files.
-
-`RESET_POS`: Restores the current position to `mark` to allow another candidate to be tested. This opcode is obsolete but retained for backward compatibility with older `.lkt1` files.
+`SET_MATCH`: Combined opcode for regex candidates. The argument encodes the order (10 bits, max 1024) and action offset (14 bits, max 16384). It sets `last_match_order` and `last_match_ip`, updates `best_match_*` if better, and resets `pos` to `mark`.
 
 `COMMIT_BEST`: If a best match exists, advances `pos = mark + best_match_len` and jumps to `best_match_ip`. Otherwise, jumps to the provided default offset.
 
@@ -202,7 +189,7 @@ Emit/skip operations may halt after too many consecutive zero-length operations 
 
 ### 3.3 Bytecode Optimizations and Compatibility
 
-The compiler emits combined opcodes (`DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `EMIT_AND_JUMP`, `SET_MATCH`) to reduce instruction count. For longest-match handling, `LITERAL_TRIE_RUN` and `SET_MATCH` include the `UPDATE_BEST` + `RESET_POS` behavior. The legacy opcodes `JUMP_IF_FAIL`, `UPDATE_BEST`, `RESET_POS`, `SET_MATCH_ORDER`, and `SET_MATCH_IP` remain supported for backward compatibility with older `.lkt1` files.
+The compiler emits combined opcodes (`DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `EMIT_AND_JUMP`, `SET_MATCH`) to reduce instruction count. For longest-match handling, `LITERAL_TRIE_RUN` and `SET_MATCH` include best-match updates and mark-position reset behavior.
 
 #### Special Operations
 
@@ -695,10 +682,6 @@ function execute(program, input):
             case JUMP:
                 state.pc = instr.arg
 
-            case JUMP_IF_FAIL:
-                if state.failed:
-                    state.pc = instr.arg
-
             case JUMP_IF_EOF:
                 if state.pos >= input.length:
                     state.pc = instr.arg
@@ -721,20 +704,6 @@ function execute(program, input):
                     state.pending_token = table.base_token_id
                 state.has_pending_token = true
 
-            case SET_MATCH_ORDER:
-                state.last_match_order = instr.arg
-
-            case SET_MATCH_IP:
-                state.last_match_ip = instr.arg
-                if state.last_match_len > 0 and (
-                    state.last_match_len > state.best_match_len or
-                    (state.last_match_len == state.best_match_len and state.last_match_order < state.best_match_order)
-                ):
-                    state.best_match_len = state.last_match_len
-                    state.best_match_order = state.last_match_order
-                    state.best_match_ip = state.last_match_ip
-                state.pos = state.mark
-
             case SET_MATCH:
                 state.last_match_order = (instr.arg >> 14) & 0x3FF
                 state.last_match_ip = instr.arg & 0x3FFF
@@ -751,18 +720,6 @@ function execute(program, input):
                 state.best_match_len = 0
                 state.best_match_order = 0xFFFF
                 state.best_match_ip = 0
-
-            case UPDATE_BEST:
-                if state.last_match_len > 0 and (
-                    state.last_match_len > state.best_match_len or
-                    (state.last_match_len == state.best_match_len and state.last_match_order < state.best_match_order)
-                ):
-                    state.best_match_len = state.last_match_len
-                    state.best_match_order = state.last_match_order
-                    state.best_match_ip = state.last_match_ip
-
-            case RESET_POS:
-                state.pos = state.mark
 
             case COMMIT_BEST:
                 if state.best_match_len > 0:
@@ -1025,7 +982,6 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | `LITERAL_TRIE_RUN` | `0x46` | Literal | Run literal trie |
 | `SWITCH_BYTE` | `0x20` | Control | Branch on byte value |
 | `JUMP` | `0x21` | Control | Unconditional jump |
-| `JUMP_IF_FAIL` | `0x23` | Control | Conditional jump (obsolete) |
 | `JUMP_IF_EOF` | `0x24` | Control | Jump at EOF |
 | `PUSH_MODE` | `0x30` | Mode | Push mode to stack |
 | `POP_MODE` | `0x31` | Mode | Pop mode from stack |
@@ -1035,11 +991,7 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | `MARK` | `0x43` | Token | Mark position |
 | `EMIT_AND_JUMP` | `0x44` | Token | Emit token and jump |
 | `KEYWORD_LOOKUP` | `0x45` | Token | Lookup keyword |
-| `SET_MATCH_ORDER` | `0x47` | Token | Set last match order (obsolete) |
-| `SET_MATCH_IP` | `0x48` | Token | Set last match action (obsolete) |
 | `CLEAR_BEST` | `0x49` | Token | Clear best match tracking |
-| `UPDATE_BEST` | `0x4A` | Token | Update best match (obsolete) |
-| `RESET_POS` | `0x4B` | Token | Reset position to mark (obsolete) |
 | `COMMIT_BEST` | `0x4C` | Token | Commit best match |
 | `SET_MATCH` | `0x4D` | Token | Combined set match + best update + reset |
 | `LITERAL_TRIE_COMMIT` | `0x4E` | Token | Literal trie commit |
@@ -1081,5 +1033,5 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 |---------|------|---------|
 | 1.0 | 2026-01 | Initial specification |
 | 1.1 | 2026-01 | Added `DFA_RUN_IF_MATCH` opcode with embedded fail target |
-| 1.2 | 2026-01 | Documented bytecode optimizations, new combined opcodes, and obsolete legacy opcodes |
+| 1.2 | 2026-01 | Documented bytecode optimizations and new combined opcodes |
 | 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |

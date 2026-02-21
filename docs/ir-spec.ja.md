@@ -103,7 +103,7 @@ VMは有効なIDのトークンのみを発行する:
 
 `DFA_RUN`: 現在位置からDFAを実行。成功時は位置をマッチ終端に進め`failed = false`と`last_match_len`を設定。失敗時は位置を変更せず`failed = true`と`last_match_len = 0`を設定。開始状態が受理ならゼロ長マッチを許可する。
 
-`DFA_RUN_IF_MATCH`: 単一候補の正規表現トークン用の最適化命令。引数にDFAテーブルID（10bit、最大1024）と失敗時ジャンプ先オフセット（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ（`pc++`）。失敗時は直接`fail_target`へジャンプ。開始状態が受理ならゼロ長マッチを許可する。これにより別途`JUMP_IF_FAIL`命令が不要になる。
+`DFA_RUN_IF_MATCH`: 単一候補の正規表現トークン用の最適化命令。引数にDFAテーブルID（10bit、最大1024）と失敗時ジャンプ先オフセット（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ（`pc++`）。失敗時は直接`fail_target`へジャンプ。開始状態が受理ならゼロ長マッチを許可する。
 
 #### リテラル/デリミタ操作
 
@@ -132,7 +132,7 @@ VMは有効なIDのトークンのみを発行する:
 
 `MATCH_LITERAL_OR_JUMP`: 単一候補リテラル用の最適化命令。引数に定数ID（10bit、最大1024）と失敗時ジャンプ先（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ、失敗時は`fail_target`へ直接ジャンプ。
 
-`LITERAL_TRIE_RUN`: リテラルTrieを実行し、最長のリテラル一致を探す。成功時は位置を進め、`last_match_len`、`last_match_order`、`last_match_ip`を設定する。最適化VMでは`best_match_*`更新と`pos`の`mark`復帰（旧`UPDATE_BEST`+`RESET_POS`相当）を内蔵する。失敗時は`last_match_len = 0`とし、`pos`を`mark`へ戻す。
+`LITERAL_TRIE_RUN`: リテラルTrieを実行し、最長のリテラル一致を探す。成功時は位置を進め、`last_match_len`、`last_match_order`、`last_match_ip`を設定する。最適化VMでは`best_match_*`更新と`pos`の`mark`復帰を内蔵する。失敗時は`last_match_len = 0`とし、`pos`を`mark`へ戻す。
 
 #### 制御フロー操作
 
@@ -140,7 +140,6 @@ VMは有効なIDのトークンのみを発行する:
 |-----------|-----|------|------|
 | `SWITCH_BYTE` | `0x20` | table_id | 次のバイトに基づいて分岐 |
 | `JUMP` | `0x21` | offset | 無条件ジャンプ |
-| `JUMP_IF_FAIL` | `0x23` | offset | 最後のマッチが失敗した場合ジャンプ（旧互換） |
 | `JUMP_IF_EOF` | `0x24` | offset | 入力終端の場合ジャンプ |
 
 `SWITCH_BYTE`: 位置を進めずに次のバイトを読み取り、ジャンプテーブルを検索して対応するオフセットにジャンプ。バイトがテーブルにない場合はデフォルトオフセットにジャンプ。
@@ -164,11 +163,7 @@ VMは有効なIDのトークンのみを発行する:
 | `MARK` | `0x43` | - | 現在位置をトークン開始としてマーク |
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | トークン発行＋ジャンプを1命令に統合 |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | マッチしたテキストをキーワードテーブルで検索 |
-| `SET_MATCH_ORDER` | `0x47` | order | 最後のマッチ順序を設定（旧互換） |
-| `SET_MATCH_IP` | `0x48` | offset | 最後のアクションオフセットを設定（旧互換） |
 | `CLEAR_BEST` | `0x49` | - | 最良マッチの追跡をリセット |
-| `UPDATE_BEST` | `0x4A` | - | 最良マッチを更新（旧互換） |
-| `RESET_POS` | `0x4B` | - | 位置をマークに戻す（旧互換） |
 | `COMMIT_BEST` | `0x4C` | offset | 最良マッチにジャンプ（なければデフォルト） |
 | `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | マッチ順序とアクションを統合設定 |
 | `LITERAL_TRIE_COMMIT` | `0x4E` | (const_id << 14) \| fail_target | リテラルTrie実行＋確定（統合） |
@@ -180,17 +175,9 @@ VMは有効なIDのトークンのみを発行する:
 
 `KEYWORD_LOOKUP`: マーク位置から現在位置までのテキストをキーワードテーブルで検索。見つかった場合は保留中のトークンIDをキーワードのトークンIDに置換。
 
-`SET_MATCH_ORDER`: `last_match_order` を設定する。旧`.lkt1`互換のため残している。
-
-`SET_MATCH_IP`: `last_match_ip` を現在候補のアクションオフセットに設定する。旧`.lkt1`互換のため残している。
-
 `CLEAR_BEST`: 最良マッチ追跡をリセットする（`best_match_len = 0`, `best_match_order = 0xFFFF`）。
 
-`SET_MATCH`: 正規表現候補向けの統合命令。引数は `order`（10bit、最大1024）と `action_ip`（14bit、最大16384）をエンコードする。`last_match_order` と `last_match_ip` を設定し、`best_match_*` を必要に応じて更新し、`pos` を `mark` に戻す（`SET_MATCH_ORDER` + `SET_MATCH_IP` + `UPDATE_BEST` + `RESET_POS` 相当）。
-
-`UPDATE_BEST`: `last_match_len` が現在の最良長より長い場合、または同じ長さで`last_match_order`が小さい場合に、`best_match_len`、`best_match_order`、`best_match_ip`を更新する。旧`.lkt1`互換のため残している。
-
-`RESET_POS`: 位置を `mark` に戻し、次の候補の評価を可能にする。旧`.lkt1`互換のため残している。
+`SET_MATCH`: 正規表現候補向けの統合命令。引数は `order`（10bit、最大1024）と `action_ip`（14bit、最大16384）をエンコードする。`last_match_order` と `last_match_ip` を設定し、`best_match_*` を必要に応じて更新し、`pos` を `mark` に戻す。
 
 `COMMIT_BEST`: 最良マッチがあれば `pos = mark + best_match_len` に進めて `best_match_ip` にジャンプする。なければ引数のデフォルトオフセットにジャンプする。
 
@@ -202,7 +189,7 @@ VMは有効なIDのトークンのみを発行する:
 
 ### 3.3 バイトコード最適化と互換性
 
-コンパイラは `DFA_RUN_IF_MATCH` / `MATCH_LITERAL_OR_JUMP` / `EMIT_AND_JUMP` / `SET_MATCH` のような統合オペコードを出力して命令数を削減する。最長一致処理では `LITERAL_TRIE_RUN` と `SET_MATCH` が `UPDATE_BEST` + `RESET_POS` 相当の挙動を内蔵する。旧 `.lkt1` 互換のため `JUMP_IF_FAIL` / `UPDATE_BEST` / `RESET_POS` / `SET_MATCH_ORDER` / `SET_MATCH_IP` はVMに残っている。
+コンパイラは `DFA_RUN_IF_MATCH` / `MATCH_LITERAL_OR_JUMP` / `EMIT_AND_JUMP` / `SET_MATCH` のような統合オペコードを出力して命令数を削減する。最長一致処理では `LITERAL_TRIE_RUN` と `SET_MATCH` が最良マッチ更新と `mark` 位置復帰を内蔵する。
 
 #### 特殊操作
 
@@ -695,10 +682,6 @@ function execute(program, input):
             case JUMP:
                 state.pc = instr.arg
 
-            case JUMP_IF_FAIL:
-                if state.failed:
-                    state.pc = instr.arg
-
             case JUMP_IF_EOF:
                 if state.pos >= input.length:
                     state.pc = instr.arg
@@ -721,12 +704,6 @@ function execute(program, input):
                     state.pending_token = table.base_token_id
                 state.has_pending_token = true
 
-            case SET_MATCH_ORDER:
-                state.last_match_order = instr.arg
-
-            case SET_MATCH_IP:
-                state.last_match_ip = instr.arg
-
             case SET_MATCH:
                 state.last_match_order = (instr.arg >> 14) & 0x3FF
                 state.last_match_ip = instr.arg & 0x3FFF
@@ -743,18 +720,6 @@ function execute(program, input):
                 state.best_match_len = 0
                 state.best_match_order = 0xFFFF
                 state.best_match_ip = 0
-
-            case UPDATE_BEST:
-                if state.last_match_len > 0 and (
-                    state.last_match_len > state.best_match_len or
-                    (state.last_match_len == state.best_match_len and state.last_match_order < state.best_match_order)
-                ):
-                    state.best_match_len = state.last_match_len
-                    state.best_match_order = state.last_match_order
-                    state.best_match_ip = state.last_match_ip
-
-            case RESET_POS:
-                state.pos = state.mark
 
             case COMMIT_BEST:
                 if state.best_match_len > 0:
@@ -961,7 +926,6 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 | `LITERAL_TRIE_RUN` | `0x46` | リテラル | リテラルTrieを実行 |
 | `SWITCH_BYTE` | `0x20` | 制御 | バイト値で分岐 |
 | `JUMP` | `0x21` | 制御 | 無条件ジャンプ |
-| `JUMP_IF_FAIL` | `0x23` | 制御 | 条件付きジャンプ（旧互換） |
 | `JUMP_IF_EOF` | `0x24` | 制御 | EOF時ジャンプ |
 | `PUSH_MODE` | `0x30` | モード | モードをスタックにプッシュ |
 | `POP_MODE` | `0x31` | モード | モードをスタックからポップ |
@@ -971,11 +935,7 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 | `MARK` | `0x43` | トークン | 位置をマーク |
 | `EMIT_AND_JUMP` | `0x44` | トークン | トークン発行＋ジャンプ |
 | `KEYWORD_LOOKUP` | `0x45` | トークン | キーワード検索 |
-| `SET_MATCH_ORDER` | `0x47` | トークン | 最後のマッチ順序を設定（旧互換） |
-| `SET_MATCH_IP` | `0x48` | トークン | 最後のアクションを設定（旧互換） |
 | `CLEAR_BEST` | `0x49` | トークン | 最良マッチ追跡をリセット |
-| `UPDATE_BEST` | `0x4A` | トークン | 最良マッチを更新（旧互換） |
-| `RESET_POS` | `0x4B` | トークン | 位置をマークに戻す（旧互換） |
 | `COMMIT_BEST` | `0x4C` | トークン | 最良マッチを確定 |
 | `SET_MATCH` | `0x4D` | トークン | マッチ順序とアクションを統合設定 |
 | `LITERAL_TRIE_COMMIT` | `0x4E` | トークン | リテラルTrie実行＋確定（統合） |
@@ -1016,6 +976,6 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 | バージョン | 日付 | 変更内容 |
 |-----------|------|---------|
 | 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
-| 1.2 | 2026-01 | バイトコード最適化と統合オペコード、旧互換オペコードを反映 |
+| 1.2 | 2026-01 | バイトコード最適化と統合オペコードを反映 |
 | 1.1 | 2026-01 | `DFA_RUN_IF_MATCH`オペコード（失敗時ジャンプ先埋め込み）を追加 |
 | 1.0 | 2026-01 | 初版 |

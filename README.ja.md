@@ -152,15 +152,9 @@ token :COMMENT,    /#[^\n]*/, skip: true
 token :DQUOTE, '"', push: :string_mode
 ```
 
-### error - エラートークン（非推奨）
+### エラートークン
 
-`error` DSLは非推奨です。LexerKitは常に `:INVALID` をエラートークンとして使用します。
-
-```ruby
-# 非推奨: 警告は出ますが引数は無視されます
-error :UNMATCHED_CHAR
-```
-
+LexerKitは常に `:INVALID` をエラートークンとして使用します。
 マッチしない入力は `:INVALID` として1バイトずつ回復処理されます。
 
 ### keyword - キーワード定義
