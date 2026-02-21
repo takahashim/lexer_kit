@@ -76,13 +76,14 @@ let z: u64 = 100;    // 明示的にu64
   - Javaの`StringBuilder`やC++の`std::string`のように、ヒープにデータを持ち、追加や変更が可能です。
   - `String::from("hello")`や`"hello".to_string()`で作ります。
 
-**使い分けの基本**:
+#### 使い分けの基本
+
 - 関数が文字列を**受け取るだけ**なら、`&str`を使います。これにより、`String`でも`&str`でも両方受け取れる柔軟な関数になります。
 - 関数が文字列を**生成して返す**場合や、**中で変更**する必要がある場合は`String`を使います。
 
 ---
 
-**LexerKitで頻出する型**:
+#### LexerKitで頻出する型
 
 ```rust
 let token_id: u16 = 8;       // トークンID
@@ -108,7 +109,8 @@ Rustは**式指向言語 (expression-oriented language)** です。これは、�
 
 関数の本体も、最後の式がその関数の戻り値となります。そのため、`return` キーワードを省略できるのが一般的です。
 
-**重要なルール**:
+#### 重要なルール
+
 - 引数と戻り値の型は**必ず明示**します。
 - 関数の最後の式（セミコロンなし）が戻り値になります。
 - `return` は、関数途中で値を返したい場合（早期リターン）にのみ使います。
@@ -163,7 +165,8 @@ counter.increment();
 println!("{}", counter.get());  // 1
 ```
 
-**selfの種類**:
+#### selfの種類
+
 | パターン | 意味 |
 |----------|------|
 | `&self` | 自身の不変参照（読み取り専用） |
@@ -190,7 +193,7 @@ let p = Point { x: 10, y: 20 };
 println!("x = {}", p.x);
 ```
 
-**タプル構造体**:
+#### タプル構造体
 
 ```rust
 struct Color(u8, u8, u8);  // RGBカラー
@@ -223,7 +226,7 @@ enum Message {
 }
 ```
 
-**標準ライブラリの重要なenum**:
+#### 標準ライブラリの重要なenum
 
 ```rust
 // 値があるかないか
@@ -264,7 +267,7 @@ match direction {
 }
 ```
 
-**matchは網羅的**:
+#### matchは網羅的
 
 ```rust
 let opt: Option<i32> = Some(42);
@@ -276,7 +279,7 @@ match opt {
 }
 ```
 
-**if let（単一パターンの場合）**:
+#### if let（単一パターンの場合）
 
 ```rust
 if let Some(n) = opt {
@@ -337,7 +340,7 @@ for item in &vec {
 }
 ```
 
-**break with value**（loopだけの特殊機能）:
+#### break with value（loopだけの特殊機能）
 
 ```rust
 let result = loop {

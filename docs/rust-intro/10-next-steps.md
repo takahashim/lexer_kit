@@ -49,7 +49,7 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 1.  **モジュール宣言 (`mod ...;`)**:
 
-```rust
+    ```rust
     // クレートに含まれる全てのサブモジュールをここで宣言している
     mod deserializer; // RubyのデータをRustの型に変換
     mod dfa;          // DFAロジック
@@ -58,25 +58,25 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
     mod trie;         // Trie検索ロジック
     mod types;        // データ構造の定義
     mod vm;           // VMの実行エンジン
-```
+    ```
 
-→ ここで `mod` キーワードが使われている各ファイルが、クレートの論理的なモジュールツリーの枝葉になっていることが分かります（第6章参照）。
+    → ここで `mod` キーワードが使われている各ファイルが、クレートの論理的なモジュールツリーの枝葉になっていることが分かります（第6章参照）。
 
 2.  **`RustHandle` クラスの定義**:
 
-```rust
+    ```rust
     // #[magnus::wrap] マクロでRustのstructをRubyクラスとして公開
     #[magnus::wrap(class = "LexerKit::IR::RustHandle", free_immediately, size)]
     struct RustHandle {
         prog: RefCell<CompiledProgram>, // コンパイル済みプログラムを保持
     }
-```
+    ```
 
-→ `magnus` クレートの `#[wrap]` マクロを使って、Rustの構造体をRubyから直接扱えるようにしています（第8章参照）。`RefCell` を使っているのは、`CompiledProgram` の内容を内部で可変にしたいが、`RustHandle` 自体は不変参照でアクセスされる可能性があるためです。
+    → `magnus` クレートの `#[wrap]` マクロを使って、Rustの構造体をRubyから直接扱えるようにしています（第8章参照）。`RefCell` を使っているのは、`CompiledProgram` の内容を内部で可変にしたいが、`RustHandle` 自体は不変参照でアクセスされる可能性があるためです。
 
 3.  **`#[magnus::init]` 関数**:
 
-```rust
+    ```rust
     // `magnus` の初期化関数。Rubyのgemが読み込まれると自動的に実行される
     #[magnus::init]
     fn init(ruby: &Ruby) -> Result<(), Error> {
@@ -90,9 +90,9 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         // 他にも、LexStreamなどのクラスやメソッドがここでRubyに公開される
         Ok(())
     }
-```
+    ```
 
-→ ここがRubyとRustの連携の起点です。Ruby側で `require 'lexer_kit'` した際に、`magnus` がこの `init` 関数を呼び出し、Rustで定義された機能がRubyのクラスやメソッドとして利用可能になります（第8章参照）。
+    → ここがRubyとRustの連携の起点です。Ruby側で `require 'lexer_kit'` した際に、`magnus` がこの `init` 関数を呼び出し、Rustで定義された機能がRubyのクラスやメソッドとして利用可能になります（第8章参照）。
 
 ---
 
@@ -106,7 +106,7 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 1.  **`VmState<'a>`: VM実行時の状態**
 
-```rust
+    ```rust
     pub struct VmState<'a> {
         // `VmState` はこれらのデータへの参照を「借用」している（第3章、第9章参照）
         pub prog: &'a CompiledProgram, // コンパイル済みプログラム全体への参照
@@ -122,26 +122,26 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         pub mode_stack: [u16; MAX_MODE_STACK], // モードスタック（固定サイズ配列）
         // ... 他にも best_match_*, pending_token_id など
     }
-```
+    ```
 
-→ `VmState` がライフタイムパラメータ `'a` を持ち、`CompiledProgram` と `bytes` を**不変参照として借用**している点が重要です。これにより、VMはこれらのデータ自身を所有せず、安全かつ効率的にアクセスできます。VMが所有する他のフィールドは、実行中に頻繁に更新される**可変な状態**です。なお、`mode_stack` は `Vec` ではなく固定サイズ配列で、スタックオーバーフローを防ぎつつヒープ割り当てを避けています。
+    → `VmState` がライフタイムパラメータ `'a` を持ち、`CompiledProgram` と `bytes` を**不変参照として借用**している点が重要です。これにより、VMはこれらのデータ自身を所有せず、安全かつ効率的にアクセスできます。VMが所有する他のフィールドは、実行中に頻繁に更新される**可変な状態**です。なお、`mode_stack` は `Vec` ではなく固定サイズ配列で、スタックオーバーフローを防ぎつつヒープ割り当てを避けています。
 
 2.  **`Instruction`**: 1命令の構造
 
-```rust
+    ```rust
     pub struct Instruction {
         pub opcode: u8,    // オペコード（命令の種類）
         pub arg_hi: u8,    // 引数（上位バイト）
         pub arg_mid: u8,   // 引数（中間バイト）
         pub arg_lo: u8,    // 引数（下位バイト）
     }
-```
+    ```
 
-→ 4つの `u8` フィールドからなる**4バイト固定長のコンパクトな命令フォーマット**です。`arg_hi`, `arg_mid`, `arg_lo` を組み合わせて最大24ビットの引数 (`u32`) を表現します。このように固定長の構造体は、VMの命令フェッチを高速化するのに役立ちます（第7章参照）。
+    → 4つの `u8` フィールドからなる**4バイト固定長のコンパクトな命令フォーマット**です。`arg_hi`, `arg_mid`, `arg_lo` を組み合わせて最大24ビットの引数 (`u32`) を表現します。このように固定長の構造体は、VMの命令フェッチを高速化するのに役立ちます（第7章参照）。
 
 3.  **`CompiledProgram`**: コンパイル済みプログラム全体
 
-```rust
+    ```rust
     pub struct CompiledProgram {
         pub instructions: Vec<Instruction>, // 実行される命令のリスト
         pub dfa_tables: Vec<DfaTable>,      // DFA（決定性有限オートマトン）のテーブル群
@@ -151,9 +151,9 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         pub modes: Vec<Mode>,               // 字句解析モードの定義
         pub default_mode_offset: u32,       // デフォルトモードの開始位置
     }
-```
+    ```
 
-→ `CompiledProgram` は字句解析VMが実行するために必要なすべての「静的な」データを所有しています（`Vec` など、自身がデータを所有する型で構成されています）。`VmState` から参照される `prog` はこの `CompiledProgram` を指します。なお、トークン名（`token_names`）はRuby側で管理されており、Rust側には含まれません。
+    → `CompiledProgram` は字句解析VMが実行するために必要なすべての「静的な」データを所有しています（`Vec` など、自身がデータを所有する型で構成されています）。`VmState` から参照される `prog` はこの `CompiledProgram` を指します。なお、トークン名（`token_names`）はRuby側で管理されており、Rust側には含まれません。
 
 ---
 
@@ -165,9 +165,9 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 ### 主要な関数と読むべきポイント
 
-1.  **`step()`: VMの1ステップ実行**
+- **1. `step()`: VMの1ステップ実行**
 
-```rust
+    ```rust
     pub fn step(vm: &mut VmState) -> StepResult {
         // 命令ポインタ (`vm.ip`) が `CompiledProgram` の命令リスト (`instructions`) の範囲内である限りループ
         while (vm.ip as usize) < vm.prog.instructions.len() {
@@ -191,13 +191,13 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         }
         StepResult::Halt // 命令リストの終端に達したらVMを停止
     }
-```
+    ```
 
-→ この関数はVMのメインループ (`while`) と、オペコードの実行 (`opcodes::execute`)、そしてその結果の処理 (`match`) を行っています。特に、`&mut VmState` を使ってVMの状態を安全に更新している点（第9章参照）に注目してください。
+    → この関数はVMのメインループ (`while`) と、オペコードの実行 (`opcodes::execute`)、そしてその結果の処理 (`match`) を行っています。特に、`&mut VmState` を使ってVMの状態を安全に更新している点（第9章参照）に注目してください。
 
-2.  **`collect_tokens()`: 全トークンの一括収集**
+2. **`collect_tokens()`: 全トークンの一括収集**
 
-```rust
+    ```rust
     pub fn collect_tokens(
         prog: &CompiledProgram, // コンパイル済みプログラムへの不変参照
         bytes: &[u8],           // 入力バイト列への不変参照
@@ -222,9 +222,9 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         }
         Ok(tokens) // 収集したトークンのVecを返す
     }
-```
+    ```
 
-→ `step()` 関数を繰り返し呼び出し、発行されたトークンを `Vec` に収集しています。Rubyに結果を返す際に、FFI呼び出しのオーバーヘッドを最小限に抑えるための**一括収集パターン**の例です（第9章参照）。
+    → `step()` 関数を繰り返し呼び出し、発行されたトークンを `Vec` に収集しています。Rubyに結果を返す際に、FFI呼び出しのオーバーヘッドを最小限に抑えるための**一括収集パターン**の例です（第9章参照）。
 
 ---
 
@@ -240,19 +240,19 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 1.  **`OP_MARK`**: トークン開始位置を記録
 
-```rust
+    ```rust
     OP_MARK => {
         vm.mark = vm.pos;  // 現在の入力位置 (`vm.pos`) を、トークンの開始位置 (`vm.mark`) として記録
         vm.ip += 1;        // 命令ポインタを次の命令へ進める
         (VmResult::Continue, None) // 処理を継続し、トークンは発行しない
     }
-```
+    ```
 
-→ `vm.mark` は、次にトークンが発行される際の開始オフセットとして使われます。
+    → `vm.mark` は、次にトークンが発行される際の開始オフセットとして使われます。
 
 2.  **`OP_DFA_RUN`**: DFA (決定性有限オートマトン) を実行
 
-```rust
+    ```rust
     OP_DFA_RUN => {
         let dfa_idx = arg as usize;
         // 範囲外インデックスはマッチ失敗として扱い、処理を継続
@@ -279,13 +279,13 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         vm.ip += 1;
         (VmResult::Continue, None)
     }
-```
+`   ``
 
-→ 字句解析の最も重要な処理の一つで、`dfa.run()` が第9章で解説したバイト列処理パターンを用いてDFAを実行します。範囲外インデックスはVMを停止させず、マッチ失敗として扱います。トークンIDはDFAの結果には含まれず、`OP_EMIT` オペコードの引数として別途指定されます。
+    → 字句解析の最も重要な処理の一つで、`dfa.run()` が第9章で解説したバイト列処理パターンを用いてDFAを実行します。範囲外インデックスはVMを停止させず、マッチ失敗として扱います。トークンIDはDFAの結果には含まれず、`OP_EMIT` オペコードの引数として別途指定されます。
 
 3.  **`OP_EMIT`**: トークンを発行
 
-```rust
+    ```rust
     OP_EMIT => {
         let token_id = arg as u16;         // オペコードの引数がトークンIDとなる
         let start = vm.mark;               // `OP_MARK` で記録された位置
@@ -295,13 +295,13 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         // `VmResult::Emit` と共に、発行するトークンの詳細を返す（第9章参照）
         (VmResult::Emit, Some(EmitResult { token_id, start, length }))
     }
-```
+    ```
 
-→ VMがトークンを識別した際に呼び出され、`EmitResult` 構造体に必要な情報をまとめて返します。
+    → VMがトークンを識別した際に呼び出され、`EmitResult` 構造体に必要な情報をまとめて返します。
 
 4.  **`OP_JUMP_IF_FAIL`**: 条件分岐（失敗時ジャンプ）
 
-```rust
+    ```rust
     OP_JUMP_IF_FAIL => {
         if vm.failed { // 直前のオペコードがマッチに失敗していれば
             vm.ip = arg;  // `arg` で指定された命令アドレスへジャンプ
@@ -310,10 +310,9 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
         }
         (VmResult::Continue, None)
     }
+    ```
 
-```
-
-→ 字句解析のロジックにおいて、パターンマッチの成功/失敗に応じて次に実行する命令を変更するために使われる、基本的な制御フローオペコードです。
+    → 字句解析のロジックにおいて、パターンマッチの成功/失敗に応じて次に実行する命令を変更するために使われる、基本的な制御フローオペコードです。
 
 ---
 
@@ -325,11 +324,11 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 ### 注目すべきポイント
 
-1.  **`rb-sys` による低レベル実装**:
+1. ** `rb-sys` による低レベル実装**
 
-LexerKitのパフォーマンスクリティカルな部分であるため、`magnus` の高レベルな抽象化を避け、`rb-sys` を直接利用してRubyのC APIを呼び出しています。
+    LexerKitのパフォーマンスクリティカルな部分であるため、`magnus` の高レベルな抽象化を避け、`rb-sys` を直接利用してRubyのC APIを呼び出しています。
 
-```rust
+    ```rust
     // クラス定義とメソッドのRubyへの公開
     pub fn init_lex_stream() {
         unsafe { // `rb-sys` のAPIは安全性がRustコンパイラによって検証できないため、`unsafe` ブロックが必要（第8章参照）
@@ -350,15 +349,15 @@ LexerKitのパフォーマンスクリティカルな部分であるため、`ma
             // 他のメソッドも同様に定義される
         }
     }
-```
+    ```
 
-→ ここでは、Rubyの `Object` クラスの下に `LexerKit::LexStream` というクラスを定義し、Rustで実装された関数をRubyのメソッドとして公開しています。`unsafe` が多用されていることに注目してください。
+    → ここでは、Rubyの `Object` クラスの下に `LexerKit::LexStream` というクラスを定義し、Rustで実装された関数をRubyのメソッドとして公開しています。`unsafe` が多用されていることに注目してください。
 
-2.  **トークンバッファの構造**:
+2. **トークンバッファの構造**
 
     `LexStream` と `FastTokenBuffer` 構造体は、字句解析されたトークンをRust側で効率的に管理するために使われます。
 
-```rust
+    ```rust
     // LexStream はミニマルな構造で、FastTokenBuffer をラップしている
     pub struct LexStream {
         buffer: FastTokenBuffer,
@@ -370,9 +369,9 @@ LexerKitのパフォーマンスクリティカルな部分であるため、`ma
         count: usize,    // トークンの総数
         index: usize,    // 現在の読み出し位置
     }
-```
+    ```
 
-→ 字句解析で得られたトークンは、Rubyに一つずつ渡すのではなく、一度この `FastTokenBuffer` に格納されます。トークンデータは `[token_id, start, len]` の3要素を1トークンとする平坦な配列として保持され、メモリアクセスの局所性を高めています。これにより、RubyとRustの間で頻繁にコンテキストスイッチが発生するのを防ぎ、パフォーマンスを最適化しています（第8章参照）。
+    → 字句解析で得られたトークンは、Rubyに一つずつ渡すのではなく、一度この `FastTokenBuffer` に格納されます。トークンデータは `[token_id, start, len]` の3要素を1トークンとする平坦な配列として保持され、メモリアクセスの局所性を高めています。これにより、RubyとRustの間で頻繁にコンテキストスイッチが発生するのを防ぎ、パフォーマンスを最適化しています（第8章参照）。
 
 ---
 
@@ -384,48 +383,48 @@ LexerKitのパフォーマンスクリティカルな部分であるため、`ma
 
 1.  **Ruby側**:
 
-```ruby
+    ```ruby
     # RubyスクリプトからLexerKit::IR::CompiledProgramのインスタンスを取得し、
     # 文字列 "hello" を渡して字句解析ストリームを開始
     stream = program.stream("hello")
-```
+    ```
 
-→ RubyからRustの機能が呼び出されます（FFIの開始）。
+    → RubyからRustの機能が呼び出されます（FFIの開始）。
 
 2.  **`lib.rs`**: `RustNative` 経由で `LexStream.create` が呼ばれる
 
-- Ruby側の `CompiledProgram#stream` メソッドから、`RustNative` を経由して `LexStream.create` が呼び出されます。
-- ここで `fast_stream.rs` の初期化処理へ処理が渡されます。
+    - Ruby側の `CompiledProgram#stream` メソッドから、`RustNative` を経由して `LexStream.create` が呼び出されます。
+    - ここで `fast_stream.rs` の初期化処理へ処理が渡されます。
 
 3.  **`fast_stream.rs`**: `lex_stream_create` 関数が実行される
 
-- この関数は `rb-sys` を使って実装されており、Rubyから渡された入力文字列をRust側で処理可能な形式に変換します。
-- **入力文字列をRubyのインスタンス変数に保存**し、GCから保護します（第8章参照）。
-- その後、`vm::collect_tokens` を呼び出して、入力文字列から**すべてのトークンを一括で収集**します（第9章参照）。
+    - この関数は `rb-sys` を使って実装されており、Rubyから渡された入力文字列をRust側で処理可能な形式に変換します。
+    - **入力文字列をRubyのインスタンス変数に保存**し、GCから保護します（第8章参照）。
+    - その後、`vm::collect_tokens` を呼び出して、入力文字列から**すべてのトークンを一括で収集**します（第9章参照）。
 
 4.  **`vm.rs`**: `collect_tokens` 関数が実行される
 
-- `VmState` が初期化され、コンパイル済みプログラム (`prog`) と入力バイト列 (`bytes`) への参照が設定されます（第9章参照）。
-- `step()` 関数をループで繰り返し呼び出し、VMを実行します。
+    - `VmState` が初期化され、コンパイル済みプログラム (`prog`) と入力バイト列 (`bytes`) への参照が設定されます（第9章参照）。
+    - `step()` 関数をループで繰り返し呼び出し、VMを実行します。
 
 5.  **`opcodes.rs`**: 各オペコードが実行される
 
-- `step()` 関数から `opcodes::execute` が呼び出され、VMの現在の命令 (`opcode`) に応じた処理が行われます。
-- 例えば、以下のようなオペコードが実行されるでしょう。
-    - `OP_MARK`: トークンの開始位置を記録します。
-    - `OP_DFA_RUN`: DFA（決定性有限オートマトン）が入力バイト列に対してマッチングを行います。
-    - `OP_EMIT`: トークンが識別されると、その情報 (`token_id`, `start`, `length`) が生成されます。
-    - `OP_JUMP_IF_FAIL`: マッチの成否に応じてVMの命令ポインタがジャンプします。
-- これらのオペコードは `VmState` を変更し、最終的に `VmResult::Emit` か `VmResult::Halt` を返します（第9章参照）。
+    - `step()` 関数から `opcodes::execute` が呼び出され、VMの現在の命令 (`opcode`) に応じた処理が行われます。
+    - 例えば、以下のようなオペコードが実行されるでしょう。
+        - `OP_MARK`: トークンの開始位置を記録します。
+       - `OP_DFA_RUN`: DFA（決定性有限オートマトン）が入力バイト列に対してマッチングを行います。
+       - `OP_EMIT`: トークンが識別されると、その情報 (`token_id`, `start`, `length`) が生成されます。
+      - `OP_JUMP_IF_FAIL`: マッチの成否に応じてVMの命令ポインタがジャンプします。
+    - これらのオペコードは `VmState` を変更し、最終的に `VmResult::Emit` か `VmResult::Halt` を返します（第9章参照）。
 
 6.  **`fast_stream.rs`**: トークンをバッファに格納
 
-- `vm::collect_tokens` が全トークンを収集し終えると、その結果は `LexStream` 内部の `FastTokenBuffer` に格納されます（第9章参照）。
+    - `vm::collect_tokens` が全トークンを収集し終えると、その結果は `LexStream` 内部の `FastTokenBuffer` に格納されます（第9章参照）。
 
 7.  **Ruby側**: `stream.eof?` や `stream.advance` でアクセス
 
-- Rubyのコードは `stream` オブジェクトに対して `eof?` や `advance` といったメソッドを呼び出すことで、バッファリングされたトークンを一つずつ取得できるようになります。
-- この際、Ruby側から見るとまるでストリーミングされているかのように見えますが、実際にはRust側で一度に全トークンが生成され、バッファリングされているため、**Ruby-Rust間のFFI呼び出しは最小限**に抑えられています（第8章、第9章参照）。
+    - Rubyのコードは `stream` オブジェクトに対して `eof?` や `advance` といったメソッドを呼び出すことで、バッファリングされたトークンを一つずつ取得できるようになります。
+    - この際、Ruby側から見るとまるでストリーミングされているかのように見えますが、実際にはRust側で一度に全トークンが生成され、バッファリングされているため、**Ruby-Rust間のFFI呼び出しは最小限**に抑えられています（第8章、第9章参照）。
 
 ---
 
@@ -433,31 +432,31 @@ LexerKitのパフォーマンスクリティカルな部分であるため、`ma
 
 ### さらに学ぶには
 
-1. **The Rust Programming Language**
+#### The Rust Programming Language
 - https://doc.rust-lang.org/book/
 - 公式チュートリアル、無料で完全版
 
-2. **Rust by Example**
+#### Rust by Example
 - https://doc.rust-lang.org/rust-by-example/
 - 例題ベースで学べる
 
-3. **magnus ドキュメント**
+#### magnus ドキュメント
 - https://docs.rs/magnus/
 - Ruby拡張の書き方
 
 ### 試してみること
 
-1. **テストを実行**
+#### テストを実行
 ```bash
 cd ext/lexer_kit_rust
 cargo test
 ```
 
-2. **コードを変更してみる**
+#### コードを変更してみる
 - オペコードに println! を追加して実行を追跡
 - 新しいヘルパー関数を追加
 
-3. **ベンチマークを実行**
+#### ベンチマークを実行
 ```bash
 bundle exec ruby benchmark/lex_stream_benchmark.rb
 ```

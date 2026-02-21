@@ -113,7 +113,7 @@ fn main() {
 }
 ```
 
-**慣習**:
+#### 慣習
 - 関数を `use` する場合は、関数名まで指定するのが一般的です (`use crate::math::add;`)。
 - 構造体やenumを `use` する場合は、その名前まで指定します (`use std::collections::HashMap;`)。
 - 同じ名前のアイテムが2つある場合は、親モジュールを `use` するか (`use crate::math;`)、`as` で別名を付けます (`use crate::math::add as math_add;`)。
