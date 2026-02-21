@@ -5,7 +5,7 @@
 | ファイル | 目的 |
 |---------|------|
 | `throughput.rb` | 各言語レクサーのスループット計測 (MB/s, tokens/s) |
-| `api_comparison.rb` | LexerKit API比較 (stream, tokenize, lex_native) |
+| `api_comparison.rb` | LexerKit API比較 (stream, tokenize, lowlevel_each) |
 | `vs_strscan.rb` | LexerKit vs StringScanner の性能比較 |
 | `profile.rb` | StackProf によるプロファイリング |
 

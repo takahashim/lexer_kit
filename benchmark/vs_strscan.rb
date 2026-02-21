@@ -68,7 +68,6 @@ LEXER_KIT_JSON = LexerKit.build do
   token :STRING,   /"(?:[^"\\]|\\.)*"/
   token :NUMBER,   /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/
   token :WHITESPACE, /[ \t\r\n]+/, skip: true
-  error :INVALID
 end.compile
 
 # =============================================================================
