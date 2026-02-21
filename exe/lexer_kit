@@ -4,4 +4,4 @@
 require "lexer_kit"
 require "lexer_kit/cli"
 
-LexerKit::CLI.run(ARGV)
+exit(LexerKit::CLI.run(ARGV))
