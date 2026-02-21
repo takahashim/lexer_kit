@@ -1,1 +1,16 @@
 # Changelog
+
+## v0.5.0
+
+### Added
+
+- Rust native extension backend for high-throughput lexing and stream APIs.
+- CLI commands for `compile`, `lex`, `info`, `disasm`, and `visualize`.
+- Compiled lexer serialization via text container (`.lkt1`) and binary container (`.lkb1`).
+- Rich diagnostic errors with source span rendering.
+- Builder DSL features for tokens, modes, keywords, and delimited/text block patterns.
+
+### Changed
+
+- Compiled program binary serializer format updated to v3 with token metadata support.
+- `.lkb1` container header format updated to v4 with metadata TLV support.
