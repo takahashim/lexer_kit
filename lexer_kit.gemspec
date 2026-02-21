@@ -5,11 +5,11 @@ require_relative "lib/lexer_kit/version"
 Gem::Specification.new do |spec|
   spec.name = "lexer_kit"
   spec.version = LexerKit::VERSION
-  spec.authors = ["LexerKit Authors"]
+  spec.authors = ["takahashim"]
   spec.email = ["takahashimm@gmail.com"]
 
   spec.summary = "A high-performance lexer toolkit for Ruby"
-  spec.description = "LexerKit provides a unified VM/IR architecture for building fast lexers, supporting both DFA-based and template-based tokenization."
+  spec.description = "LexerKit is a high performance lexer toolkit for Ruby"
   spec.homepage = "https://github.com/takahashim/lexer_kit"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.3.0"
