@@ -5,6 +5,21 @@
 use crate::opcodes::{self, OP_HALT};
 use crate::types::{CompiledProgram, EmitResult, VmResult, VmState, MAX_STEPS_PER_TOKEN};
 
+/// Reserved token IDs (must match lib/lexer_kit.rb)
+/// - 0:   Reserved (unused/future EOF marker)
+/// - 1:   INVALID (error token)
+/// - 2-7: Reserved for future use
+/// - 8+:  User-defined tokens
+const INVALID_TOKEN_ID: u16 = 1;
+const FIRST_USER_TOKEN_ID: u16 = 8;
+
+/// Check if a token_id is valid for emission
+/// Valid tokens are: INVALID (1) for error tokens, or user tokens (>= 8)
+#[inline]
+fn is_valid_token_id(token_id: u16) -> bool {
+    token_id == INVALID_TOKEN_ID || token_id >= FIRST_USER_TOKEN_ID
+}
+
 /// VM step result
 #[derive(Debug, Clone, Copy)]
 pub enum StepResult {
@@ -67,8 +82,11 @@ pub fn collect_tokens(
     loop {
         match step(&mut vm) {
             StepResult::Emit(emit) => {
-                // Skip zero-length tokens
-                if emit.length > 0 {
+                // Filter tokens:
+                // - Must have length > 0 (skip zero-length tokens)
+                // - Must have valid token_id (INVALID=1 or user tokens >= 8)
+                // This guards against malformed serialized data with reserved token IDs
+                if emit.length > 0 && is_valid_token_id(emit.token_id) {
                     tokens.push((emit.token_id, emit.start, emit.length));
                 }
             }
@@ -112,8 +130,11 @@ impl<'a> Iterator for TokenIterator<'a> {
         loop {
             match step(&mut self.vm) {
                 StepResult::Emit(emit) => {
-                    // Skip zero-length tokens
-                    if emit.length > 0 {
+                    // Filter tokens:
+                    // - Must have length > 0 (skip zero-length tokens)
+                    // - Must have valid token_id (INVALID=1 or user tokens >= 8)
+                    // This guards against malformed serialized data with reserved token IDs
+                    if emit.length > 0 && is_valid_token_id(emit.token_id) {
                         return Some((emit.token_id, emit.start, emit.length));
                     }
                 }
