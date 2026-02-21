@@ -1,12 +1,12 @@
 # LexerKit
 
 Ruby向け高性能lexerツールキットです。
-DFAベースのトークナイザを簡潔なDSLで定義し、C拡張により高速な字句解析を行います。
+DFAベースのトークナイザを簡潔なDSLで定義し、Rustネイティブ拡張により高速な字句解析を行います。
 
 ## 特徴
 
 - シンプルなDSL: ふつうのRuby DSLでlexerを定義
-- 高速処理: C拡張で実装した専用VMによる実行
+- 高速処理: Rust拡張で実装した専用VMによる実行
 - 最小アロケーション: Stream APIは通常Rubyレベルのトークンオブジェクトを作らず、必要なときのみ生成
 - シリアライズ対応: コンパイル済みlexerをファイルに保存・読み込み対応
 - 正規表現サポート: 正規表現パターン(サブセット)を自動的にDFAにコンパイル
@@ -152,14 +152,16 @@ token :COMMENT,    /#[^\n]*/, skip: true
 token :DQUOTE, '"', push: :string_mode
 ```
 
-### error - エラートークン
+### error - エラートークン（非推奨）
 
-マッチしない文字に対するフォールバックトークンを定義します。
+`error` DSLは非推奨です。LexerKitは常に `:INVALID` をエラートークンとして使用します。
 
 ```ruby
+# 非推奨: 警告は出ますが引数は無視されます
+error :UNMATCHED_CHAR
 ```
 
-エラートークンは1文字ずつマッチし、どのパターンにもマッチしなかった場合に発行されます。
+マッチしない入力は `:INVALID` として1バイトずつ回復処理されます。
 
 ### keyword - キーワード定義
 
@@ -263,10 +265,10 @@ lexer = builder.compile
 lexer.tokens        # => [:NUMBER, :PLUS, :MINUS, ...]
 
 # ID → 名前
-lexer.token_name(0) # => :NUMBER
+lexer.token_name(8) # => :NUMBER（ユーザー定義トークンは8番から）
 
 # 名前 → ID
-lexer.token_id(:PLUS) # => 1
+lexer.token_id(:PLUS) # => 9
 
 # バージョン
 lexer.version       # => 1
@@ -342,7 +344,8 @@ token.error?   # エラーかどうか
 ```ruby
 # Compile and save
 lexer = builder.compile
-LexerKit::Generator.new(lexer).write_lkt("lexer.lkt1")
+LexerKit::Format::LKT1.save(lexer, path: "lexer.lkt1")
+LexerKit::Format::LKB1.save(lexer, path: "lexer.lkb1")
 ```
 
 CLIも使用できます。
@@ -511,11 +514,11 @@ JSON lexerを使用したベンチマーク結果（10MB、約260万トークン
 $ bundle exec ruby benchmark/json_lexer_benchmark.rb
 
 Comparison:
-        LexerKit (C):        4.0 i/s
+        LexerKit (Rust):     4.0 i/s
        StringScanner:        0.5 i/s - 8.77x  slower
 ```
 
-C拡張版は StringScanner の約8.8倍高速です。
+Rust拡張版は StringScanner の約8.8倍高速です。
 
 ### コンパイル時間 vs Blob読み込み
 
@@ -535,7 +538,7 @@ LEXER_PATH = File.expand_path("lexer.lkt1", __dir__)
 
 lexer = if File.exist?(LEXER_PATH)
           # 本番: 事前コンパイル済みblobから読み込み（高速）
-          LexerKit::Core.load(File.read(LEXER_PATH))
+          LexerKit.load_lexer(LEXER_PATH)
         else
           # 開発時: DSLからコンパイル
           MyLanguage.compile
@@ -545,18 +548,18 @@ lexer = if File.exist?(LEXER_PATH)
 ビルド時にblobファイルを生成:
 
 ```bash
-ruby -e "require 'lexer_kit'; puts LexerKit::Core.dump(MyLexer.compile)" > lexer.lkt1
+lexer_kit compile my_lexer.rb -o lexer.lkt1
 ```
 
 JSONとECMAScript用の事前コンパイル済みblobは `examples/blobs/` にあります。
 
-### C拡張の有効化
+### Rust拡張の有効化
 
-C拡張が利用可能な場合、`compile`時に自動的にロードされます:
+Rust拡張が利用可能な場合、`compile` 時に自動的にロードされます:
 
 ```ruby
-lexer = builder.compile  # C拡張が自動でロードされる
-lexer.native?            # => true（C拡張が利用可能な場合）
+lexer = builder.compile  # Rust拡張が自動でロードされる
+LexerKit.native?         # => true（Rust拡張が利用可能な場合）
 ```
 
 ### ベストプラクティス
@@ -585,7 +588,7 @@ lexer.native?            # => true（C拡張が利用可能な場合）
                     |
                     v lex
 +-------------------------------------------+
-|          VM (C拡張 / Pure Ruby)           |
+|              VM (Rust拡張)                |
 |   - 命令実行ループ                        |
 |   - DFA遷移                               |
 |   - yield (token_id, start, length)       |

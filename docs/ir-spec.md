@@ -28,6 +28,23 @@ LexerKit compiles lexer definitions into a bytecode-based IR that can be execute
 2. Byte offset addressing: All positions are byte offsets, not character offsets
 3. Separation of concerns: Compilation and execution are completely separate phases
 
+### 1.2 Token ID Reservation
+
+Token IDs are 16-bit unsigned integers with the following reservation:
+
+| ID Range | Name | Description |
+|----------|------|-------------|
+| 0 | RESERVED | Reserved (unused/future EOF marker) |
+| 1 | INVALID | Error token (unmatched input) |
+| 2-7 | RESERVED | Reserved for future use |
+| 8+ | User tokens | User-defined tokens |
+
+The VM only emits tokens with valid IDs:
+- `INVALID_TOKEN_ID` (1) for error tokens
+- User tokens (>= 8)
+
+Tokens with reserved IDs (0, 2-7) or zero length are filtered out by the runtime.
+
 ---
 
 ## 2. Architecture
@@ -141,7 +158,7 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 |--------|-------|----------|-------------|
 | `EMIT` | `0x40` | token_id | Emit token from mark to current position |
 | `EMIT_SKIP` | `0x41` | - | Advance without emitting (skip token) |
-| `EMIT_ERROR` | `0x42` | token_id | Emit error token |
+| `EMIT_ERROR` | `0x42` | token_id | Emit error token (pending token ID overrides arg) |
 | `MARK` | `0x43` | - | Mark current position as token start |
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | Emit token and jump in one instruction |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | Look up matched text in keyword table |
@@ -344,7 +361,7 @@ Nodes reference their outgoing edges by `[edge_start, edge_count)`. Edges are st
 
 ### 4.8 Native Loader Formats (load_from_ruby)
 
-These in-memory formats are used by `load_from_ruby` when loading Ruby data into the C extension. They are not part of the serialized `.lkt1` or `.lkb1` formats.
+These in-memory formats are used by `load_from_ruby` when loading Ruby data into the native extension. They are not part of the serialized `.lkt1` or `.lkb1` formats.
 
 ```
 DFATableNative {
@@ -781,13 +798,19 @@ Key invariants:
 - `failed` reflects the last match result; `last_match_len` is 0 on failure.
 - `COMMIT_BEST` advances `pos` to `mark + best_match_len` and jumps to `best_match_ip`.
 - `EMIT`/`EMIT_SKIP` update `mark = pos`.
+- The Rust runtime filters emitted tokens:
+  - Zero-length tokens are silently skipped (not an error).
+  - Tokens with reserved IDs (0, 2-7) are silently skipped.
+  - Only `INVALID_TOKEN_ID` (1) and user tokens (>= 8) are emitted.
+  - This guards against malformed serialized data with invalid token IDs.
 
 ### 6.3 Mode Transitions
 
 Modes enable context-sensitive lexing. Each mode has its own instruction sequence.
 
-- PUSH_MODE: Saves current PC to mode stack, jumps to mode's start offset
-- POP_MODE: Restores PC from mode stack (returns to caller's next instruction)
+- PUSH_MODE: Pushes current mode ID to mode stack, jumps to mode's start offset
+- POP_MODE: Pops mode ID from stack, jumps to that mode's start offset
+  (mode stack depth is limited to 64; overflow halts execution)
 
 Example: String parsing
 ```
@@ -946,15 +969,13 @@ lexer_kit compile json_lexer.rb -o output.lkt1
 ### 7.6 Loading
 
 ```ruby
-# Load from caller's directory
+# Load from current working directory
 program = LexerKit.load_lexer("json_lexer.lkt1")
 program = LexerKit.load_lexer("json_lexer.lkb1")
 
-# Load from relative directory
-program = LexerKit.load_lexer("json_lexer.lkt1", dir: "lexers")
-program = LexerKit.load_lexer("json_lexer.lkb1", dir: "lexers")
-program = LexerKit.load_lexer("json_lexer.lkt1", dir: "../../data/lexers")
-program = LexerKit.load_lexer("json_lexer.lkb1", dir: "../../data/lexers")
+# Load with explicit path base
+program = LexerKit.load_lexer(File.expand_path("lexers/json_lexer.lkt1", __dir__))
+program = LexerKit.load_lexer(File.expand_path("lexers/json_lexer.lkb1", __dir__))
 
 # Low-level binary API
 binary = compiled_program.to_binary
@@ -963,28 +984,28 @@ program = LexerKit::IR::CompiledProgram.from_binary(binary)
 
 ### 7.7 Path Resolution
 
-`LexerKit.load_lexer` resolves paths relative to the caller's location:
+`LexerKit.load_lexer` accepts a single `path` argument.
+Relative paths are resolved from the current working directory (`Dir.pwd`).
+For library code, build an absolute path with `File.expand_path(..., __dir__)`:
 
 ```ruby
 # In lib/my_gem/parser.rb:
 
 # Loads lib/my_gem/json.lkt1
-LexerKit.load_lexer("json.lkt1")
+LexerKit.load_lexer(File.expand_path("json.lkt1", __dir__))
 # Loads lib/my_gem/json.lkb1
-LexerKit.load_lexer("json.lkb1")
+LexerKit.load_lexer(File.expand_path("json.lkb1", __dir__))
 
 # Loads lib/my_gem/lexers/json.lkt1
-LexerKit.load_lexer("json.lkt1", dir: "lexers")
+LexerKit.load_lexer(File.expand_path("lexers/json.lkt1", __dir__))
 # Loads lib/my_gem/lexers/json.lkb1
-LexerKit.load_lexer("json.lkb1", dir: "lexers")
+LexerKit.load_lexer(File.expand_path("lexers/json.lkb1", __dir__))
 
 # Loads data/lexers/json.lkt1 (from lib/my_gem/)
-LexerKit.load_lexer("json.lkt1", dir: "../../data/lexers")
+LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 # Loads data/lexers/json.lkb1 (from lib/my_gem/)
-LexerKit.load_lexer("json.lkb1", dir: "../../data/lexers")
+LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 ```
-
-Note: The `dir:` parameter only accepts relative paths. Absolute paths are not allowed.
 
 ---
 
@@ -1039,7 +1060,7 @@ Note: The `dir:` parameter only accepts relative paths. Absolute paths are not a
 ### B.2 Error Handling
 
 - Unmatched input: MATCH_RANGE with (0, 255) matches any byte for error recovery
-- Error token: EMIT_ERROR emits a single-byte error token
+- Error token: EMIT_ERROR emits a token for the current match; the compiler emits MATCH_RANGE first, so the default error token is one byte (pending token ID can override)
 - Continuation: After error, execution continues from next byte
 
 ### B.3 Limits
@@ -1061,3 +1082,4 @@ Note: The `dir:` parameter only accepts relative paths. Absolute paths are not a
 | 1.0 | 2026-01 | Initial specification |
 | 1.1 | 2026-01 | Added `DFA_RUN_IF_MATCH` opcode with embedded fail target |
 | 1.2 | 2026-01 | Documented bytecode optimizations, new combined opcodes, and obsolete legacy opcodes |
+| 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |

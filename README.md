@@ -1,12 +1,12 @@
 # LexerKit
 
 A high-performance lexer toolkit for Ruby.
-Define tokenizers using a simple DSL and achieve fast lexical analysis with a C extension.
+Define tokenizers using a simple DSL and achieve fast lexical analysis with a Rust native extension.
 
 ## Features
 
 - Simple DSL: Define lexers with an intuitive Ruby DSL
-- High Performance: Native execution via C extension
+- High Performance: Native execution via Rust extension
 - Minimal Allocation: Stream API avoids Ruby token objects; token objects are created on-demand when needed
 - Serialization: Save and load compiled lexers to/from files
 - Regex Support: Regular expression patterns are automatically compiled to DFAs
@@ -152,14 +152,16 @@ token :COMMENT,    /#[^\n]*/, skip: true
 token :DQUOTE, '"', push: :string_mode
 ```
 
-### error - Error Token
+### error - Error Token (Deprecated)
 
-Defines a fallback token for unmatched characters.
+`error` DSL is deprecated. LexerKit always uses `:INVALID` as the fallback token.
 
 ```ruby
+# Deprecated: warning is shown, argument is ignored
+error :UNMATCHED_CHAR
 ```
 
-Error tokens match one character at a time when no pattern matches.
+Unmatched input is recovered one byte at a time as `:INVALID`.
 
 ### keyword - Keyword Definition
 
@@ -263,10 +265,10 @@ lexer = builder.compile
 lexer.tokens        # => [:NUMBER, :PLUS, :MINUS, ...]
 
 # ID to name
-lexer.token_name(0) # => :NUMBER
+lexer.token_name(8) # => :NUMBER  (user-defined tokens start at 8)
 
 # Name to ID
-lexer.token_id(:PLUS) # => 1
+lexer.token_id(:PLUS) # => 9
 
 # Version
 lexer.version       # => 1
@@ -342,7 +344,8 @@ Save compiled lexers to `.lkt1` files for fast startup.
 ```ruby
 # Compile and save
 lexer = builder.compile
-LexerKit::Generator.new(lexer).write_lkt("lexer.lkt1")
+LexerKit::Format::LKT1.save(lexer, path: "lexer.lkt1")
+LexerKit::Format::LKB1.save(lexer, path: "lexer.lkb1")
 ```
 
 Or use the CLI:
@@ -503,11 +506,11 @@ JSON lexer benchmark results (10MB, ~2.6 million tokens):
 $ bundle exec ruby benchmark/json_lexer_benchmark.rb
 
 Comparison:
-        LexerKit (C):        4.0 i/s
+        LexerKit (Rust):     4.0 i/s
        StringScanner:        0.5 i/s - 8.77x  slower
 ```
 
-The C extension is approximately 8.8x faster than StringScanner.
+The Rust extension is approximately 8.8x faster than StringScanner.
 
 ### Compile Time vs .lkt1 Loading
 
@@ -556,7 +559,7 @@ See [Serialization](#serialization) for loading patterns.
                     |
                     v lex
 +-----------------------------------------+
-|           VM (C ext / Pure Ruby)        |
+|         VM (Rust native extension)      |
 |  - Instruction execution loop           |
 |  - DFA transitions                      |
 |  - yield (token_id, start, length)      |

@@ -1,0 +1,103 @@
+# VM Interface Specification
+
+This document defines the interface boundary between Ruby and the native VM implementation.
+
+## Overview
+
+The LexerKit VM executes compiled lexer programs (bytecode) to tokenize input. The interface is designed to:
+
+1. Be implementation-agnostic (C, Rust, or other languages can implement the VM)
+2. Minimize Ruby boundary crossings for performance
+3. Provide clear contracts for each operation
+
+## Entry Points
+
+### CompiledProgram#lowlevel_each(bytes)
+
+The main entry point for lexing input.
+
+```ruby
+# @param bytes [String] Input bytes (ASCII-8BIT encoding)
+# @yield [token_id, start, len] For each token
+# @return [nil]
+program.lowlevel_each(input.b) do |token_id, start, len|
+  # token_id: Integer
+  # start: Integer (byte offset in input)
+  # len: Integer (byte length of token)
+end
+```
+
+**Behavior:**
+- Processes input from start to end
+- Yields each token as it's recognized
+- Handles mode stack internally
+- Stops when input is exhausted or HALT opcode is reached
+
+### Runner
+
+Streaming interface. `CompiledProgram#stream` returns a Runner that wraps the
+underlying Rust-defined `LexStream`.
+
+```ruby
+runner = program.stream(input)
+until runner.eof?
+  puts "Token: #{runner.token_id} at #{runner.start}..#{runner.start + runner.len}"
+  runner.advance
+end
+```
+
+**Methods:**
+- `#advance` - Consume the current token and advance to the next token
+- `#token_id` - Current token ID (Integer)
+- `#start` - Token start position (Integer)
+- `#len` - Token length (Integer)
+- `#eof?` - True if at end of input
+- `#peek_token_id(n = 1)`, `#peek_start(n = 1)`, `#peek_len(n = 1)` - Lookahead accessors
+- `#make_token`, `#line_col` - Convenience helpers via `Core::Source`
+
+## Internal VM Helpers
+
+The native VM helper functions are not currently exposed as public Ruby APIs.
+Tests and debug tools should rely on the compiled program interfaces instead.
+
+## Error Handling
+
+### RuntimeError
+
+Raised for VM execution errors:
+- Mode stack overflow (exceeds 64 levels)
+
+### ArgumentError
+
+Raised for invalid arguments during program loading:
+- Invalid program data or truncation while loading native structures
+-- Overflow conditions when decoding native data
+### NativeExtensionError
+
+Raised when the Rust extension is not loaded.
+
+## Thread Safety
+
+The VM is designed to be thread-safe for reading. Multiple threads can execute
+the same compiled program on different inputs simultaneously. The program data
+is immutable after loading. Streaming uses thread-local state during stream
+creation; callers should not invoke low-level class constructors directly.
+
+## Memory Limits
+
+| Resource | Limit | Notes |
+|----------|-------|-------|
+| Mode stack | 64 levels | RuntimeError on overflow |
+| Steps per token | 10,000 | Prevents infinite loops |
+| DFA states | 65,535 | uint16_t limit |
+| Token IDs | 65,535 | uint16_t limit |
+| Instruction count | 16,777,215 | 24-bit instruction address limit |
+| Input size | platform-dependent | `usize` limit |
+
+## Encoding
+
+All input is treated as raw bytes (ASCII-8BIT). The VM does not interpret
+character encodings. Token boundaries are byte offsets, not character offsets.
+
+For UTF-8 text, DFA patterns handle multi-byte sequences through explicit
+byte class mappings.
