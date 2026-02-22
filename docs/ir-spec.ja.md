@@ -2,7 +2,7 @@
 
 Version: 1.0
 
-本ドキュメントは、LexerKit中間表現（IR）の正式仕様を提供します。他言語での互換性のあるlexerエンジンの実装を可能にします。
+本ドキュメントは、LexerKit中間表現（IR）の正式仕様を提供します。言語に依存せずlexerエンジンの実装を可能にするためのものです。
 
 ## 目次
 
@@ -18,7 +18,9 @@ Version: 1.0
 
 ## 1. 概要
 
-LexerKitはlexer定義をバイトコードベースのIRにコンパイルし、仮想マシンで実行します。IRの設計目標:
+LexerKitはlexer定義をバイトコードベースのIRにコンパイルし、仮想マシンで実行します。
+
+IRの設計目標は以下のとおりです。
 
 - ゼロアロケーション: トークンは `(token_id, start, length)` のタプルで返却
 - 決定的実行: DFAベースのマッチングでバックトラックなし
@@ -26,13 +28,13 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 
 ### 1.1 設計原則
 
-1. ホットパスはネイティブで: lex中にRubyオブジェクトを生成しない
+1. ホットパスはネイティブ内で実現可能: lex中にRubyオブジェクトを生成しない
 2. バイトオフセットで位置指定: 全ての位置は文字オフセットではなくバイトオフセット
 3. 関心の分離: コンパイルと実行は完全に別フェーズ
 
 ### 1.2 トークンID予約
 
-トークンIDは16ビット符号なし整数で、以下のように予約されている:
+トークンIDは16ビット符号なし整数で、以下のように予約されています。
 
 | ID範囲 | 名前 | 説明 |
 |--------|------|------|
@@ -41,15 +43,18 @@ LexerKitはlexer定義をバイトコードベースのIRにコンパイルし�
 | 2-7 | RESERVED | 将来のために予約 |
 | 8以上 | ユーザートークン | ユーザー定義トークン |
 
-VMは有効なIDのトークンのみを発行する:
+VMは有効なIDのトークンのみを発行します。
+
 - `INVALID_TOKEN_ID`（1）: エラートークン用
 - ユーザートークン（8以上）
 
-センチネル/予約ID（0, 2-7）または長さ0のトークンはランタイムでサイレントスキップされる。
+センチネル/予約ID（0, 2-7）または長さ0のトークンはランタイムでサイレントスキップされます。
 
 ---
 
 ## 2. アーキテクチャ
+
+CompiledProgramは以下の図のように構成されています。
 
 ```
 +-----------------------------------------------------------+
@@ -70,7 +75,7 @@ VMは有効なIDのトークンのみを発行する:
 
 ## 3. 命令セット
 
-各命令は4バイト: 1バイトのオペコード + 3バイトの引数（ビッグエンディアン、符号なし）。
+各命令は4バイトです。1バイトのオペコード + 3バイトの引数（ビッグエンディアン、符号なし）で構成されます。
 
 ### 3.1 命令エンコーディング
 
@@ -85,7 +90,7 @@ VMは有効なIDのトークンのみを発行する:
 
 ### 3.1.1 分割引数エンコード
 
-一部の命令は24ビット引数を2つの符号なしフィールドに分割する。
+一部の命令は24ビット引数を2つの符号なしフィールドに分割します。
 
 - 10+14分割: 上位10ビット（0-1023）、下位14ビット（0-16383）。
   使用命令: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`.
@@ -116,7 +121,6 @@ VMは有効なIDのトークンのみを発行する:
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | 範囲内の1バイトをマッチ |
 | `ADVANCE_MATCH` | `0x15` | - | last_match_len だけ位置を進める |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | 失敗時ジャンプ先埋め込み型リテラルマッチ |
-| `LITERAL_TRIE_RUN` | `0x46` | const_id | リテラルTrieを実行 |
 
 `SCAN_UNTIL`: デリミタ文字列（定数プールから取得）が見つかるまで入力をスキャン。デリミタ直前まで位置を進める。デリミタが見つからない場合はEOFまで進む。
 
@@ -131,8 +135,6 @@ VMは有効なIDのトークンのみを発行する:
 `ADVANCE_MATCH`: `last_match_len` だけ `pos` を進める。
 
 `MATCH_LITERAL_OR_JUMP`: 単一候補リテラル用の最適化命令。引数に定数ID（10bit、最大1024）と失敗時ジャンプ先（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ、失敗時は`fail_target`へ直接ジャンプ。
-
-`LITERAL_TRIE_RUN`: リテラルTrieを実行し、最長のリテラル一致を探す。成功時は位置を進め、`last_match_len`、`last_match_order`、`last_match_ip`を設定する。最適化VMでは`best_match_*`更新と`pos`の`mark`復帰を内蔵する。失敗時は`last_match_len = 0`とし、`pos`を`mark`へ戻す。
 
 #### 制御フロー操作
 
@@ -149,11 +151,11 @@ VMは有効なIDのトークンのみを発行する:
 | オペコード | 値 | 引数 | 説明 |
 |-----------|-----|------|------|
 | `PUSH_MODE` | `0x30` | mode_id | モードをスタックにプッシュ |
-| `POP_MODE` | `0x31` | - | スタックからモードをポップ、モード開始位置にジャンプ |
+| `POP_MODE` | `0x31` | - | スタックに要素があればポップし、現在モードの開始位置にジャンプ |
 
-モードスタック: 最大深度は実装依存（推奨: 64）。スタックアンダーフローはエラー。
+モードスタック: 最大深度は実装依存（推奨: 64）。オーバーフロー時は停止し、アンダーフローは no-op（モード不変）。
 
-#### トークン操作
+#### トークン操作 (Emit / Match 処理)
 
 | オペコード | 値 | 引数 | 説明 |
 |-----------|-----|------|------|
@@ -163,6 +165,7 @@ VMは有効なIDのトークンのみを発行する:
 | `MARK` | `0x43` | - | 現在位置をトークン開始としてマーク |
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | トークン発行＋ジャンプを1命令に統合 |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | マッチしたテキストをキーワードテーブルで検索 |
+| `LITERAL_TRIE_RUN` | `0x46` | const_id | リテラルTrieを実行 |
 | `CLEAR_BEST` | `0x49` | - | 最良マッチの追跡をリセット |
 | `COMMIT_BEST` | `0x4C` | offset | 最良マッチにジャンプ（なければデフォルト） |
 | `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | マッチ順序とアクションを統合設定 |
@@ -181,6 +184,8 @@ VMは有効なIDのトークンのみを発行する:
 
 `COMMIT_BEST`: 最良マッチがあれば `pos = mark + best_match_len` に進めて `best_match_ip` にジャンプする。なければ引数のデフォルトオフセットにジャンプする。
 
+`LITERAL_TRIE_RUN`: リテラルTrieを実行し、最長のリテラル一致を探す。成功時は位置を進め、`last_match_len`、`last_match_order`、`last_match_ip`を設定する。VMは`best_match_*`更新と`pos`の`mark`復帰を行う。失敗時は`last_match_len = 0`とし、`pos`を`mark`へ戻す。
+
 `LITERAL_TRIE_COMMIT`: リテラルのみの高速パス。最良マッチをクリアしてからリテラルTrieを実行し、確定する。
 - マッチあり: `pos = mark + best_match_len` に進めて `best_match_ip` にジャンプ
 - マッチなし: `fail_target` にジャンプ
@@ -189,7 +194,7 @@ VMは有効なIDのトークンのみを発行する:
 
 ### 3.3 バイトコード最適化と互換性
 
-コンパイラは `DFA_RUN_IF_MATCH` / `MATCH_LITERAL_OR_JUMP` / `EMIT_AND_JUMP` / `SET_MATCH` のような統合オペコードを出力して命令数を削減する。最長一致処理では `LITERAL_TRIE_RUN` と `SET_MATCH` が最良マッチ更新と `mark` 位置復帰を内蔵する。
+コンパイラは `DFA_RUN_IF_MATCH` / `MATCH_LITERAL_OR_JUMP` / `EMIT_AND_JUMP` / `SET_MATCH` のような統合オペコードを使用することで命令数を削減しています。最長一致処理では `LITERAL_TRIE_RUN` と `SET_MATCH` が最良マッチの更新と `mark` 位置への復帰を合わせて行います。
 
 #### 特殊操作
 
@@ -203,7 +208,7 @@ VMは有効なIDのトークンのみを発行する:
 
 ### 4.1 DFAテーブル
 
-DFAテーブルはバイトクラス圧縮を使用してメモリ使用量を削減します。
+DFAテーブルは、バイトクラス圧縮によりメモリ使用量を抑える構造になっています。
 
 ```
 DFATable {
@@ -242,7 +247,7 @@ function dfa_run(table, input, pos):
 
 ### 4.2 ジャンプテーブル
 
-ジャンプテーブルは先頭バイトディスパッチ用にバイトを命令オフセットにマップします。
+ジャンプテーブルは、先頭バイトで分岐するために、各バイト値を命令オフセットへ対応付けます。
 
 ```
 JumpTable {
@@ -253,7 +258,7 @@ JumpTable {
 
 ### 4.3 キーワードテーブル
 
-キーワードテーブルはマッチした文字列をトークンIDにマップします。
+キーワードテーブルは、マッチした文字列をトークンIDへ変換するための対応表です。
 
 ```
 KeywordTable {
@@ -264,7 +269,7 @@ KeywordTable {
 
 ### 4.4 定数プール
 
-SCAN_UNTIL、MATCH_LITERAL、SCAN_INDENTED_DELIMで使用する文字列定数またはバイナリ。
+定数プールには、`SCAN_UNTIL`、`MATCH_LITERAL`、`SCAN_INDENTED_DELIM` で参照する文字列定数やバイナリデータを格納します。
 
 ```
 ConstantPool {
@@ -274,7 +279,7 @@ ConstantPool {
 
 ### 4.5 テキストブロック設定
 
-SCAN_INDENTED_DELIMで使用する設定構造体。定数プール内にバイナリとして格納する。
+`TextBlockConfig` は `SCAN_INDENTED_DELIM` が使う設定を保持します。定数プールにはバイナリとして格納します。
 
 ```
 TextBlockConfig {
@@ -288,9 +293,9 @@ TextBlockConfig {
 }
 ```
 
-ヘッダサイズ: 8バイト (version + flags + open_len + close_len + escape_len)
+ヘッダサイズは 8 バイトです（`version + flags + open_len + close_len + escape_len`）。
 
-注意: インデント部分のタブは許可されず、lexer失敗となる。コンテンツ内のタブは許可。
+注意: インデント部分にタブは使えません（使うと lexer は失敗します）。コンテンツ本文中のタブは使用できます。
 
 #### フラグ
 
@@ -308,7 +313,7 @@ TextBlockConfig {
 
 ### 4.6 エスケープ設定
 
-SCAN_UNTIL_ESCAPE 用の設定構造体。定数プールにバイナリBlobとして格納する。
+`EscapeConfig` は `SCAN_UNTIL_ESCAPE` 用の設定構造体です。定数プールにはバイナリBlobとして格納します。
 
 ```
 EscapeConfig {
@@ -321,7 +326,7 @@ EscapeConfig {
 
 ### 4.7 リテラルTrie
 
-LITERAL_TRIE_RUNで使用するリテラルTrie。定数プール内にバイナリとして格納する。
+リテラルTrieは `LITERAL_TRIE_RUN` で使用します。定数プールにはバイナリとして格納します。
 
 ```
 LiteralTrie {
@@ -344,11 +349,11 @@ Edge {
 }
 ```
 
-各ノードは `[edge_start, edge_count)` の範囲で子エッジを参照する。エッジはノードごとにバイト順で並べる。
+各ノードは `[edge_start, edge_count)` の範囲で子エッジを参照します。エッジは、ノードごとにバイト値の昇順で並べます。
 
 ### 4.8 ネイティブローダー形式（load_from_ruby）
 
-これらは `load_from_ruby` がRubyデータをネイティブ拡張に読み込む際のインメモリ形式であり、`.lkt1` や `.lkb1` のシリアライズ形式ではない。
+ここで示す形式は、`load_from_ruby` が Ruby データをネイティブ拡張へ読み込むときのインメモリ表現です。`.lkt1` / `.lkb1` のシリアライズ形式とは別物です。
 
 ```
 DFATableNative {
@@ -514,7 +519,7 @@ VMState {
 
 ### 6.2 実行ループ
 
-以下の疑似コードは説明用であり、実行可能ではありません。C実装が唯一の正とします。
+以下の疑似コードは説明用であり、実行可能ではありません。Rust実装が唯一の正とします。
 
 ゼロ進捗検出: `EMIT` / `EMIT_SKIP` / `EMIT_AND_JUMP` / `EMIT_SKIP_AND_JUMP` は、`pos` が進まない操作が `MAX_ZERO_PROGRESS_TOKENS` 連続した場合に停止します。
 
@@ -692,7 +697,8 @@ function execute(program, input):
                 state.pc = program.modes[instr.arg]
 
             case POP_MODE:
-                state.mode = state.mode_stack.pop()
+                if state.mode_stack is not empty:
+                    state.mode = state.mode_stack.pop()
                 state.pc = program.modes[state.mode]
 
             case KEYWORD_LOOKUP:
@@ -767,7 +773,8 @@ function execute(program, input):
 モードはコンテキスト依存のレキシングを可能にします。各モードは独自の命令シーケンスを持ちます。
 
 - `PUSH_MODE`: 現在のモードIDをモードスタックに保存し、指定モードの開始オフセットにジャンプ
-- `POP_MODE`: モードスタックからモードIDを復元し、そのモードの開始オフセットにジャンプ
+- `POP_MODE`: モードスタックに要素があればモードIDを復元し、そのモードの開始オフセットにジャンプ
+  （スタックが空の場合はモードを変更せず継続）
   （モードスタック深さは64に制限され、オーバーフロー時は停止）
 
 例: 文字列解析
@@ -923,7 +930,7 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 | `MATCH_RANGE` | `0x14` | リテラル | バイト範囲をマッチ |
 | `ADVANCE_MATCH` | `0x15` | リテラル | 最後のマッチ長だけ進める |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | リテラル | 失敗時ジャンプ先埋め込みリテラルマッチ |
-| `LITERAL_TRIE_RUN` | `0x46` | リテラル | リテラルTrieを実行 |
+| `LITERAL_TRIE_RUN` | `0x46` | トークン | リテラルTrieを実行 |
 | `SWITCH_BYTE` | `0x20` | 制御 | バイト値で分岐 |
 | `JUMP` | `0x21` | 制御 | 無条件ジャンプ |
 | `JUMP_IF_EOF` | `0x24` | 制御 | EOF時ジャンプ |

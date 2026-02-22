@@ -114,7 +114,6 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | Match single byte in range [min, max] |
 | `ADVANCE_MATCH` | `0x15` | - | Advance position by `last_match_len` |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
-| `LITERAL_TRIE_RUN` | `0x46` | const_id | Run literal trie from current position |
 
 `SCAN_UNTIL`: Scans input until the delimiter string (from constant pool) is found. Advances position to just before the delimiter. If delimiter not found, advances to EOF.
 
@@ -129,8 +128,6 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 `ADVANCE_MATCH`: Advances `pos` by `last_match_len` without performing a new match.
 
 `MATCH_LITERAL_OR_JUMP`: Optimized literal match for single-candidate tokens. The argument encodes the constant pool ID (10 bits, max 1024) and fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction. On failure, jumps directly to `fail_target`.
-
-`LITERAL_TRIE_RUN`: Executes a literal trie (from constant pool) to find the longest literal match. On success, advances position by the match length and sets `last_match_len`, `last_match_order`, and `last_match_ip`. The optimized VM also updates `best_match_*` and resets `pos` to `mark`. On failure, sets `last_match_len = 0` and resets `pos` to `mark`.
 
 #### Control Flow Operations
 
@@ -147,11 +144,11 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 | Opcode | Value | Argument | Description |
 |--------|-------|----------|-------------|
 | `PUSH_MODE` | `0x30` | mode_id | Push mode onto mode stack |
-| `POP_MODE` | `0x31` | - | Pop mode from stack, jump to mode start |
+| `POP_MODE` | `0x31` | - | Pop mode from stack if available, jump to current mode start |
 
-`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Stack underflow is an error.
+`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Overflow halts execution; underflow is a no-op (mode remains unchanged).
 
-#### Token Operations
+#### Token Operations (Emit / Match Resolution)
 
 | Opcode | Value | Argument | Description |
 |--------|-------|----------|-------------|
@@ -161,6 +158,7 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 | `MARK` | `0x43` | - | Mark current position as token start |
 | `EMIT_AND_JUMP` | `0x44` | (token_id << 14) \| jump_target | Emit token and jump in one instruction |
 | `KEYWORD_LOOKUP` | `0x45` | table_id | Look up matched text in keyword table |
+| `LITERAL_TRIE_RUN` | `0x46` | const_id | Run literal trie from current position |
 | `CLEAR_BEST` | `0x49` | - | Clear best match tracking |
 | `COMMIT_BEST` | `0x4C` | offset | Jump to best action or default |
 | `SET_MATCH` | `0x4D` | (order << 14) \| action_ip | Combined set match + best update + reset |
@@ -178,6 +176,8 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 `SET_MATCH`: Combined opcode for regex candidates. The argument encodes the order (10 bits, max 1024) and action offset (14 bits, max 16384). It sets `last_match_order` and `last_match_ip`, updates `best_match_*` if better, and resets `pos` to `mark`.
 
 `COMMIT_BEST`: If a best match exists, advances `pos = mark + best_match_len` and jumps to `best_match_ip`. Otherwise, jumps to the provided default offset.
+
+`LITERAL_TRIE_RUN`: Executes a literal trie (from constant pool) to find the longest literal match. On success, advances position by the match length and sets `last_match_len`, `last_match_order`, and `last_match_ip`. The optimized VM also updates `best_match_*` and resets `pos` to `mark`. On failure, sets `last_match_len = 0` and resets `pos` to `mark`.
 
 `LITERAL_TRIE_COMMIT`: Combined literal-only fast path. Clears best match, runs the literal trie, then commits:
 - On match: `pos = mark + best_match_len` and jump to `best_match_ip`
@@ -692,7 +692,8 @@ function execute(program, input):
                 state.pc = program.modes[instr.arg]
 
             case POP_MODE:
-                state.mode = state.mode_stack.pop()
+                if state.mode_stack is not empty:
+                    state.mode = state.mode_stack.pop()
                 state.pc = program.modes[state.mode]
 
             case KEYWORD_LOOKUP:
@@ -766,7 +767,8 @@ Key invariants:
 Modes enable context-sensitive lexing. Each mode has its own instruction sequence.
 
 - PUSH_MODE: Pushes current mode ID to mode stack, jumps to mode's start offset
-- POP_MODE: Pops mode ID from stack, jumps to that mode's start offset
+- POP_MODE: Pops mode ID from stack if available, jumps to that mode's start offset
+  (if stack is empty, mode is unchanged and execution continues)
   (mode stack depth is limited to 64; overflow halts execution)
 
 Example: String parsing
@@ -979,7 +981,7 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | `MATCH_RANGE` | `0x14` | Literal | Match byte range |
 | `ADVANCE_MATCH` | `0x15` | Literal | Advance position by last match |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | Literal | Match literal with embedded fail target |
-| `LITERAL_TRIE_RUN` | `0x46` | Literal | Run literal trie |
+| `LITERAL_TRIE_RUN` | `0x46` | Token | Run literal trie |
 | `SWITCH_BYTE` | `0x20` | Control | Branch on byte value |
 | `JUMP` | `0x21` | Control | Unconditional jump |
 | `JUMP_IF_EOF` | `0x24` | Control | Jump at EOF |
