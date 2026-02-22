@@ -1,0 +1,645 @@
+# LexerKit DSLリファレンス
+
+LexerKitのDSL（ドメイン特化言語）でlexer（字句解析器）を定義するためのリファレンスです。
+
+## 概要
+
+LexerKitのlexerは `LexerKit.build` ブロック内で定義し、`compile` でコンパイルして使用します。
+
+```ruby
+require 'lexer_kit'
+
+lexer = LexerKit.build do
+  # ここにトークン定義を記述
+  token :NUMBER, /[0-9]+/
+  token :PLUS,   "+"
+end.compile
+```
+
+## LexerKit.build
+
+lexer定義のエントリポイントです。ブロック内でDSLメソッドを呼び出してトークンやモードを定義します。
+
+```ruby
+builder = LexerKit.build do
+  # DSLメソッドの呼び出し
+end
+```
+
+戻り値は `LexerKit::Builder` オブジェクトです。`compile` を呼ぶと `CompiledProgram` に変換されます。
+
+## token
+
+トークンを定義します。
+
+```ruby
+token :TOKEN_NAME, pattern, options
+```
+
+### 引数
+
+| 引数 | 型 | 説明 |
+|------|-----|------|
+| name | Symbol | トークン名（大文字推奨） |
+| pattern | String / Regexp / RegexAstProvider互換オブジェクト | マッチパターン |
+| options | Hash | オプション（後述） |
+
+### パターン
+
+#### 文字列パターン
+
+固定文字列に完全一致します。演算子や区切り文字向けです。
+
+```ruby
+token :ARROW,     "->"
+token :LBRACE,    "{"
+token :SEMICOLON, ";"
+```
+
+#### 正規表現パターン
+
+正規表現にマッチします。可変長のテキスト向けです。内部でDFAにコンパイルされます。
+
+```ruby
+token :IDENT,  /[a-zA-Z_][a-zA-Z0-9_]*/
+token :NUMBER, /[0-9]+(\.[0-9]+)?/
+token :STRING, /"(?:[^"\\]|\\.)*"/
+```
+
+`LexerKit.utf8_range(...)` のようなパターン生成オブジェクトも指定できます。
+
+### オプション
+
+| オプション | 型 | 説明 |
+|-----------|-----|------|
+| `skip` | Boolean | `true` のとき、マッチしてもトークンを出力しない |
+| `push` | Symbol | マッチ後に指定モードをスタックにプッシュ |
+| `pop` | Boolean | `true` のとき、マッチ後に現在モードをポップ |
+| `meta` | Hash | トークンに付与する任意のメタデータ（`Token#meta` で参照） |
+
+```ruby
+# スキップ
+token :WS,      /[ \t]+/, skip: true
+token :COMMENT,  /#[^\n]*/, skip: true
+
+# モード遷移
+token :DQUOTE, '"', push: :string
+
+# メタデータ
+token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/, meta: { category: "identifier", color: "blue" }
+```
+
+`push` と `pop` を同時指定した場合、現在実装では `push` が優先されます（`pop` は無視されます）。
+
+### マッチング規則
+
+- 最長一致: 複数パターンがマッチする場合、最も長くマッチするものが選ばれます
+- 定義順優先: 同じ長さの場合、先に定義されたトークンが優先されます
+
+```ruby
+token :EQ,   "="    # 1文字
+token :EQEQ, "=="   # 2文字 — "==" は EQEQ にマッチ（最長一致）
+```
+
+### 定義順のベストプラクティス
+
+長いパターンを先に定義します。最長一致により結果は変わりませんが、可読性が向上します。
+
+```ruby
+# 推奨
+token :ARROW, "->"
+token :MINUS, "-"
+
+# リテラルキーワードは正規表現より先に
+token :TRUE,  "true"
+token :FALSE, "false"
+token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/
+```
+
+## keyword
+
+識別子パターンの中からキーワード（予約語）を区別するために使用します。
+
+```ruby
+keyword :TOKEN_NAME, "keyword_string"
+```
+
+### 動作
+
+1. 識別子パターン（`:IDENT` など）がテキストにマッチ
+2. マッチしたテキストをキーワードテーブルで検索（O(1)）
+3. キーワードが見つかればキーワードトークンを出力
+4. 見つからなければ識別子トークンを出力
+
+```ruby
+token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/
+
+keyword :IF,     "if"
+keyword :ELSE,   "else"
+keyword :WHILE,  "while"
+```
+
+入力 `if` → `:IF` トークン、入力 `iffy` → `:IDENT` トークンとなります。
+
+### 注意事項
+
+- `keyword` と `token :IDENT` の定義順は任意です（コンパイル時に解決されます）
+- キーワード判定は「キーワード文字列に実際にマッチする正規表現トークン」にだけ適用されます
+- キーワード文字列にマッチする正規表現トークンがない場合、そのキーワードは実行時には発火しません（トークンID定義だけ残ります）
+- デフォルトでは大文字小文字を区別します
+
+## define_keywords
+
+複数のキーワードを一括定義します。
+
+```ruby
+define_keywords :if, :else, :while, :for, :return
+```
+
+小文字シンボルから大文字トークン名を自動生成します。
+
+| 呼び出し | 等価な keyword 呼び出し |
+|----------|----------------------|
+| `define_keywords :if` | `keyword :IF, "if"` |
+| `define_keywords :else` | `keyword :ELSE, "else"` |
+
+値は小文字に正規化されます。大文字のキーワード値が必要な場合は `keyword` を直接使用してください。
+
+## mode
+
+文脈依存のレキシングのためにモードを定義します。モードはスタックで管理され、`push` / `pop` で遷移します。
+
+```ruby
+mode :mode_name do
+  # このモードで有効なトークン定義
+end
+```
+
+### デフォルトモード
+
+`mode` ブロックの外に定義されたトークンはデフォルトモード（`:default`）に属します。
+
+### モードスタック
+
+初期状態は `[default]` です。
+
+```
+初期:     [default]
+push:str  [default, string]     # string モードに遷移
+push:interp [default, string, interpolation]  # ネスト
+pop       [default, string]     # interpolation を抜ける
+pop       [default]             # string を抜ける
+```
+
+モードスタックが空の状態で `pop: true` が実行された場合、現在実装では no-op（`:default` のまま継続）です。
+
+### 例: 文字列リテラル
+
+```ruby
+LexerKit.build do
+  token :DQUOTE, '"', push: :string
+  token :IDENT,  /[a-z]+/
+
+  mode :string do
+    token :STRING_CONTENT, /[^"\\]+/
+    token :ESCAPE,         /\\./
+    token :DQUOTE,         '"', pop: true
+  end
+end
+```
+
+### 例: ネストした補間
+
+```ruby
+LexerKit.build do
+  token :DQUOTE, '"', push: :string
+
+  mode :string do
+    token :STRING_CONTENT, /[^"$\\]+/
+    token :ESCAPE, /\\./
+    token :DOLLAR_BRACE, "${", push: :interpolation
+    token :DQUOTE, '"', pop: true
+  end
+
+  mode :interpolation do
+    token :IDENT, /[a-z]+/
+    token :DOT, "."
+    token :RBRACE, "}", pop: true
+  end
+end
+```
+
+## scan_until
+
+開始・終了デリミタで囲まれたテキストを1トークンとして取得します。内部の解析は行いません。ブロックコメントに最適です。
+
+```ruby
+scan_until :TOKEN_NAME, open: "開始", close: "終了", options
+```
+
+### 引数
+
+| 引数 | 型 | 説明 |
+|------|-----|------|
+| name | Symbol | トークン名 |
+| open | String | 開始デリミタ |
+| close | String | 終了デリミタ |
+| escape | String | 終了デリミタを無効化するエスケープ（省略可） |
+| skip | Boolean | スキップするか（省略可） |
+
+トークンの内容にデリミタは含まれません。
+
+```ruby
+# ブロックコメント /* ... */
+scan_until :BLOCK_COMMENT, open: "/*", close: "*/", skip: true
+
+# 文字列（\" は終端として扱わない）
+scan_until :STRING_BODY, open: '"', close: '"', escape: '\\"'
+```
+
+終了デリミタが見つからない場合は EOF までを1トークンとして扱います。
+
+## delimited
+
+デリミタで区切られたテキストをスキャンし、デリミタ内部では別のトークン定義で解析します。テンプレートエンジンに最適です。
+
+```ruby
+delimited :TEXT_TOKEN, delimiter: "開始デリミタ", options do
+  # 内部モードのトークン定義
+  token :CLOSE, "閉じデリミタ", pop: true
+end
+```
+
+### 引数
+
+| 引数 | 型 | 説明 |
+|------|-----|------|
+| name | Symbol | テキスト部分のトークン名 |
+| delimiter | String | テキスト部分を終了して内部モードに入るデリミタ |
+| escape | String | `delimiter` を無効化するエスケープシーケンス（省略可） |
+| pop | Boolean | ブロック無しで使う場合に、デリミタ消費後にモードをポップするか（省略可） |
+| skip | Boolean | テキスト部分（`name`）を出力しないか（省略可） |
+
+### 動作
+
+1. `delimiter` が見つかるまでテキストをスキャン（`name` トークン）
+2. `delimiter` にマッチしたら、ブロックを渡した場合は内部モードに遷移
+3. 内部モード内で `pop: true` のトークンにマッチすると元のモードに戻る
+4. ブロックを省略した場合は、`delimiter` 消費後に同じモードで継続（`pop: true` 指定時は1段ポップ）
+
+### 実装上の重要な制約
+
+- `delimited` を定義したモードは「delimited専用モード」としてコンパイルされます。通常の `token` ルールと混在させても、実行時は `delimited` 側の動作が優先されます。
+- 同一モードに複数の `delimited` を定義した場合、現在実装では最後に定義したものだけが有効です。
+- `delimiter` が見つからない場合、テキストは EOF まで `name` トークンとして取得されます。
+
+### 例: テンプレートエンジン
+
+```ruby
+LexerKit.build do
+  delimited :TEXT, delimiter: "{{" do
+    token :IDENT, /[a-zA-Z_]+/
+    token :DOT,   "."
+    token :CLOSE, "}}", pop: true
+  end
+end
+```
+
+入力 `Hello, {{user.name}}!` のトークン列:
+
+```
+TEXT   "Hello, "
+IDENT  "user"
+DOT    "."
+IDENT  "name"
+CLOSE  "}}"
+TEXT   "!"
+```
+
+### エスケープ
+
+`escape` を指定すると、デリミタ位置でのエスケープが可能です。テキスト内容は変換されず、エスケープ文字列がそのまま残ります。
+
+```ruby
+delimited :TEXT, delimiter: "{[", escape: "{[{]}" do
+  token :CLOSE, "]}", pop: true
+end
+```
+
+## text_block
+
+行頭・インデントを考慮した複数行テキストブロックを扱います。Jsonnetの `|||...|||` のような構文向けです。
+
+```ruby
+text_block :TOKEN_NAME, open: "開始", close: "終了", options
+```
+
+### 引数
+
+| 引数 | 型 | 説明 |
+|------|-----|------|
+| name | Symbol | トークン名 |
+| open | String | 開始デリミタ |
+| close | String | 終了デリミタ |
+| indent | Symbol | インデントルール |
+| escape | String | エスケープシーケンス（省略可） |
+
+### インデントルール
+
+| 値 | 説明 |
+|----|------|
+| `:same_or_less` | 開始デリミタと同じかそれ以下のインデントで終了（デフォルト） |
+| `:none` | 行頭であれば任意のインデントで終了 |
+
+```ruby
+text_block :TEXT_BLOCK,
+           open: "|||",
+           close: "|||",
+           indent: :same_or_less,
+           escape: "||||"
+```
+
+## utf8_range
+
+Unicode文字範囲にマッチするパターンを生成するヘルパーです。内部でUTF-8のバイトパターンを自動生成します。
+
+```ruby
+LexerKit.utf8_range(range, ...)
+```
+
+### 引数
+
+1つ以上の `Range` を受け取ります。文字列またはコードポイント（整数）で指定します。
+
+```ruby
+# 文字で指定
+LexerKit.utf8_range("ぁ".."ん")
+
+# コードポイントで指定
+LexerKit.utf8_range(0x4E00..0x9FFF)
+
+# 複数範囲
+LexerKit.utf8_range("ぁ".."ん", "ァ".."ヶ", 0x4E00..0x9FFF)
+```
+
+### 使い方
+
+`token` のパターンとして渡します。
+
+```ruby
+LexerKit.build do
+  token :HIRAGANA, LexerKit.utf8_range("ぁ".."ん")
+  token :KATAKANA, LexerKit.utf8_range("ァ".."ヶ")
+  token :CJK,      LexerKit.utf8_range(0x4E00..0x9FFF)
+end
+```
+
+`utf8_range` は指定した範囲をそのまま扱います。`0x00..0x7F` のようなASCII範囲も指定できます。
+
+## version
+
+シリアライズ時のバージョン番号を設定します。
+
+```ruby
+LexerKit.build do
+  version 2
+  # ...
+end
+```
+
+省略時のデフォルトは `1` です。
+
+## エラートークン
+
+LexerKitはどのパターンにもマッチしない入力文字を自動的に `:INVALID` トークンとして出力します。`:INVALID` はユーザーが定義できない予約トークンです。
+
+不正な文字は1バイトずつ `:INVALID` トークンとして回復処理されます。
+
+## 正規表現リファレンス
+
+`token` の正規表現パターンで使用できる構文の一覧です。LexerKitは正規表現をDFA（決定性有限オートマトン）にコンパイルするため、バックトラックを必要とする機能は使用できません。
+
+### サポートされる構文
+
+| 構文 | 説明 | 例 |
+|------|------|-----|
+| リテラル | そのままの文字にマッチ | `abc` |
+| `.` | 改行以外の任意の1文字 | `a.c` |
+| `[abc]` | 文字クラス（いずれか1文字） | `[aeiou]` |
+| `[a-z]` | 範囲指定 | `[0-9A-Fa-f]` |
+| `[^abc]` | 否定文字クラス | `[^"\\]` |
+| `\d` `\D` | 数字 / 非数字 | `\d+` |
+| `\w` `\W` | 単語文字 / 非単語文字 | `\w+` |
+| `\s` `\S` | 空白 / 非空白 | `\s*` |
+| `\n` `\r` `\t` | 改行、復帰、タブ | `\r?\n` |
+| `\v` `\f` `\0` `\b` | 垂直タブ、フォームフィード、NUL、バックスペース | `[\t\b ]+` |
+| `*` | 0回以上の繰り返し | `a*` |
+| `+` | 1回以上の繰り返し | `a+` |
+| `?` | 0回または1回 | `a?` |
+| `{n}` `{n,}` `{n,m}` | 回数指定 | `a{2,4}` |
+| `|` | 選択（いずれか） | `cat|dog` |
+| `(...)` | グループ化 | `(ab)+` |
+| `(?:...)` | 非キャプチャグループ | `(?:ab)+` |
+| `\\` | エスケープ | `\.` `\\` |
+| `\xHH` | 16進エスケープ | `\x41` (= "A") |
+| `\uHHHH` | Unicodeエスケープ | `\u3042` (= "あ") |
+| `/pattern/i` | 大文字小文字を無視（ASCII文字のみ） | `/select/i` |
+
+### 非対応の構文
+
+| 機能 | 理由 |
+|------|------|
+| `\A` `\z` `\Z` | アンカー未対応（現在実装では `\A` などは通常文字として扱われる） |
+| `^` `$` | アンカー未対応（現在実装では no-op として無視される） |
+| `\b` `\B` | 単語境界 — コンテキスト認識が必要 |
+| `(?=...)` `(?!...)` | 先読み — バックトラックが必要 |
+| `(?<=...)` `(?<!...)` | 後読み — バックトラックが必要 |
+| `\1` `\2` | 後方参照 — バックトラックが必要 |
+| `*?` `+?` `??` | 非貪欲量指定子 — DFAは常に最長一致 |
+| `(?i)` | インラインフラグ — `/pattern/i` を使用 |
+| `\p{L}` `\P{L}` | Unicodeプロパティ |
+| `[[:alpha:]]` | POSIX文字クラス |
+| `(?P<name>...)` | 名前付きキャプチャグループ |
+
+注意: LexerKitでは `\b` は単語境界ではなくバックスペース文字（`0x08`）として扱われます。
+
+非貪欲量指定子（`*?`, `+?`）はパースされますが、DFAは常に最長一致を行うため、貪欲版と同じ動作になります。
+
+### よくある書き換えパターン
+
+- 非貪欲 → 文字クラスで除外
+
+```ruby
+# NG: /".*?"/
+# OK:
+token :STRING, /"[^"]*"/
+# エスケープ対応:
+token :STRING, /"(?:[^"\\]|\\.)*"/
+```
+
+- 単語境界 → keyword
+
+```ruby
+# NG: /\bif\b/
+# OK:
+token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/
+keyword :IF, "if"
+```
+
+- 後方参照 → 別トークン
+
+```ruby
+# NG: /(['"]).*?\1/
+# OK:
+token :SINGLE_STRING, /'[^']*'/
+token :DOUBLE_STRING, /"[^"]*"/
+```
+
+## `scan_until` / `delimited` / `text_block` / `mode` の使い分け
+
+| 機能 | 用途 | 内部解析 | 典型例 |
+|------|------|---------|--------|
+| `scan_until` | 区切りまで一括取得 | なし | ブロックコメント |
+| `delimited` | 区切り＋内部解析（モード単位） | あり | テンプレート補間 |
+| `text_block` | 行頭/インデント付きブロック | なし | Jsonnet `\|\|\|` |
+| `mode` | 詳細な字句解析 | あり | 文字列リテラル |
+
+## CompiledProgram
+
+`builder.compile` が返すコンパイル済みlexerオブジェクトです。
+
+注意: `stream` / `tokenize` / `lowlevel_each` はネイティブ拡張（Rust）がロードされている必要があります。未ロード時は `LexerKit::NativeExtensionError` が発生します。
+
+### トークン情報
+
+```ruby
+lexer = builder.compile
+
+lexer.tokens          # => [:NUMBER, :PLUS, :MINUS, ...]  トークン名一覧
+lexer.token_name(8)   # => :NUMBER  ID → 名前（ユーザー定義は8番から）
+lexer.token_id(:PLUS) # => 9        名前 → ID
+lexer.token_meta_for(8) # => { category: "identifier" }  メタデータ（なければ {}）
+lexer.version         # => 1        バージョン
+```
+
+### stream — ストリーミング実行
+
+`Runner` オブジェクトを返し、イテレータ形式でトークンを1つずつ処理します。Tokenオブジェクトを生成しないため高速です。
+
+```ruby
+stream = lexer.stream(input)
+until stream.eof?
+  name = stream.token_name
+  text = stream.text
+  stream.advance
+end
+```
+
+`Runner` のメソッド:
+
+| メソッド | 戻り値 | 説明 |
+|---------|--------|------|
+| `eof?` | Boolean | 終端に達したか |
+| `advance` | — | 次のトークンに進む |
+| `token_id` | Integer | トークンID |
+| `token_name` | Symbol | トークン名 |
+| `text` | String | マッチしたテキスト |
+| `start` | Integer | 開始バイトオフセット |
+| `len` | Integer | バイト長 |
+| `error?` | Boolean | エラートークンか |
+| `make_token` | Token | Tokenオブジェクト生成 |
+| `line_col` | Array | `[行番号, 列番号]`（1始まり） |
+| `peek_token_id(n=1)` | Integer / nil | `n` 個先のトークンID（`0` は現在） |
+| `peek_token_name(n=1)` | Symbol / nil | `n` 個先のトークン名 |
+| `peek_start(n=1)` | Integer / nil | `n` 個先の開始バイトオフセット |
+| `peek_len(n=1)` | Integer / nil | `n` 個先のバイト長 |
+| `peek_text(n=1)` | String / nil | `n` 個先のテキスト |
+
+`start` と `len` はバイト位置です。マルチバイト文字を含む入力では `input.byteslice(start, len)` を使ってください。
+`peek_*` の `n` は `0` 以上で、負数を渡すと `ArgumentError` になります。
+
+### オンデマンドToken API
+
+エラー処理時のみTokenオブジェクトを生成するパターンです。正常時はゼロオーバーヘッドです。
+
+```ruby
+stream = lexer.stream(input)
+until stream.eof?
+  if stream.error?
+    token = stream.make_token
+    puts token.render_diagnostic("予期しない文字です")
+  end
+  stream.advance
+end
+```
+
+### tokenize — バッチ実行
+
+`Token` オブジェクトの配列を返します。デバッグや小規模データ向けです。
+
+```ruby
+tokens = lexer.tokenize(input)
+tokens = lexer.tokenize(input, filename: "source.txt")  # ファイル名付き
+```
+
+`Token` のメソッド:
+
+| メソッド | 戻り値 | 説明 |
+|---------|--------|------|
+| `id` | Integer | トークンID |
+| `name` | Symbol | トークン名 |
+| `meta` | Hash | DSLで `meta:` 指定したメタデータ |
+| `text` | String | マッチしたテキスト |
+| `start` | Integer | 開始バイトオフセット |
+| `len` | Integer | バイト長 |
+| `line` | Integer | 行番号（1始まり） |
+| `col` | Integer | 列番号（1始まり） |
+| `error?` | Boolean | エラートークンか |
+| `render_diagnostic(msg)` | String | エラー診断メッセージ |
+| `to_diagnostic(msg, opts)` | Diagnostic | 詳細な診断オブジェクト |
+
+### stream と tokenize の選択
+
+| | stream | tokenize |
+|--|--------|----------|
+| Token生成 | 明示的に `make_token` 時のみ | 全トークン |
+| 用途 | パフォーマンス重視、大量データ | 便利さ重視、デバッグ |
+
+## シリアライズ
+
+コンパイル済みlexerをファイルに保存・読み込みできます。DSLコンパイルの100〜200倍高速に読み込めます。
+
+### 保存
+
+```ruby
+lexer = builder.compile
+
+# Ruby API
+LexerKit::Format::LKT1.save(lexer, path: "lexer.lkt1")
+LexerKit::Format::LKB1.save(lexer, path: "lexer.lkb1")
+```
+
+```bash
+# CLI
+lexer_kit compile lexer_dsl.rb -o lexer.lkt1
+```
+
+### 読み込み
+
+```ruby
+# ファイルパスを指定
+lexer = LexerKit.load_lexer("lexer.lkt1")
+
+# ファイル位置を基準（gem/ライブラリでの推奨方法）
+lexer = LexerKit.load_lexer(File.expand_path("data/lexer.lkt1", __dir__))
+```
+
+### 推奨パターン
+
+```ruby
+module MyLanguage
+  def self.lexer
+    @lexer ||= LexerKit.load_lexer(File.expand_path("data/lexer.lkt1", __dir__))
+  end
+end
+```

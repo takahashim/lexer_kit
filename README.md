@@ -149,7 +149,7 @@ lexer = LexerKit.load_lexer(File.expand_path("data/lexer.lkt1", __dir__))
 
 JSON benchmark (600KB input, project benchmark script):
 
-- LexerKit (Rust): `95.2 i/s`
+- LexerKit: `95.2 i/s`
 - StringScanner: `4.8 i/s` (about `20x` slower)
 
 ## License
