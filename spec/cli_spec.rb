@@ -254,7 +254,6 @@ RSpec.describe LexerKit::CLI do
           .to output(/scan_until requires.*open/).to_stderr
       end
     end
-
   end
 
   private
