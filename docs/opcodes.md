@@ -49,11 +49,3 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 - DFA opcodes allow zero-length matches when the start state is accepting.
 - Emit/skip opcodes may halt after too many consecutive zero-length operations.
 
-## Appendix: Legacy compatibility (removed text_block pipeline)
-
-The current compiler no longer emits the following opcodes. They remain in the runtime only for backward compatibility with previously compiled binaries.
-
-| Opcode | Value | Argument | Summary |
-|--------|-------|----------|---------|
-| `SCAN_INDENTED_DELIM` | `0x11` | config_id | Scan for indented close delimiter |
-| `ADVANCE_MATCH` | `0x15` | - | Advance by last_match_len |

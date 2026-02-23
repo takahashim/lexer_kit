@@ -14,11 +14,9 @@ module LexerKit
 
       # Delimiter/literal operations
       SCAN_UNTIL = 0x10 # Scan until delimiter, arg = const_id
-      SCAN_INDENTED_DELIM = 0x11 # Scan indented delimiter, arg = const_id
       MATCH_LITERAL = 0x12 # Match fixed string, arg = const_id
       SCAN_UNTIL_ESCAPE = 0x13 # Scan until delimiter with escape, arg = config_id
-      MATCH_RANGE     = 0x14  # Match byte range, arg = (min << 8) | max
-      ADVANCE_MATCH   = 0x15  # Advance pos by last_match_len
+      MATCH_RANGE = 0x14 # Match byte range, arg = (min << 8) | max
       # Optimized literal matching with embedded failure jump target.
       # Argument encoding: (const_id << 14) | fail_target (10+14 bits)
       # On success: advance position, move to next instruction
@@ -66,11 +64,9 @@ module LexerKit
         DFA_RUN => "DFA_RUN",
         DFA_RUN_IF_MATCH => "DFA_RUN_IF_MATCH",
         SCAN_UNTIL => "SCAN_UNTIL",
-        SCAN_INDENTED_DELIM => "SCAN_INDENTED_DELIM",
         MATCH_LITERAL => "MATCH_LITERAL",
         SCAN_UNTIL_ESCAPE => "SCAN_UNTIL_ESCAPE",
         MATCH_RANGE => "MATCH_RANGE",
-        ADVANCE_MATCH => "ADVANCE_MATCH",
         MATCH_LITERAL_OR_JUMP => "MATCH_LITERAL_OR_JUMP",
         SWITCH_BYTE => "SWITCH_BYTE",
         JUMP => "JUMP",

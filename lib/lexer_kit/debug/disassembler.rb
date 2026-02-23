@@ -67,9 +67,6 @@ module LexerKit
         when IR::Opcode::SCAN_UNTIL
           literal = @program.constant_pool.get(instr.arg)
           "const=#{instr.arg} #{literal.inspect}"
-        when IR::Opcode::SCAN_INDENTED_DELIM
-          config = @program.constant_pool.get(instr.arg)
-          "const=#{instr.arg} bytes=#{config.bytesize}"
         when IR::Opcode::MATCH_LITERAL
           literal = @program.constant_pool.get(instr.arg)
           "const=#{instr.arg} #{literal.inspect}"

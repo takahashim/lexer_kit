@@ -140,15 +140,6 @@ module LexerKit
         end
       end
 
-      # text_block has been removed.
-      #
-      # @deprecated Use scan_until or delimited + mode instead.
-      def text_block(*)
-        location = caller_locations(1, 1).first
-        message = "text_block has been removed. Use scan_until or delimited + mode instead."
-        raise LexerKit::BuildError.from_location(location, message)
-      end
-
       # Get or set the version
       # @param v [Integer, nil] version to set, or nil to get current
       # @return [Integer] current version

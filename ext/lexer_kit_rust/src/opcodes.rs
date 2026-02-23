@@ -19,11 +19,9 @@ pub const OP_DFA_RUN_IF_MATCH: u8 = 0x02;
 
 /// Delimiter/literal operations
 pub const OP_SCAN_UNTIL: u8 = 0x10;
-pub const OP_SCAN_INDENTED_DELIM: u8 = 0x11;
 pub const OP_MATCH_LITERAL: u8 = 0x12;
 pub const OP_SCAN_UNTIL_ESCAPE: u8 = 0x13;
 pub const OP_MATCH_RANGE: u8 = 0x14;
-pub const OP_ADVANCE_MATCH: u8 = 0x15;
 pub const OP_MATCH_LITERAL_OR_JUMP: u8 = 0x16;
 
 /// Branch/control operations
@@ -156,10 +154,6 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
             op_scan_until(vm, arg);
             (VmResult::Continue, None)
         }
-        OP_SCAN_INDENTED_DELIM => {
-            op_scan_indented_delim(vm, arg);
-            (VmResult::Continue, None)
-        }
         OP_MATCH_LITERAL => {
             op_match_literal(vm, arg);
             (VmResult::Continue, None)
@@ -170,10 +164,6 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
         }
         OP_MATCH_RANGE => {
             op_match_range(vm, arg);
-            (VmResult::Continue, None)
-        }
-        OP_ADVANCE_MATCH => {
-            op_advance_match(vm);
             (VmResult::Continue, None)
         }
         OP_MATCH_LITERAL_OR_JUMP => (op_match_literal_or_jump(vm, arg), None),
@@ -335,160 +325,6 @@ fn op_scan_until_escape(vm: &mut VmState, arg: u32) {
     vm.ip += 1;
 }
 
-/// OP_SCAN_INDENTED_DELIM: Scan for indented delimiter close
-fn op_scan_indented_delim(vm: &mut VmState, arg: u32) {
-    let Some(config) = load_constant_or_fail(vm, arg as usize) else {
-        return;
-    };
-    if config.len() < 8 {
-        vm.failed = true;
-        vm.ip += 1;
-        return;
-    }
-
-    let version = config[0];
-    if version != 2 {
-        vm.failed = true;
-        vm.ip += 1;
-        return;
-    }
-
-    let flags = config[1];
-    let open_len = read_u16(&config[2..4]) as usize;
-    let close_len = read_u16(&config[4..6]) as usize;
-    let escape_len = read_u16(&config[6..8]) as usize;
-
-    if 8 + close_len + escape_len > config.len() {
-        vm.failed = true;
-        vm.ip += 1;
-        return;
-    }
-
-    let close = &config[8..8 + close_len];
-    let escape = &config[8 + close_len..8 + close_len + escape_len];
-
-    let has_escape = (flags & 0x01) != 0;
-    let indent_same_or_less = (flags & 0x02) != 0;
-
-    let bytes = vm.bytes;
-    let len = bytes.len();
-
-    // Calculate open position and indent
-    let open_pos = vm.pos.saturating_sub(open_len);
-
-    // Find line start
-    let mut line_start = open_pos;
-    while line_start > 0 && bytes[line_start - 1] != b'\n' {
-        line_start -= 1;
-    }
-
-    // Calculate open indent (spaces only, tabs not allowed)
-    let mut open_indent = 0usize;
-    let mut open_scan = line_start;
-    while open_scan < open_pos {
-        match bytes[open_scan] {
-            b' ' => {
-                open_indent += 1;
-                open_scan += 1;
-            }
-            b'\t' => {
-                vm.failed = true;
-                vm.ip += 1;
-                return;
-            }
-            _ => break,
-        }
-    }
-
-    // Skip to next line if not at start of line
-    let mut i = vm.pos;
-    if i > 0 && bytes[i - 1] != b'\n' {
-        while i < len && bytes[i] != b'\n' {
-            i += 1;
-        }
-        if i < len {
-            i += 1;
-        }
-    }
-
-    // Scan for close delimiter at beginning of line
-    while i < len {
-        // Calculate indent
-        let mut indent_pos = i;
-        let mut indent = 0usize;
-        while indent_pos < len {
-            match bytes[indent_pos] {
-                b' ' => {
-                    indent += 1;
-                    indent_pos += 1;
-                }
-                b'\t' => {
-                    vm.failed = true;
-                    vm.ip += 1;
-                    return;
-                }
-                _ => break,
-            }
-        }
-
-        // Check indent condition
-        let indent_ok = if indent_same_or_less {
-            indent <= open_indent
-        } else {
-            true
-        };
-
-        // Check for close delimiter
-        if indent_ok
-            && close_len > 0
-            && indent_pos + close_len <= len
-            && &bytes[indent_pos..indent_pos + close_len] == close
-        {
-            // Check for escape taking priority
-            if has_escape
-                && escape_len > 0
-                && indent_pos + escape_len <= len
-                && &bytes[indent_pos..indent_pos + escape_len] == escape
-            {
-                // Escape found - skip to next line
-                let mut next = indent_pos + escape_len;
-                while next < len && bytes[next] != b'\n' {
-                    next += 1;
-                }
-                if next < len {
-                    i = next + 1;
-                    continue;
-                }
-                vm.pos = len;
-                vm.failed = true;
-                vm.ip += 1;
-                return;
-            }
-
-            // Found close delimiter
-            vm.pos = i;
-            vm.last_match_len = (indent_pos - i) + close_len;
-            vm.failed = false;
-            vm.ip += 1;
-            return;
-        }
-
-        // Skip to next line
-        let mut next = indent_pos;
-        while next < len && bytes[next] != b'\n' {
-            next += 1;
-        }
-        if next >= len {
-            break;
-        }
-        i = next + 1;
-    }
-
-    vm.pos = len;
-    vm.failed = true;
-    vm.ip += 1;
-}
-
 /// OP_MATCH_LITERAL: Match literal string
 fn op_match_literal(vm: &mut VmState, arg: u32) {
     let Some(lit) = load_constant_or_fail(vm, arg as usize) else {
@@ -504,12 +340,6 @@ fn op_match_literal(vm: &mut VmState, arg: u32) {
         vm.failed = true;
         vm.last_match_len = 0;
     }
-    vm.ip += 1;
-}
-
-/// OP_ADVANCE_MATCH: Advance position by last_match_len
-fn op_advance_match(vm: &mut VmState) {
-    vm.pos += vm.last_match_len;
     vm.ip += 1;
 }
 

@@ -18,6 +18,6 @@
 
 ### Removed
 
-- `text_block` DSL (calling it now raises `BuildError` with migration guidance to `scan_until` or `delimited + mode`).
+- `text_block` DSL command.
 - Jsonnet example files under `examples/languages` and `examples/parsers`.
-- Compiler emission for `SCAN_INDENTED_DELIM` / `ADVANCE_MATCH` (runtime opcode support is retained for old binary compatibility).
+- `SCAN_INDENTED_DELIM` / `ADVANCE_MATCH` opcodes and VM implementations.

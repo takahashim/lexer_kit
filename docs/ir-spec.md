@@ -973,35 +973,6 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 
 ---
 
-## Appendix C: Legacy compatibility (removed text_block pipeline)
-
-The current compiler no longer emits the following opcodes. They remain in the runtime to execute previously compiled binaries.
-
-### C.1 Legacy opcodes
-
-| Opcode | Value | Category | Description |
-|--------|-------|----------|-------------|
-| `SCAN_INDENTED_DELIM` | `0x11` | Literal | Scan for indented close delimiter |
-| `ADVANCE_MATCH` | `0x15` | Literal | Advance position by last match |
-
-### C.2 Legacy constant-pool payload
-
-```
-TextBlockConfig {
-    version:     u8       # Format version (must be 2)
-    flags:       u8       # Configuration flags
-    open_len:    u16      # Length of opening delimiter (big-endian)
-    close_len:   u16      # Length of close delimiter (big-endian)
-    escape_len:  u16      # Length of escape sequence (big-endian)
-    close:       bytes    # Close delimiter [close_len bytes]
-    escape:      bytes    # Escape sequence [escape_len bytes, if has_escape]
-}
-```
-
-Header size: 8 bytes (version + flags + open_len + close_len + escape_len).
-
----
-
 ## Revision History
 
 | Version | Date | Changes |
