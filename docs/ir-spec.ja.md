@@ -115,24 +115,18 @@ CompiledProgramは以下の図のように構成されています。
 | オペコード | 値 | 引数 | 説明 |
 |-----------|-----|------|------|
 | `SCAN_UNTIL` | `0x10` | const_id | デリミタが見つかるまでスキャン |
-| `SCAN_INDENTED_DELIM` | `0x11` | config_id | インデント付き終端デリミタをスキャン |
 | `MATCH_LITERAL` | `0x12` | const_id | 現在位置で固定文字列をマッチ |
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | エスケープを考慮してデリミタまでスキャン |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | 範囲内の1バイトをマッチ |
-| `ADVANCE_MATCH` | `0x15` | - | last_match_len だけ位置を進める |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | 失敗時ジャンプ先埋め込み型リテラルマッチ |
 
 `SCAN_UNTIL`: デリミタ文字列（定数プールから取得）が見つかるまで入力をスキャン。デリミタ直前まで位置を進める。デリミタが見つからない場合はEOFまで進む。
 
-`SCAN_INDENTED_DELIM`: 行頭・インデント条件を満たす終端デリミタを探す。Jsonnetの`|||...|||`のような複数行テキストブロックに使用する。引数は定数プール内の設定構造体を指す（4.5節）。
-
 `MATCH_LITERAL`: 現在位置でリテラル文字列のマッチを試行。結果に応じて`failed`と`last_match_len`を設定。
 
-`SCAN_UNTIL_ESCAPE`: エスケープシーケンスを考慮して終端デリミタまでスキャン。定数プールの設定は4.6節を参照。
+`SCAN_UNTIL_ESCAPE`: エスケープシーケンスを考慮して終端デリミタまでスキャン。定数プールの設定は4.5節を参照。
 
 `MATCH_RANGE`: 指定範囲内の1バイトをマッチ。結果に応じて`failed`と`last_match_len`を設定。`arg = (min_byte << 8) | max_byte`。任意のバイトをマッチする場合: `arg = 0x00FF`。
-
-`ADVANCE_MATCH`: `last_match_len` だけ `pos` を進める。
 
 `MATCH_LITERAL_OR_JUMP`: 単一候補リテラル用の最適化命令。引数に定数ID（10bit、最大1024）と失敗時ジャンプ先（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ、失敗時は`fail_target`へ直接ジャンプ。
 
@@ -269,7 +263,7 @@ KeywordTable {
 
 ### 4.4 定数プール
 
-定数プールには、`SCAN_UNTIL`、`MATCH_LITERAL`、`SCAN_INDENTED_DELIM` で参照する文字列定数やバイナリデータを格納します。
+定数プールには、`SCAN_UNTIL`、`MATCH_LITERAL`、`SCAN_UNTIL_ESCAPE` で参照する文字列定数やバイナリデータを格納します。
 
 ```
 ConstantPool {
@@ -277,41 +271,7 @@ ConstantPool {
 }
 ```
 
-### 4.5 テキストブロック設定
-
-`TextBlockConfig` は `SCAN_INDENTED_DELIM` が使う設定を保持します。定数プールにはバイナリとして格納します。
-
-```
-TextBlockConfig {
-    version:     u8       # フォーマットバージョン（2固定）
-    flags:       u8       # 設定フラグ
-    open_len:    u16      # 開始デリミタ長（ビッグエンディアン）
-    close_len:   u16      # 終了デリミタ長（ビッグエンディアン）
-    escape_len:  u16      # エスケープ長（ビッグエンディアン）
-    close:       bytes    # 終了デリミタ [close_len bytes]
-    escape:      bytes    # エスケープ [escape_len bytes, 省略可]
-}
-```
-
-ヘッダサイズは 8 バイトです（`version + flags + open_len + close_len + escape_len`）。
-
-注意: インデント部分にタブは使えません（使うと lexer は失敗します）。コンテンツ本文中のタブは使用できます。
-
-#### フラグ
-
-| Bit | Mask | 名前 | 説明 |
-|-----|------|------|------|
-| 0 | `0x01` | has_escape | エスケープを使用 |
-| 1 | `0x02` | indent_same_or_less | インデントが同じか浅い場合に終了 |
-
-#### インデントモード
-
-| モード | フラグ | 説明 |
-|--------|--------|------|
-| `:same_or_less` | `0x02` セット | 開始デリミタのインデント以下で終了（Jsonnet形式） |
-| `:none` | `0x02` クリア | 行頭であれば任意の位置で終了（HEREDOC形式） |
-
-### 4.6 エスケープ設定
+### 4.5 エスケープ設定
 
 `EscapeConfig` は `SCAN_UNTIL_ESCAPE` 用の設定構造体です。定数プールにはバイナリBlobとして格納します。
 
@@ -324,7 +284,7 @@ EscapeConfig {
 }
 ```
 
-### 4.7 リテラルTrie
+### 4.6 リテラルTrie
 
 リテラルTrieは `LITERAL_TRIE_RUN` で使用します。定数プールにはバイナリとして格納します。
 
@@ -614,9 +574,6 @@ function execute(program, input):
                     state.last_match_len = 0
                     state.pc = fail_target
 
-            case ADVANCE_MATCH:
-                state.pos += state.last_match_len
-
             case MATCH_RANGE:
                 min = (instr.arg >> 8) & 0xFF
                 max = instr.arg & 0xFF
@@ -640,17 +597,6 @@ function execute(program, input):
             case SCAN_UNTIL_ESCAPE:
                 config = program.constant_pool[instr.arg]
                 state.pos = find_delimiter_with_escape(state.input, state.pos, config)
-
-            case SCAN_INDENTED_DELIM:
-                config = parse_text_block_config(program.constant_pool[instr.arg])
-                state.pos = find_indented_delimiter(
-                    state.input,
-                    state.pos,
-                    config.close,
-                    config.escape,
-                    config.flags,
-                    config.open_len
-                )
 
             case LITERAL_TRIE_RUN:
                 (success, new_pos, order, action) = trie_run(
@@ -924,11 +870,9 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 | `DFA_RUN` | `0x01` | DFA | DFAテーブルを実行 |
 | `DFA_RUN_IF_MATCH` | `0x02` | DFA | 失敗時ジャンプ先埋め込み型DFA実行 |
 | `SCAN_UNTIL` | `0x10` | リテラル | デリミタまでスキャン |
-| `SCAN_INDENTED_DELIM` | `0x11` | リテラル | インデント付き終端デリミタをスキャン |
 | `MATCH_LITERAL` | `0x12` | リテラル | 固定文字列をマッチ |
 | `SCAN_UNTIL_ESCAPE` | `0x13` | リテラル | エスケープ付きデリミタをスキャン |
 | `MATCH_RANGE` | `0x14` | リテラル | バイト範囲をマッチ |
-| `ADVANCE_MATCH` | `0x15` | リテラル | 最後のマッチ長だけ進める |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | リテラル | 失敗時ジャンプ先埋め込みリテラルマッチ |
 | `LITERAL_TRIE_RUN` | `0x46` | トークン | リテラルTrieを実行 |
 | `SWITCH_BYTE` | `0x20` | 制御 | バイト値で分岐 |
@@ -975,6 +919,35 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 | 定数文字列長 | 65535バイト |
 | DFA状態数 | 65535 |
 | 命令数 | 16777215 (24ビット) |
+
+---
+
+## 付録C: 互換性維持（廃止された text_block パイプライン）
+
+現行コンパイラは次の命令を生成しません。過去にコンパイル済みのバイナリを実行する互換性のため、ランタイムには残っています。
+
+### C.1 レガシー命令
+
+| オペコード | 値 | 区分 | 説明 |
+|-----------|-----|------|------|
+| `SCAN_INDENTED_DELIM` | `0x11` | リテラル | インデント付き終端デリミタをスキャン |
+| `ADVANCE_MATCH` | `0x15` | リテラル | 最後のマッチ長だけ進める |
+
+### C.2 レガシー定数プール構造
+
+```
+TextBlockConfig {
+    version:     u8       # フォーマットバージョン（2固定）
+    flags:       u8       # 設定フラグ
+    open_len:    u16      # 開始デリミタ長（ビッグエンディアン）
+    close_len:   u16      # 終了デリミタ長（ビッグエンディアン）
+    escape_len:  u16      # エスケープ長（ビッグエンディアン）
+    close:       bytes    # 終了デリミタ [close_len bytes]
+    escape:      bytes    # エスケープ [escape_len bytes, 省略可]
+}
+```
+
+ヘッダサイズは 8 バイトです（`version + flags + open_len + close_len + escape_len`）。
 
 ---
 

@@ -449,6 +449,19 @@ RSpec.describe LexerKit::Builder::Compiler do
     end
   end
 
+  describe "text_block removal" do
+    it "raises BuildError with migration hint" do
+      expect do
+        LexerKit.build do
+          text_block :TEXT, open: "|||", close: "|||"
+        end
+      end.to raise_error(
+        LexerKit::BuildError,
+        /text_block has been removed\. Use scan_until or delimited \+ mode instead\./
+      )
+    end
+  end
+
   describe "keyword table compilation" do
     it "creates keyword table with correct base_token_id" do
       compiled = LexerKit.build do

@@ -241,17 +241,17 @@ RSpec.describe LexerKit::CLI do
       end
     end
 
-    it "renders text_block error with source context" do
+    it "renders removed text_block error with source context" do
       Dir.mktmpdir do |dir|
         bad_dsl = File.join(dir, "bad_lexer.rb")
         File.write(bad_dsl, <<~RUBY)
           LexerKit.build do
-            text_block :STR, open: "|||"
+            text_block :STR, open: "|||", close: "|||"
           end
         RUBY
 
         expect { LexerKit::CLI.run(["compile", bad_dsl]) }
-          .to output(/text_block requires.*close/).to_stderr
+          .to output(/text_block has been removed.*scan_until or delimited \+ mode/).to_stderr
       end
     end
 
@@ -269,17 +269,17 @@ RSpec.describe LexerKit::CLI do
       end
     end
 
-    it "renders text_block error for invalid indent option" do
+    it "renders removed text_block error regardless of options" do
       Dir.mktmpdir do |dir|
         bad_dsl = File.join(dir, "bad_lexer.rb")
         File.write(bad_dsl, <<~RUBY)
           LexerKit.build do
-            text_block :STR, open: "|||", close: "|||", indent: :invalid
+            text_block :STR, open: "|||", close: "|||", indent: :none, escape: "||||"
           end
         RUBY
 
         expect { LexerKit::CLI.run(["compile", bad_dsl]) }
-          .to output(/text_block indent must be :same_or_less or :none/).to_stderr
+          .to output(/text_block has been removed.*scan_until or delimited \+ mode/).to_stderr
       end
     end
   end

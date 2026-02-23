@@ -396,18 +396,6 @@ MATCH_LITERAL delimiter
 POP_MODE
 ```
 
-### text_block モード
-
-インデントベースのデリミタ（HEREDOCなど）を処理します。
-
-```ruby
-mode :heredoc, delimited: {
-  name: :HEREDOC_CONTENT,
-  delimiter: "END",
-  text_block: { open_len: 3, indent: :same_or_less }
-}
-```
-
 ## 8. ラベル解決
 
 コンパイル時にはジャンプ先が未確定のため、ラベルを使用して後から解決します。
@@ -489,3 +477,8 @@ end
 ### first_byte_setによる候補削減
 
 256バイトから実際に使用されるバイトのみに絞り込むことで、ジャンプテーブルのサイズと分岐数を削減します。
+
+## 付録: 旧互換命令
+
+現行コンパイラは `SCAN_INDENTED_DELIM` / `ADVANCE_MATCH` を新規生成しません。  
+これらは過去にコンパイル済みのバイナリを実行する互換性のため、ランタイム実装にのみ残されています。

@@ -21,11 +21,9 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 | `DFA_RUN` | `0x01` | table_id | Run DFA from current position |
 | `DFA_RUN_IF_MATCH` | `0x02` | (dfa_id << 14) \| fail_target | Run DFA with embedded fail target |
 | `SCAN_UNTIL` | `0x10` | const_id | Scan forward until delimiter |
-| `SCAN_INDENTED_DELIM` | `0x11` | config_id | Scan for indented close delimiter |
 | `MATCH_LITERAL` | `0x12` | const_id | Match fixed string |
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | Scan until delimiter with escape |
 | `MATCH_RANGE` | `0x14` | (lo << 8) \| hi | Match byte range |
-| `ADVANCE_MATCH` | `0x15` | - | Advance by last_match_len |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
 | `SWITCH_BYTE` | `0x20` | table_id | Branch on current byte |
 | `JUMP` | `0x21` | offset | Unconditional jump |
@@ -50,3 +48,12 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 
 - DFA opcodes allow zero-length matches when the start state is accepting.
 - Emit/skip opcodes may halt after too many consecutive zero-length operations.
+
+## Appendix: Legacy compatibility (removed text_block pipeline)
+
+The current compiler no longer emits the following opcodes. They remain in the runtime only for backward compatibility with previously compiled binaries.
+
+| Opcode | Value | Argument | Summary |
+|--------|-------|----------|---------|
+| `SCAN_INDENTED_DELIM` | `0x11` | config_id | Scan for indented close delimiter |
+| `ADVANCE_MATCH` | `0x15` | - | Advance by last_match_len |

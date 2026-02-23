@@ -21,11 +21,9 @@
 | `DFA_RUN` | `0x01` | table_id | DFA実行 |
 | `DFA_RUN_IF_MATCH` | `0x02` | (dfa_id << 14) \| fail_target | 失敗時ジャンプ埋め込みDFA |
 | `SCAN_UNTIL` | `0x10` | const_id | デリミタまでスキャン |
-| `SCAN_INDENTED_DELIM` | `0x11` | config_id | インデント付き終端デリミタ |
 | `MATCH_LITERAL` | `0x12` | const_id | リテラルマッチ |
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | エスケープ付きデリミタ |
 | `MATCH_RANGE` | `0x14` | (lo << 8) \| hi | バイト範囲マッチ |
-| `ADVANCE_MATCH` | `0x15` | - | last_match_len 分進める |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | リテラル＋失敗時ジャンプ |
 | `SWITCH_BYTE` | `0x20` | table_id | バイト値で分岐 |
 | `JUMP` | `0x21` | offset | 無条件ジャンプ |
@@ -50,3 +48,12 @@
 
 - DFA系は開始状態が受理の場合、ゼロ長マッチを許可します。
 - emit/skip系は連続ゼロ長操作が閾値を超えると停止します。
+
+## 付録: 互換性維持（廃止された text_block パイプライン）
+
+現行コンパイラは次の命令を生成しません。過去にコンパイル済みのバイナリを実行する互換性のため、ランタイムには残っています。
+
+| オペコード | 値 | 引数 | 概要 |
+|-----------|-----|------|------|
+| `SCAN_INDENTED_DELIM` | `0x11` | config_id | インデント付き終端デリミタ |
+| `ADVANCE_MATCH` | `0x15` | - | last_match_len 分進める |

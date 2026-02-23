@@ -326,39 +326,6 @@ delimited :TEXT, delimiter: "{[", escape: "{[{]}" do
 end
 ```
 
-## text_block
-
-行頭・インデントを考慮した複数行テキストブロックを扱います。Jsonnetの `|||...|||` のような構文向けです。
-
-```ruby
-text_block :TOKEN_NAME, open: "開始", close: "終了", options
-```
-
-### 引数
-
-| 引数 | 型 | 説明 |
-|------|-----|------|
-| name | Symbol | トークン名 |
-| open | String | 開始デリミタ |
-| close | String | 終了デリミタ |
-| indent | Symbol | インデントルール |
-| escape | String | エスケープシーケンス（省略可） |
-
-### インデントルール
-
-| 値 | 説明 |
-|----|------|
-| `:same_or_less` | 開始デリミタと同じかそれ以下のインデントで終了（デフォルト） |
-| `:none` | 行頭であれば任意のインデントで終了 |
-
-```ruby
-text_block :TEXT_BLOCK,
-           open: "|||",
-           close: "|||",
-           indent: :same_or_less,
-           escape: "||||"
-```
-
 ## utf8_range
 
 Unicode文字範囲にマッチするパターンを生成するヘルパーです。内部でUTF-8のバイトパターンを自動生成します。
@@ -495,13 +462,12 @@ token :SINGLE_STRING, /'[^']*'/
 token :DOUBLE_STRING, /"[^"]*"/
 ```
 
-## `scan_until` / `delimited` / `text_block` / `mode` の使い分け
+## `scan_until` / `delimited` / `mode` の使い分け
 
 | 機能 | 用途 | 内部解析 | 典型例 |
 |------|------|---------|--------|
 | `scan_until` | 区切りまで一括取得 | なし | ブロックコメント |
 | `delimited` | 区切り＋内部解析（モード単位） | あり | テンプレート補間 |
-| `text_block` | 行頭/インデント付きブロック | なし | Jsonnet `\|\|\|` |
 | `mode` | 詳細な字句解析 | あり | 文字列リテラル |
 
 ## CompiledProgram

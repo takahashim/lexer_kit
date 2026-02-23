@@ -140,48 +140,13 @@ module LexerKit
         end
       end
 
-      # Define a text block (e.g., Jsonnet ||| ... |||)
+      # text_block has been removed.
       #
-      # The opening delimiter is matched in the current mode and pushes a
-      # generated inner mode that emits the text block token. The closing
-      # delimiter is handled by the inner mode and pops back to the previous mode.
-      #
-      # @param name [Symbol] text token name
-      # @param open [String] opening delimiter
-      # @param close [String] closing delimiter
-      # @param indent [Symbol] :same_or_less (close at indent <= open) or :none (close at any BOL)
-      # @param escape [String, nil] escape sequence to ignore as closing delimiter
-      def text_block(name, open: nil, close: nil, indent: :same_or_less, escape: nil)
+      # @deprecated Use scan_until or delimited + mode instead.
+      def text_block(*)
         location = caller_locations(1, 1).first
-        unless open
-          message = "text_block requires `open:` parameter"
-          raise LexerKit::BuildError.from_location(location, message)
-        end
-        unless close
-          message = "text_block requires `close:` parameter"
-          raise LexerKit::BuildError.from_location(location, message)
-        end
-        unless %i[same_or_less none].include?(indent)
-          message = "text_block indent must be :same_or_less or :none"
-          raise LexerKit::BuildError.from_location(location, message)
-        end
-
-        mode_name = :"#{name}_text"
-        token :"#{name}_OPEN", open, skip: true, push: mode_name
-
-        mode(mode_name) do
-          add_delimited_token(
-            name: name,
-            delimiter: close,
-            pop: true,
-            text_block: {
-              open_len: open.bytesize,
-              indent: indent,
-              escape: escape
-            },
-            location: location
-          )
-        end
+        message = "text_block has been removed. Use scan_until or delimited + mode instead."
+        raise LexerKit::BuildError.from_location(location, message)
       end
 
       # Get or set the version
@@ -253,9 +218,8 @@ module LexerKit
       :"__#{base_name}_#{@internal_mode_counter}"
     end
 
-    # Internal helper for creating delimited token definitions
-    # Used by both `delimited` and `text_block` DSL methods
-    def add_delimited_token(name:, delimiter:, location:, escape: nil, pop: false, skip: false, text_block: nil)
+    # Internal helper for creating delimited token definitions.
+    def add_delimited_token(name:, delimiter:, location:, escape: nil, pop: false, skip: false)
       token_def = TokenDef.new(
         name: name,
         pattern: nil,
@@ -264,7 +228,6 @@ module LexerKit
         escape: escape,
         pop: pop,
         skip: skip,
-        text_block: text_block,
         location: location
       )
       current_mode_def.add_token(token_def)

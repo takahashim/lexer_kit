@@ -4,7 +4,7 @@ module LexerKit
   class Builder
     # TokenDef represents a token definition from the DSL.
     class TokenDef
-      attr_reader :name, :pattern, :skip, :push, :pop, :location, :meta, :delimited, :delimiter, :escape, :text_block
+      attr_reader :name, :pattern, :skip, :push, :pop, :location, :meta, :delimited, :delimiter, :escape
       attr_accessor :inner_mode, :token_id
 
       def initialize(
@@ -16,7 +16,6 @@ module LexerKit
         delimited: false,
         delimiter: nil,
         escape: nil,
-        text_block: nil,
         meta: nil,
         location: nil
       )
@@ -28,7 +27,6 @@ module LexerKit
         @delimited = delimited
         @delimiter = delimiter
         @escape = escape
-        @text_block = text_block
         @meta = meta
         @inner_mode = nil
         @token_id = nil
@@ -58,7 +56,6 @@ module LexerKit
         parts << "pop" if @pop
         parts << "delimited=#{@delimiter.inspect}" if @delimited
         parts << "escape=#{@escape.inspect}" if @escape
-        parts << "text_block" if @text_block
         parts << "meta=#{@meta.inspect}" if @meta
         parts << ">"
         parts.join(" ")

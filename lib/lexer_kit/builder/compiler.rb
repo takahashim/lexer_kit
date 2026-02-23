@@ -130,12 +130,9 @@ module LexerKit
         # MARK current position
         emit(IR::Opcode::MARK)
 
-        # SCAN delimiter or text block close
+        # SCAN delimiter
         close_const_id = @constant_pool.add(delimited.delimiter)
-        if delimited.text_block
-          config_id = add_text_block_config(delimited)
-          emit(IR::Opcode::SCAN_INDENTED_DELIM, config_id)
-        elsif delimited.escape
+        if delimited.escape
           config_id = add_escape_config(delimited)
           emit(IR::Opcode::SCAN_UNTIL_ESCAPE, config_id)
         else
@@ -154,13 +151,7 @@ module LexerKit
         emit_jump(IR::Opcode::JUMP_IF_EOF, eof_label)
 
         # Skip past delimiter
-        # For text_block, SCAN_INDENTED_DELIM stores skip amount in last_match_len
-        # For others, match the delimiter literally
-        if delimited.text_block
-          emit(IR::Opcode::ADVANCE_MATCH)
-        else
-          emit(IR::Opcode::MATCH_LITERAL, close_const_id)
-        end
+        emit(IR::Opcode::MATCH_LITERAL, close_const_id)
 
         # Switch to inner mode if defined
         if delimited.inner_mode
@@ -201,33 +192,6 @@ module LexerKit
         # EOF: HALT
         mark_label(eof_label)
         emit(IR::Opcode::HALT)
-      end
-
-      def add_text_block_config(token_def)
-        config = token_def.text_block
-        open_len = config.fetch(:open_len)
-        indent_rule = config.fetch(:indent, :same_or_less)
-        escape = config[:escape]
-
-        # Flags:
-        # 0x01 - has escape sequence
-        # 0x02 - indent: :same_or_less (close only at indent <= open)
-        # (if 0x02 not set, any indent at BOL is OK = :none)
-        flags = 0
-        flags |= 0x01 if escape
-        flags |= 0x02 if indent_rule == :same_or_less
-
-        close = token_def.delimiter
-        escape_bytes = escape ? escape.b : "".b
-        bytes = [
-          2, # version
-          flags,
-          open_len,
-          close.bytesize,
-          escape_bytes.bytesize
-        ].pack("CCS>S>S>") + close.b + escape_bytes
-
-        @constant_pool.add(bytes)
       end
 
       # Build escape config for delimited with escape sequence

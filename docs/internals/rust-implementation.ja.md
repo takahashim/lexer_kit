@@ -596,11 +596,9 @@ fn check_zero_progress(vm: &mut VmState) -> VmResult {
 | **DFA** | `OP_DFA_RUN` | 0x01 | DFA実行 |
 | | `OP_DFA_RUN_IF_MATCH` | 0x02 | DFA実行（失敗時ジャンプ内蔵） |
 | **デリミタ** | `OP_SCAN_UNTIL` | 0x10 | デリミタまでスキャン |
-| | `OP_SCAN_INDENTED_DELIM` | 0x11 | インデントデリミタ |
 | | `OP_MATCH_LITERAL` | 0x12 | リテラルマッチ |
 | | `OP_SCAN_UNTIL_ESCAPE` | 0x13 | エスケープ付きスキャン |
 | | `OP_MATCH_RANGE` | 0x14 | バイト範囲マッチ |
-| | `OP_ADVANCE_MATCH` | 0x15 | last_match_len分進める |
 | | `OP_MATCH_LITERAL_OR_JUMP` | 0x16 | リテラルマッチ（失敗時ジャンプ） |
 | **分岐** | `OP_SWITCH_BYTE` | 0x20 | バイトでジャンプテーブル参照 |
 | | `OP_JUMP` | 0x21 | 無条件ジャンプ |
@@ -1174,7 +1172,14 @@ Miriは以下を検出:
 
 ---
 
-## 付録: ファイル一覧
+## 付録A: 旧互換命令
+
+現行コンパイラは `OP_SCAN_INDENTED_DELIM` / `OP_ADVANCE_MATCH` を新規生成しません。  
+これらは過去のコンパイル済みバイナリを実行する互換性のため、実装側にのみ残しています。
+
+---
+
+## 付録B: ファイル一覧
 
 | ファイル | 行数目安 | 責務 |
 |----------|---------|------|

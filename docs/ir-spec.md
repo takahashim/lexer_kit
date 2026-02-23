@@ -108,24 +108,18 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 | Opcode | Value | Argument | Description |
 |--------|-------|----------|-------------|
 | `SCAN_UNTIL` | `0x10` | const_id | Scan forward until delimiter found |
-| `SCAN_INDENTED_DELIM` | `0x11` | config_id | Scan for indented close delimiter (text blocks) |
 | `MATCH_LITERAL` | `0x12` | const_id | Match fixed string at current position |
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | Scan until delimiter, skipping escape sequences |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | Match single byte in range [min, max] |
-| `ADVANCE_MATCH` | `0x15` | - | Advance position by `last_match_len` |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
 
 `SCAN_UNTIL`: Scans input until the delimiter string (from constant pool) is found. Advances position to just before the delimiter. If delimiter not found, advances to EOF.
 
-`SCAN_INDENTED_DELIM`: Scans for a close delimiter that must appear at the beginning of a line with appropriate indentation. Used for multi-line text blocks like Jsonnet's `|||...|||`. The argument points to a configuration structure in the constant pool (see Section 4.5).
-
 `MATCH_LITERAL`: Attempts to match the literal string at current position. Sets `failed` and `last_match_len` accordingly.
 
-`SCAN_UNTIL_ESCAPE`: Scans forward to a close delimiter while skipping escape sequences. The constant pool entry encodes close/escape byte sequences (see Section 4.6).
+`SCAN_UNTIL_ESCAPE`: Scans forward to a close delimiter while skipping escape sequences. The constant pool entry encodes close/escape byte sequences (see Section 4.5).
 
 `MATCH_RANGE`: Matches a single byte if it falls within the specified range. Sets `failed` and `last_match_len` accordingly. `arg = (min_byte << 8) | max_byte`. For matching any byte: `arg = 0x00FF`.
-
-`ADVANCE_MATCH`: Advances `pos` by `last_match_len` without performing a new match.
 
 `MATCH_LITERAL_OR_JUMP`: Optimized literal match for single-candidate tokens. The argument encodes the constant pool ID (10 bits, max 1024) and fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction. On failure, jumps directly to `fail_target`.
 
@@ -264,7 +258,7 @@ KeywordTable {
 
 ### 4.4 Constant Pool
 
-String constants and binary blobs used by SCAN_UNTIL, MATCH_LITERAL, and SCAN_INDENTED_DELIM.
+String constants and binary blobs used by SCAN_UNTIL, MATCH_LITERAL, and SCAN_UNTIL_ESCAPE.
 
 ```
 ConstantPool {
@@ -272,41 +266,7 @@ ConstantPool {
 }
 ```
 
-### 4.5 Text Block Configuration
-
-Configuration structure for SCAN_INDENTED_DELIM, stored in the constant pool as a binary blob.
-
-```
-TextBlockConfig {
-    version:     u8       # Format version (must be 2)
-    flags:       u8       # Configuration flags
-    open_len:    u16      # Length of opening delimiter (big-endian)
-    close_len:   u16      # Length of close delimiter (big-endian)
-    escape_len:  u16      # Length of escape sequence (big-endian)
-    close:       bytes    # Close delimiter [close_len bytes]
-    escape:      bytes    # Escape sequence [escape_len bytes, if has_escape]
-}
-```
-
-Header size: 8 bytes (version + flags + open_len + close_len + escape_len)
-
-Note: Tabs in indentation are not allowed and will cause lexer failure. Tabs in content are permitted.
-
-#### Flags
-
-| Bit | Mask | Name | Description |
-|-----|------|------|-------------|
-| 0 | `0x01` | has_escape | Escape sequence is present |
-| 1 | `0x02` | indent_same_or_less | Close if line indent ≤ open delimiter's indent |
-
-#### indent modes
-
-| Mode | Flags | Description |
-|------|-------|-------------|
-| `:same_or_less` | `0x02` set | Close when indent ≤ open delimiter's indent (Jsonnet style) |
-| `:none` | `0x02` clear | Close at any BOL position (HEREDOC style) |
-
-### 4.6 Escape Configuration
+### 4.5 Escape Configuration
 
 Configuration structure for SCAN_UNTIL_ESCAPE, stored in the constant pool as a binary blob.
 
@@ -319,7 +279,7 @@ EscapeConfig {
 }
 ```
 
-### 4.7 Literal Trie Configuration
+### 4.6 Literal Trie Configuration
 
 Literal tries are stored in the constant pool as binary blobs and used by `LITERAL_TRIE_RUN`.
 
@@ -609,9 +569,6 @@ function execute(program, input):
                     state.last_match_len = 0
                     state.pc = fail_target
 
-            case ADVANCE_MATCH:
-                state.pos += state.last_match_len
-
             case MATCH_RANGE:
                 min = (instr.arg >> 8) & 0xFF
                 max = instr.arg & 0xFF
@@ -659,17 +616,6 @@ function execute(program, input):
             case SCAN_UNTIL_ESCAPE:
                 config = program.constant_pool[instr.arg]
                 state.pos = find_delimiter_with_escape(state.input, state.pos, config)
-
-            case SCAN_INDENTED_DELIM:
-                config = parse_text_block_config(program.constant_pool[instr.arg])
-                state.pos = find_indented_delimiter(
-                    state.input,
-                    state.pos,
-                    config.close,
-                    config.escape,
-                    config.flags,
-                    config.open_len
-                )
 
             case SWITCH_BYTE:
                 table = program.jump_tables[instr.arg]
@@ -975,11 +921,9 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | `DFA_RUN` | `0x01` | DFA | Run DFA table |
 | `DFA_RUN_IF_MATCH` | `0x02` | DFA | Run DFA with embedded fail target |
 | `SCAN_UNTIL` | `0x10` | Literal | Scan until delimiter |
-| `SCAN_INDENTED_DELIM` | `0x11` | Literal | Scan for indented close delimiter |
 | `MATCH_LITERAL` | `0x12` | Literal | Match fixed string |
 | `SCAN_UNTIL_ESCAPE` | `0x13` | Literal | Scan until delimiter with escape |
 | `MATCH_RANGE` | `0x14` | Literal | Match byte range |
-| `ADVANCE_MATCH` | `0x15` | Literal | Advance position by last match |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | Literal | Match literal with embedded fail target |
 | `LITERAL_TRIE_RUN` | `0x46` | Token | Run literal trie |
 | `SWITCH_BYTE` | `0x20` | Control | Branch on byte value |
@@ -1026,6 +970,35 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | Constant string length | 65535 bytes |
 | DFA states | 65535 |
 | Instructions | 16777215 (24-bit) |
+
+---
+
+## Appendix C: Legacy compatibility (removed text_block pipeline)
+
+The current compiler no longer emits the following opcodes. They remain in the runtime to execute previously compiled binaries.
+
+### C.1 Legacy opcodes
+
+| Opcode | Value | Category | Description |
+|--------|-------|----------|-------------|
+| `SCAN_INDENTED_DELIM` | `0x11` | Literal | Scan for indented close delimiter |
+| `ADVANCE_MATCH` | `0x15` | Literal | Advance position by last match |
+
+### C.2 Legacy constant-pool payload
+
+```
+TextBlockConfig {
+    version:     u8       # Format version (must be 2)
+    flags:       u8       # Configuration flags
+    open_len:    u16      # Length of opening delimiter (big-endian)
+    close_len:   u16      # Length of close delimiter (big-endian)
+    escape_len:  u16      # Length of escape sequence (big-endian)
+    close:       bytes    # Close delimiter [close_len bytes]
+    escape:      bytes    # Escape sequence [escape_len bytes, if has_escape]
+}
+```
+
+Header size: 8 bytes (version + flags + open_len + close_len + escape_len).
 
 ---
 

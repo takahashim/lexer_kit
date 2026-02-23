@@ -408,17 +408,6 @@ SCAN_UNTIL const_id
   ip = ip + 1
 ```
 
-#### SCAN_INDENTED_DELIM (arg: config_id)
-
-インデントベースのデリミタ（text_block）をスキャンします。
-
-```
-SCAN_INDENTED_DELIM config_id
-  config = parse_text_block_config(constant_pool[config_id])
-  # インデントレベルを計算
-  # デリミタまたはインデント条件を満たすまでスキャン
-```
-
 ### キーワード
 
 #### KEYWORD_LOOKUP (arg: table_id)
@@ -572,3 +561,7 @@ emit(IR::Opcode::JUMP, loop_start)
 - 遷移テーブル: 状態数 × クラス数 × 2バイト
 - 連続メモリアクセスによるプリフェッチ効果
 
+## 付録: 旧互換命令
+
+現行コンパイラは `SCAN_INDENTED_DELIM` / `ADVANCE_MATCH` を新規生成しません。  
+これらは過去のコンパイル済みバイナリを実行する互換性のため、VM実装にのみ残しています。
