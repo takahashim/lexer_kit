@@ -1,0 +1,9 @@
+# Required for `rb_sys` rake tasks: `cargo metadata` is executed at repo root.
+[workspace]
+members = ["ext/lexer_kit_rust"]
+resolver = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
