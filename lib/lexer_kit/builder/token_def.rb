@@ -4,8 +4,7 @@ module LexerKit
   class Builder
     # TokenDef represents a token definition from the DSL.
     class TokenDef
-      attr_reader :name, :pattern, :skip, :push, :pop, :location, :meta
-      attr_reader :delimited, :delimiter, :escape, :text_block
+      attr_reader :name, :pattern, :skip, :push, :pop, :location, :meta, :delimited, :delimiter, :escape, :text_block
       attr_accessor :inner_mode, :token_id
 
       def initialize(

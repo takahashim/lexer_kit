@@ -145,7 +145,7 @@ module LexerKit
     end
 
     def validate_edge_count(count)
-      return if count >= 0 && count <= MAX_EDGE_COUNT
+      return if count.between?(0, MAX_EDGE_COUNT)
 
       raise ArgumentError, "edge_count must fit in 16-bit unsigned integer, got: #{count}"
     end

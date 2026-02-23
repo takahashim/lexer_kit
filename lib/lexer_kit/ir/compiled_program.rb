@@ -8,9 +8,7 @@ module LexerKit
     #
     # Note: Native methods are included by Rust extension when loaded.
     class CompiledProgram
-      attr_reader :instructions, :dfa_tables, :jump_tables, :constant_pool
-      attr_reader :token_names, :mode_names, :keyword_tables, :version, :mode_offsets
-      attr_reader :token_meta
+      attr_reader :instructions, :dfa_tables, :jump_tables, :constant_pool, :token_names, :mode_names, :keyword_tables, :version, :mode_offsets, :token_meta
 
       # @param instructions [Array<Instruction>] instruction list
       # @param dfa_tables [Array<DFATable>] DFA tables
