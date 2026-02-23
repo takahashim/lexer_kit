@@ -1,0 +1,40 @@
+name: Native Gem
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  native_gem:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-13, macos-14]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Build native gem
+        run: bundle exec rake native gem
+
+      - name: Show generated gems
+        run: ls -la pkg
+
+      - name: Upload native gem artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-gem-${{ matrix.os }}
+          path: pkg/*.gem
+          if-no-files-found: error
