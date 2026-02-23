@@ -12,5 +12,6 @@
 
 ### Changed
 
+- Enabled native gem packaging tasks in Rake (`rake native gem`) via `RbSys::ExtensionTask` gemspec integration.
 - Compiled program binary serializer format updated to v3 with token metadata support.
 - `.lkb1` container header format updated to v4 with metadata TLV support.
