@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.0
+
+### Removed
+
+- `text_block` DSL command.
+- `text_block` opcode support.
+
 ## v0.5.0
 
 ### Added
@@ -18,6 +25,5 @@
 
 ### Removed
 
-- `text_block` DSL command.
 - Jsonnet example files under `examples/languages` and `examples/parsers`.
 - `SCAN_INDENTED_DELIM` / `ADVANCE_MATCH` opcodes and VM implementations.

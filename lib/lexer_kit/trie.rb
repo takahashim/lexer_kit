@@ -161,7 +161,7 @@ module LexerKit
       return if labels.empty?
 
       # Check for Integer keys (ambiguous with direct offsets)
-      integer_keys = labels.keys.select { |k| k.is_a?(Integer) }
+      integer_keys = labels.keys.grep(Integer)
       return if integer_keys.empty?
 
       raise ArgumentError, "labels must have Symbol keys only (Integer keys are ambiguous), found Integer keys: #{integer_keys.inspect}"

@@ -46,6 +46,10 @@ Lint/BooleanSymbol:
   Exclude:
     - 'examples/**/*.rb'
 
+Style/OneClassPerFile:
+  Exclude:
+    - 'examples/**/*.rb'
+
 Layout/FirstArrayElementIndentation:
   EnforcedStyle: consistent
 
