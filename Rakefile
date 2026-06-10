@@ -12,8 +12,9 @@ require "rb_sys/extensiontask"
 RbSys::ExtensionTask.new("lexer_kit_rust", GEMSPEC) do |ext|
   ext.lib_dir = "lib/lexer_kit_rust"
   ext.ext_dir = "ext/lexer_kit_rust"
-  # Enables platform-specific native gem tasks (e.g. `rake native`).
-  ext.cross_compile = true
+  # Cross-compilation is driven by the RUBY_TARGET env var, set inside the
+  # rb-sys-dock container (oxidize-rb/actions/cross-gem in CI). It produces
+  # versionless platform gems such as arm64-darwin / x86_64-linux.
 end
 
 task default: %i[compile spec]

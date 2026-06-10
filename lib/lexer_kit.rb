@@ -13,7 +13,12 @@ require_relative "lexer_kit/trie"
 
 # Try to load Rust extension
 begin
-  require "lexer_kit_rust/lexer_kit_rust"
+  begin
+    # Precompiled gems ship one binary per Ruby minor version
+    require "lexer_kit_rust/#{RUBY_VERSION[/\d+\.\d+/]}/lexer_kit_rust"
+  rescue LoadError
+    require "lexer_kit_rust/lexer_kit_rust"
+  end
   LEXER_KIT_NATIVE = true
 
   # Runner wraps LexStream (defined in Rust) with high-level methods
