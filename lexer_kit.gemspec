@@ -32,4 +32,5 @@ Gem::Specification.new do |spec|
   spec.extensions = ["ext/lexer_kit_rust/extconf.rb"]
 
   spec.add_dependency "base64"
+  spec.add_dependency "rb_sys"
 end
