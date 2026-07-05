@@ -46,3 +46,50 @@ jobs:
 
       - name: Run RuboCop
         run: bundle exec rubocop
+
+  # TLA+ formal specifications (logical correctness of the lexer VM).
+  # Fast (<1s per spec, Java only); guards the specs against bit-rot.
+  # Note: this verifies the specs themselves, not the Rust implementation
+  # (see formal/README.md for the refinement gap and drift countermeasures).
+  formal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache tla2tools.jar
+        uses: actions/cache@v4
+        with:
+          path: formal/tla/tla2tools.jar
+          key: tla2tools-v1.8.0
+
+      - name: Run TLA+ model checking
+        run: ./formal/tla/check.sh
+
+  # Miri: memory-safety (UB) verification of the Rust native extension.
+  # Runs the existing safety_test.rs suite under the Miri interpreter.
+  # Ruby is required at build time so rb-sys can probe libruby (Miri does not
+  # link or execute Ruby; the tests exercise pure Rust functions only).
+  miri:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+
+      - name: Set up Rust nightly with Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Run Miri safety tests
+        run: cargo +nightly miri test
+        working-directory: ext/lexer_kit_rust
