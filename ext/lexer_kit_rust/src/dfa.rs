@@ -337,6 +337,54 @@ mod kani_proofs {
             first_nonescaped_close_case1_ref(hay, &close, &escape)
         );
     }
+
+    /// DfaTable::run is memory-safe on an arbitrary (possibly malformed) DFA
+    /// table: with symbolic transitions, accept tokens and byte classes, and a
+    /// symbolic input, run() never panics or indexes out of bounds, and any
+    /// returned match length is within the input. This is the Kani-specific
+    /// value (safety on malformed serialized data); the functional longest-match
+    /// property is verified abstractly in formal/tla/DfaRun.tla.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn dfa_run_is_memory_safe() {
+        const STATES: u16 = 3;
+        const CLASSES: u16 = 2;
+        const MAXIN: usize = 4;
+
+        let mut dfa = DfaTable::new(); // byte_class starts as vec![0; 256]
+        dfa.state_count = STATES;
+        dfa.class_count = CLASSES;
+
+        // Byte classes for the two byte values the input can take are symbolic
+        // (may even be >= class_count, exercising the idx bounds guard).
+        dfa.byte_class[0] = kani::any();
+        dfa.byte_class[1] = kani::any();
+
+        // Symbolic transition table (STATES*CLASSES) and accept tokens (STATES).
+        // Transition targets may point anywhere (>= state_count is guarded).
+        for _ in 0..(STATES as usize * CLASSES as usize) {
+            dfa.transitions.push(kani::any());
+        }
+        for _ in 0..(STATES as usize) {
+            dfa.accept_tokens.push(kani::any());
+        }
+
+        // Symbolic input over {0,1}, length 0..=MAXIN.
+        let mut buf = [0u8; MAXIN];
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 1);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= MAXIN);
+        let input = &buf[..len];
+
+        // Kani checks panic/overflow/OOB automatically; assert the returned
+        // match length never exceeds the input.
+        if let Some(m) = dfa.run(input) {
+            assert!(m.length <= input.len());
+        }
+    }
 }
 
 #[cfg(test)]
