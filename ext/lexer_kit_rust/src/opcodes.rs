@@ -716,3 +716,62 @@ fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
 
     VmResult::Continue
 }
+
+// Kani proof harness: verify op_switch_byte's dispatch soundness on real code.
+// Mirrors formal/tla/SwitchByte.tla (DispatchSound) but checks the actual VM
+// against a jump table with fully symbolic (possibly malformed) offsets.
+// Run with: cargo kani
+#[cfg(kani)]
+mod kani_proofs {
+    use super::op_switch_byte;
+    use crate::types::{CompiledProgram, Instruction, JumpTable, VmResult, VmState};
+
+    /// After SWITCH_BYTE dispatch with a valid jump-table id, either the VM
+    /// halts (validate_jump rejected an out-of-bounds offset) or `ip` points to
+    /// a valid instruction. A malformed jump table must never leave `ip`
+    /// pointing out of bounds without halting.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn switch_byte_dispatch_sound() {
+        const N: usize = 4; // instruction count; valid ip is 0..N
+
+        let mut prog = CompiledProgram::new();
+        for _ in 0..N {
+            prog.instructions.push(Instruction {
+                opcode: 0,
+                arg_hi: 0,
+                arg_mid: 0,
+                arg_lo: 0,
+            });
+        }
+
+        // One jump table with symbolic entries: models malformed serialized
+        // data whose offsets may point anywhere, including out of bounds.
+        // Only entries for byte values 0 and 1 are reachable (byte is
+        // constrained below), so only those need to be symbolic.
+        let mut jt = JumpTable::new();
+        jt.lookup[0] = kani::any();
+        jt.lookup[1] = kani::any();
+        jt.default_offset = kani::any();
+        prog.jump_tables.push(jt);
+        prog.default_mode_offset = 0;
+
+        // Input: a single symbolic byte in {0,1}. pos selects byte-present
+        // (current_byte = Some) vs EOF (current_byte = None -> default_offset).
+        let byte: u8 = kani::any();
+        kani::assume(byte <= 1);
+        let bytes = [byte];
+
+        let mut vm = VmState::new(&prog, &bytes);
+        let pos: usize = kani::any();
+        kani::assume(pos <= 1);
+        vm.pos = pos;
+
+        // arg = 0: jump-table id 0 (valid, since one table was pushed).
+        let result = op_switch_byte(&mut vm, 0);
+
+        if let VmResult::Continue = result {
+            assert!((vm.ip as usize) < prog.instructions.len());
+        }
+    }
+}
