@@ -40,3 +40,12 @@ mkmf.log
 # OS
 .DS_Store
 Thumbs.db
+
+# Formal verification (TLA+): downloaded tools and TLC run artifacts
+/formal/tla/tla2tools.jar
+/formal/tla/states/
+/formal/tla/*.old
+/formal/tla/*_TTrace_*.tla
+/formal/tla/*_TTrace_*.bin
+/formal/tla/MC*.tla
+/formal/tla/MC*.cfg

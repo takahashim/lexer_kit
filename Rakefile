@@ -17,4 +17,9 @@ RbSys::ExtensionTask.new("lexer_kit_rust", GEMSPEC) do |ext|
   # versionless platform gems such as arm64-darwin / x86_64-linux.
 end
 
+desc "Run TLA+ formal specifications through the TLC model checker"
+task :formal do
+  sh "./formal/tla/check.sh"
+end
+
 task default: %i[compile spec]
