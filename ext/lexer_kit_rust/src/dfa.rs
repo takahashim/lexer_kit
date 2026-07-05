@@ -236,6 +236,56 @@ mod kani_proofs {
 
         assert_eq!(scan_until(hay, &delim), first_match_ref(hay, &delim));
     }
+
+    /// Reference for scan_until_escape with a Case-2 escape (escape ends with
+    /// close, e.g. `\"`). Linearly returns the first close occurrence that is
+    /// NOT immediately preceded by the escape prefix. `prefix_len` is
+    /// `escape.len() - close.len()`. Mirrors formal/tla/ScanUntil.tla.
+    fn first_nonescaped_close_ref(
+        bytes: &[u8],
+        close: &[u8],
+        escape: &[u8],
+        prefix_len: usize,
+    ) -> (bool, usize) {
+        let mut i = 0;
+        while i + close.len() <= bytes.len() {
+            if &bytes[i..i + close.len()] == close {
+                let escaped =
+                    i >= prefix_len && &bytes[i - prefix_len..i + close.len()] == escape;
+                if !escaped {
+                    return (true, i);
+                }
+            }
+            i += 1;
+        }
+        (false, bytes.len())
+    }
+
+    /// scan_until_escape with a Case-2 escape equals the reference: it returns
+    /// the first non-escaped close, skipping closes preceded by the escape
+    /// prefix. Exercises the escape-skip / position-jump logic.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scan_until_escape_case2_matches_reference() {
+        let mut buf = [0u8; N];
+        // alphabet {0,1,2}: 0 = close byte, 1 = escape prefix byte, 2 = other
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 2);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        let hay = &buf[..len];
+
+        // close = "0", escape = "10" (escape ends with close; prefix is "1")
+        let close = [0u8];
+        let escape = [1u8, 0u8];
+
+        assert_eq!(
+            scan_until_escape(hay, &close, &escape),
+            first_nonescaped_close_ref(hay, &close, &escape, 1)
+        );
+    }
 }
 
 #[cfg(test)]
