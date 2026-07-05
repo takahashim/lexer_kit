@@ -723,8 +723,12 @@ fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
 // Run with: cargo kani
 #[cfg(kani)]
 mod kani_proofs {
-    use super::{op_commit_best, op_switch_byte};
-    use crate::types::{CompiledProgram, Instruction, JumpTable, VmResult, VmState};
+    use super::{
+        op_commit_best, op_match_range, op_pop_mode, op_push_mode, op_switch_byte, PackedArg,
+    };
+    use crate::types::{
+        CompiledProgram, Instruction, JumpTable, VmResult, VmState, MAX_MODE_STACK,
+    };
 
     // Build a CompiledProgram with `n` no-op instructions (so validate_jump has
     // a bound to check against).
@@ -825,6 +829,109 @@ mod kani_proofs {
                 // NoMatchCommit: jumped to the default arg.
                 assert!(vm.ip == arg);
             }
+        }
+    }
+
+    /// PUSH_MODE keeps the mode stack safe (inductive step): from any valid
+    /// mode_sp (0..=MAX_MODE_STACK), one push writes mode_stack in bounds and
+    /// leaves mode_sp <= MAX_MODE_STACK. At depth MAX_MODE_STACK it halts
+    /// (overflow guard) rather than writing out of bounds.
+    /// Mirrors formal/tla/ModeStack.tla (BoundedDepth / StackConsistency).
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn push_mode_preserves_stack_bounds() {
+        let prog = prog_with_instructions(2);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        // Any valid starting depth.
+        let sp: u8 = kani::any();
+        kani::assume(sp as usize <= MAX_MODE_STACK);
+        vm.mode_sp = sp;
+
+        let arg: u32 = kani::any();
+        let _ = op_push_mode(&mut vm, arg);
+
+        // The mode_stack[mode_sp] write in-bounds and the mode_sp += 1 overflow
+        // are checked automatically by Kani; the bound is documented here.
+        assert!(vm.mode_sp as usize <= MAX_MODE_STACK);
+        assert!(vm.mode_sp >= sp);
+    }
+
+    /// POP_MODE never underflows (inductive step): from any valid mode_sp, one
+    /// pop reads mode_stack in bounds, does not increase the depth, and popping
+    /// an empty stack (mode_sp == 0) leaves it at 0 (no u8 wrap).
+    /// Mirrors formal/tla/ModeStack.tla (NoUnderflow).
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn pop_mode_no_underflow() {
+        let prog = prog_with_instructions(2);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        let sp: u8 = kani::any();
+        kani::assume(sp as usize <= MAX_MODE_STACK);
+        vm.mode_sp = sp;
+
+        let _ = op_pop_mode(&mut vm);
+
+        // No underflow / no OOB read are checked automatically by Kani.
+        assert!(vm.mode_sp as usize <= MAX_MODE_STACK);
+        assert!(vm.mode_sp <= sp);
+    }
+
+    /// PackedArg::from_u32 decodes a 24-bit argument into a 10-bit upper field
+    /// and a 14-bit lower field. Verify the fields are always within range and
+    /// losslessly reconstruct the low 24 bits (the packed encoding is a
+    /// bijection on 24-bit values). Used by SET_MATCH / EMIT_AND_JUMP etc.
+    #[kani::proof]
+    fn packed_arg_decode_is_consistent() {
+        let val: u32 = kani::any();
+        let p = PackedArg::from_u32(val);
+
+        // Field ranges: upper is 10 bits, lower is 14 bits.
+        assert!(p.upper < 1024); // 2^10
+        assert!(p.lower < 16384); // 2^14
+
+        // Lossless over the low 24 bits: (upper << 14) | lower == val & 0xFFFFFF.
+        assert!(((p.upper as u32) << 14) | p.lower == val & 0x00FF_FFFF);
+    }
+
+    /// op_match_range decodes [lo,hi] from arg and matches one byte. Verify it
+    /// is memory-safe and consistent for a symbolic arg and symbolic input:
+    /// it advances pos by at most 1, only succeeds within the input, and a
+    /// success implies the current byte was in [lo,hi].
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn match_range_is_consistent() {
+        let prog = prog_with_instructions(2);
+
+        // symbolic 0- or 1-byte input
+        let byte: u8 = kani::any();
+        let buf = [byte];
+        let len: usize = kani::any();
+        kani::assume(len <= 1);
+        let input = &buf[..len];
+
+        let mut vm = VmState::new(&prog, input);
+        let start_pos = vm.pos;
+
+        let arg: u32 = kani::any();
+        op_match_range(&mut vm, arg);
+
+        let lo = ((arg >> 8) & 0xFF) as u8;
+        let hi = (arg & 0xFF) as u8;
+
+        // pos advances by 0 or 1, never past the input.
+        assert!(vm.pos == start_pos || vm.pos == start_pos + 1);
+        assert!(vm.pos <= input.len());
+        // last_match_len is at most one byte.
+        assert!(vm.last_match_len <= 1);
+        if !vm.failed {
+            // success => a byte was present and in range, one byte consumed.
+            assert!(vm.pos == start_pos + 1);
+            assert!(start_pos < input.len());
+            assert!(input[start_pos] >= lo && input[start_pos] <= hi);
         }
     }
 }
