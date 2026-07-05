@@ -123,6 +123,42 @@ pub fn run(trie: &[u8], input: &[u8]) -> Option<TrieMatch> {
     best
 }
 
+// Kani proof: verify trie::run is memory-safe on arbitrary (malformed) trie
+// bytes. The sister of DfaTable::run's memory-safety proof; the functional
+// longest-match / first-wins property stays in formal/tla/TrieRun.tla.
+// Run with: cargo kani
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// trie::run never panics or indexes out of bounds for any trie byte buffer
+    /// and any input (the header, node and edge offsets are all bounds-checked),
+    /// and any returned match length is within the input.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn run_is_memory_safe() {
+        const TN: usize = 20; // symbolic trie bytes (header + one node)
+        const IN: usize = 2; // symbolic input bytes
+
+        // Whole arrays are symbolic (no init loop, so the unwind bound only has
+        // to cover trie::run's own loops).
+        let trie_buf: [u8; TN] = kani::any();
+        let tlen: usize = kani::any();
+        kani::assume(tlen <= TN);
+        let trie = &trie_buf[..tlen];
+
+        let in_buf: [u8; IN] = kani::any();
+        let ilen: usize = kani::any();
+        kani::assume(ilen <= IN);
+        let input = &in_buf[..ilen];
+
+        // Kani checks panic/OOB automatically; assert the match stays in bounds.
+        if let Some(m) = run(trie, input) {
+            assert!(m.length <= input.len());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

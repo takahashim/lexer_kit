@@ -166,6 +166,227 @@ pub fn scan_until_escape(bytes: &[u8], close: &[u8], escape: &[u8]) -> (bool, us
     (false, bytes.len())
 }
 
+// Kani proof harnesses: verify scan_until against a naive reference over all
+// bounded inputs (symbolic). Complements the bounded TLC model in
+// formal/tla/ScanUntil.tla by checking the real Rust code, not an abstraction.
+// Run with: cargo kani
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Obviously-correct reference: position of the first occurrence of `delim`
+    /// in `bytes`, or `bytes.len()` if not found (matching scan_until's contract).
+    fn first_match_ref(bytes: &[u8], delim: &[u8]) -> usize {
+        if delim.is_empty() {
+            return bytes.len();
+        }
+        let mut i = 0;
+        while i + delim.len() <= bytes.len() {
+            if &bytes[i..i + delim.len()] == delim {
+                return i;
+            }
+            i += 1;
+        }
+        bytes.len()
+    }
+
+    // Symbolic haystack of length 0..=N over a small alphabet {0,1}.
+    // The alphabet only needs 2 symbols to form matches and partial matches;
+    // keeping it small makes the proof tractable.
+    const N: usize = 6;
+
+    fn symbolic_haystack(buf: &mut [u8; N]) -> usize {
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 1);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        len
+    }
+
+    /// scan_until with a single-byte delimiter (memchr path) equals the reference.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scan_until_single_byte_matches_reference() {
+        let mut buf = [0u8; N];
+        let len = symbolic_haystack(&mut buf);
+        let hay = &buf[..len];
+
+        let d0: u8 = kani::any();
+        kani::assume(d0 <= 1);
+        let delim = [d0];
+
+        assert_eq!(scan_until(hay, &delim), first_match_ref(hay, &delim));
+    }
+
+    /// scan_until with a two-byte delimiter (partial-match / advance-by-1 path)
+    /// equals the reference. This exercises the bug-prone multi-byte logic.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scan_until_multi_byte_matches_reference() {
+        let mut buf = [0u8; N];
+        let len = symbolic_haystack(&mut buf);
+        let hay = &buf[..len];
+
+        let d0: u8 = kani::any();
+        let d1: u8 = kani::any();
+        kani::assume(d0 <= 1 && d1 <= 1);
+        let delim = [d0, d1];
+
+        assert_eq!(scan_until(hay, &delim), first_match_ref(hay, &delim));
+    }
+
+    /// Reference for scan_until_escape with a Case-2 escape (escape ends with
+    /// close, e.g. `\"`). Linearly returns the first close occurrence that is
+    /// NOT immediately preceded by the escape prefix. `prefix_len` is
+    /// `escape.len() - close.len()`. Mirrors formal/tla/ScanUntil.tla.
+    fn first_nonescaped_close_ref(
+        bytes: &[u8],
+        close: &[u8],
+        escape: &[u8],
+        prefix_len: usize,
+    ) -> (bool, usize) {
+        let mut i = 0;
+        while i + close.len() <= bytes.len() {
+            if &bytes[i..i + close.len()] == close {
+                let escaped =
+                    i >= prefix_len && &bytes[i - prefix_len..i + close.len()] == escape;
+                if !escaped {
+                    return (true, i);
+                }
+            }
+            i += 1;
+        }
+        (false, bytes.len())
+    }
+
+    /// scan_until_escape with a Case-2 escape equals the reference: it returns
+    /// the first non-escaped close, skipping closes preceded by the escape
+    /// prefix. Exercises the escape-skip / position-jump logic.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scan_until_escape_case2_matches_reference() {
+        let mut buf = [0u8; N];
+        // alphabet {0,1,2}: 0 = close byte, 1 = escape prefix byte, 2 = other
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 2);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        let hay = &buf[..len];
+
+        // close = "0", escape = "10" (escape ends with close; prefix is "1")
+        let close = [0u8];
+        let escape = [1u8, 0u8];
+
+        assert_eq!(
+            scan_until_escape(hay, &close, &escape),
+            first_nonescaped_close_ref(hay, &close, &escape, 1)
+        );
+    }
+
+    /// Reference for scan_until_escape with a Case-1 escape (escape STARTS with
+    /// close, e.g. close `{[` / escape `{[{]}`). Linearly returns the first
+    /// close occurrence that does not begin a full escape sequence.
+    /// Mirrors formal/tla/ScanEscapeCase1.tla.
+    fn first_nonescaped_close_case1_ref(
+        bytes: &[u8],
+        close: &[u8],
+        escape: &[u8],
+    ) -> (bool, usize) {
+        let mut i = 0;
+        while i + close.len() <= bytes.len() {
+            if &bytes[i..i + close.len()] == close {
+                let escaped =
+                    i + escape.len() <= bytes.len() && &bytes[i..i + escape.len()] == escape;
+                if !escaped {
+                    return (true, i);
+                }
+            }
+            i += 1;
+        }
+        (false, bytes.len())
+    }
+
+    /// scan_until_escape with a Case-1 escape and a multi-byte close equals the
+    /// reference. Exercises the "escape starts with close" branch and the
+    /// jump-past-escape logic against a linear reference.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn scan_until_escape_case1_matches_reference() {
+        // Case 1 has a multi-byte close, so scan_until's inner loop nests inside
+        // scan_until_escape's loop; use a smaller bound to stay tractable.
+        const M: usize = 5;
+        let mut buf = [0u8; M];
+        // alphabet {0,1,2}: close = "01", escape = "012" (escape starts with close)
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 2);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= M);
+        let hay = &buf[..len];
+
+        let close = [0u8, 1u8];
+        let escape = [0u8, 1u8, 2u8];
+
+        assert_eq!(
+            scan_until_escape(hay, &close, &escape),
+            first_nonescaped_close_case1_ref(hay, &close, &escape)
+        );
+    }
+
+    /// DfaTable::run is memory-safe on an arbitrary (possibly malformed) DFA
+    /// table: with symbolic transitions, accept tokens and byte classes, and a
+    /// symbolic input, run() never panics or indexes out of bounds, and any
+    /// returned match length is within the input. This is the Kani-specific
+    /// value (safety on malformed serialized data); the functional longest-match
+    /// property is verified abstractly in formal/tla/DfaRun.tla.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn dfa_run_is_memory_safe() {
+        const STATES: u16 = 3;
+        const CLASSES: u16 = 2;
+        const MAXIN: usize = 4;
+
+        let mut dfa = DfaTable::new(); // byte_class starts as vec![0; 256]
+        dfa.state_count = STATES;
+        dfa.class_count = CLASSES;
+
+        // Byte classes for the two byte values the input can take are symbolic
+        // (may even be >= class_count, exercising the idx bounds guard).
+        dfa.byte_class[0] = kani::any();
+        dfa.byte_class[1] = kani::any();
+
+        // Symbolic transition table (STATES*CLASSES) and accept tokens (STATES).
+        // Transition targets may point anywhere (>= state_count is guarded).
+        for _ in 0..(STATES as usize * CLASSES as usize) {
+            dfa.transitions.push(kani::any());
+        }
+        for _ in 0..(STATES as usize) {
+            dfa.accept_tokens.push(kani::any());
+        }
+
+        // Symbolic input over {0,1}, length 0..=MAXIN.
+        let mut buf = [0u8; MAXIN];
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 1);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= MAXIN);
+        let input = &buf[..len];
+
+        // Kani checks panic/overflow/OOB automatically; assert the returned
+        // match length never exceeds the input.
+        if let Some(m) = dfa.run(input) {
+            assert!(m.length <= input.len());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

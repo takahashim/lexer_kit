@@ -15,3 +15,8 @@ rb-sys = "0.9"
 libc = "0.2"
 
 # Profile settings are in workspace root Cargo.toml
+
+[lints.rust]
+# `kani` cfg is set only by the Kani model checker (cargo kani); declare it so
+# normal builds don't warn about the #[cfg(kani)] proof harnesses in dfa.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

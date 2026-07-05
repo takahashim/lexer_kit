@@ -7,6 +7,13 @@
 //! - DFA execution (boundary conditions)
 //! - Trie execution (malformed data handling)
 //! - VM execution (infinite loop detection, stack overflow)
+//!
+//! Scope: Miri covers the pure-Rust core reachable from these tests. It does
+//! NOT execute the magnus/FFI unsafe boundary (e.g. `rstring_as_bytes` in
+//! deserializer.rs), which requires a real Ruby runtime and is exercised by
+//! the rspec suite instead. The Kani harnesses (`cargo kani`) additionally
+//! prove bounds/overflow safety over symbolic inputs for the scan/DFA/trie
+//! and opcode functions.
 
 #[cfg(test)]
 mod tests {

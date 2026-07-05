@@ -111,6 +111,10 @@ fn load_constant_or_fail<'a>(vm: &mut VmState<'a>, const_id: usize) -> Option<&'
 }
 
 /// Check for zero-progress after emit (infinite loop detection)
+///
+/// 形式仕様: formal/tla/Progress.tla (termination via zero-progress detection).
+/// Kani では扱えない多ステップ停止性のため TLA+ のみが担保する。この関数の
+/// カウンタ・停止ロジックを変える場合は Progress.tla を必ず見直すこと。
 #[inline]
 fn check_zero_progress(vm: &mut VmState) -> VmResult {
     if vm.pos == vm.last_emit_pos {
@@ -715,4 +719,341 @@ fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
     }
 
     VmResult::Continue
+}
+
+// Kani proof harness: verify op_switch_byte's dispatch soundness on real code.
+// Mirrors formal/tla/SwitchByte.tla (DispatchSound) but checks the actual VM
+// against a jump table with fully symbolic (possibly malformed) offsets.
+// Run with: cargo kani
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{
+        op_commit_best, op_emit, op_keyword_lookup, op_match_range, op_pop_mode, op_push_mode,
+        op_switch_byte, PackedArg,
+    };
+    use crate::types::{
+        CompiledProgram, Instruction, JumpTable, KeywordEntry, KeywordTable, VmResult, VmState,
+        MAX_MODE_STACK,
+    };
+
+    // Build a CompiledProgram with `n` no-op instructions (so validate_jump has
+    // a bound to check against).
+    fn prog_with_instructions(n: usize) -> CompiledProgram {
+        let mut prog = CompiledProgram::new();
+        for _ in 0..n {
+            prog.instructions.push(Instruction {
+                opcode: 0,
+                arg_hi: 0,
+                arg_mid: 0,
+                arg_lo: 0,
+            });
+        }
+        prog
+    }
+
+    /// After SWITCH_BYTE dispatch with a valid jump-table id, either the VM
+    /// halts (validate_jump rejected an out-of-bounds offset) or `ip` points to
+    /// a valid instruction. A malformed jump table must never leave `ip`
+    /// pointing out of bounds without halting.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn switch_byte_dispatch_sound() {
+        const N: usize = 4; // instruction count; valid ip is 0..N
+
+        let mut prog = prog_with_instructions(N);
+
+        // One jump table with symbolic entries: models malformed serialized
+        // data whose offsets may point anywhere, including out of bounds.
+        // Only entries for byte values 0 and 1 are reachable (byte is
+        // constrained below), so only those need to be symbolic.
+        let mut jt = JumpTable::new();
+        jt.lookup[0] = kani::any();
+        jt.lookup[1] = kani::any();
+        jt.default_offset = kani::any();
+        prog.jump_tables.push(jt);
+        prog.default_mode_offset = 0;
+
+        // Input: a single symbolic byte in {0,1}. pos selects byte-present
+        // (current_byte = Some) vs EOF (current_byte = None -> default_offset).
+        let byte: u8 = kani::any();
+        kani::assume(byte <= 1);
+        let bytes = [byte];
+
+        let mut vm = VmState::new(&prog, &bytes);
+        let pos: usize = kani::any();
+        kani::assume(pos <= 1);
+        vm.pos = pos;
+
+        // arg = 0: jump-table id 0 (valid, since one table was pushed).
+        let result = op_switch_byte(&mut vm, 0);
+
+        if let VmResult::Continue = result {
+            assert!((vm.ip as usize) < prog.instructions.len());
+        }
+    }
+
+    /// COMMIT_BEST commits the best match correctly on the real VM:
+    ///   - best_match_len > 0  => pos = mark + best_match_len, ip = best_match_ip
+    ///   - best_match_len == 0 => ip = arg (default), pos unchanged
+    ///   - in both cases a Continue result leaves ip pointing at a valid
+    ///     instruction (validate_jump rejects out-of-bounds action ips).
+    /// Mirrors formal/tla/CommitBest.tla (CommitCorrect / NoMatchCommit /
+    /// JumpValid) on the actual code, with a fully symbolic best match.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn commit_best_correct() {
+        const N: usize = 4; // instruction count; valid ip is 0..N
+
+        let prog = prog_with_instructions(N);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        // Symbolic best match. mark / best_match_len are bounded so that
+        // `mark + best_match_len` does not overflow (in the VM they are bounded
+        // by the input length); best_match_ip / arg are unconstrained to model
+        // arbitrary/malformed action offsets.
+        let mark: usize = kani::any();
+        let best_len: usize = kani::any();
+        kani::assume(mark <= 1_000_000 && best_len <= 1_000_000);
+        let best_ip: u32 = kani::any();
+        let arg: u32 = kani::any();
+
+        vm.mark = mark;
+        vm.best_match_len = best_len;
+        vm.best_match_ip = best_ip;
+
+        let result = op_commit_best(&mut vm, arg);
+
+        if let VmResult::Continue = result {
+            // JumpValid: committed ip is always in bounds.
+            assert!((vm.ip as usize) < prog.instructions.len());
+            if best_len > 0 {
+                // CommitCorrect: pos advanced to mark+best_len, jumped to best_ip.
+                assert!(vm.pos == mark + best_len);
+                assert!(vm.ip == best_ip);
+            } else {
+                // NoMatchCommit: jumped to the default arg.
+                assert!(vm.ip == arg);
+            }
+        }
+    }
+
+    /// PUSH_MODE keeps the mode stack safe (inductive step): from any valid
+    /// mode_sp (0..=MAX_MODE_STACK), one push writes mode_stack in bounds and
+    /// leaves mode_sp <= MAX_MODE_STACK. At depth MAX_MODE_STACK it halts
+    /// (overflow guard) rather than writing out of bounds.
+    /// Mirrors formal/tla/ModeStack.tla (BoundedDepth / StackConsistency).
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn push_mode_preserves_stack_bounds() {
+        let prog = prog_with_instructions(2);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        // Any valid starting depth.
+        let sp: u8 = kani::any();
+        kani::assume(sp as usize <= MAX_MODE_STACK);
+        vm.mode_sp = sp;
+
+        let arg: u32 = kani::any();
+        let _ = op_push_mode(&mut vm, arg);
+
+        // The mode_stack[mode_sp] write in-bounds and the mode_sp += 1 overflow
+        // are checked automatically by Kani; the bound is documented here.
+        assert!(vm.mode_sp as usize <= MAX_MODE_STACK);
+        assert!(vm.mode_sp >= sp);
+    }
+
+    /// POP_MODE never underflows (inductive step): from any valid mode_sp, one
+    /// pop reads mode_stack in bounds, does not increase the depth, and popping
+    /// an empty stack (mode_sp == 0) leaves it at 0 (no u8 wrap).
+    /// Mirrors formal/tla/ModeStack.tla (NoUnderflow).
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn pop_mode_no_underflow() {
+        let prog = prog_with_instructions(2);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        let sp: u8 = kani::any();
+        kani::assume(sp as usize <= MAX_MODE_STACK);
+        vm.mode_sp = sp;
+
+        let _ = op_pop_mode(&mut vm);
+
+        // No underflow / no OOB read are checked automatically by Kani.
+        assert!(vm.mode_sp as usize <= MAX_MODE_STACK);
+        assert!(vm.mode_sp <= sp);
+    }
+
+    /// PackedArg::from_u32 decodes a 24-bit argument into a 10-bit upper field
+    /// and a 14-bit lower field. Verify the fields are always within range and
+    /// losslessly reconstruct the low 24 bits (the packed encoding is a
+    /// bijection on 24-bit values). Used by SET_MATCH / EMIT_AND_JUMP etc.
+    #[kani::proof]
+    fn packed_arg_decode_is_consistent() {
+        let val: u32 = kani::any();
+        let p = PackedArg::from_u32(val);
+
+        // Field ranges: upper is 10 bits, lower is 14 bits.
+        assert!(p.upper < 1024); // 2^10
+        assert!(p.lower < 16384); // 2^14
+
+        // Lossless over the low 24 bits: (upper << 14) | lower == val & 0xFFFFFF.
+        assert!(((p.upper as u32) << 14) | p.lower == val & 0x00FF_FFFF);
+    }
+
+    /// op_match_range decodes [lo,hi] from arg and matches one byte. Verify it
+    /// is memory-safe and consistent for a symbolic arg and symbolic input:
+    /// it advances pos by at most 1, only succeeds within the input, and a
+    /// success implies the current byte was in [lo,hi].
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn match_range_is_consistent() {
+        let prog = prog_with_instructions(2);
+
+        // symbolic 0- or 1-byte input
+        let byte: u8 = kani::any();
+        let buf = [byte];
+        let len: usize = kani::any();
+        kani::assume(len <= 1);
+        let input = &buf[..len];
+
+        let mut vm = VmState::new(&prog, input);
+        let start_pos = vm.pos;
+
+        let arg: u32 = kani::any();
+        op_match_range(&mut vm, arg);
+
+        let lo = ((arg >> 8) & 0xFF) as u8;
+        let hi = (arg & 0xFF) as u8;
+
+        // pos advances by 0 or 1, never past the input.
+        assert!(vm.pos == start_pos || vm.pos == start_pos + 1);
+        assert!(vm.pos <= input.len());
+        // last_match_len is at most one byte.
+        assert!(vm.last_match_len <= 1);
+        if !vm.failed {
+            // success => a byte was present and in range, one byte consumed.
+            assert!(vm.pos == start_pos + 1);
+            assert!(start_pos < input.len());
+            assert!(input[start_pos] >= lo && input[start_pos] <= hi);
+        }
+    }
+
+    /// VmState::update_best_if_better keeps the best match per the maximal-munch
+    /// ordering: last_match replaces best iff it is longer, or the same length
+    /// with a strictly smaller definition order. Otherwise best is unchanged.
+    /// Mirrors formal/tla/LongestMatch.tla on the real code.
+    #[kani::proof]
+    fn update_best_if_better_is_correct() {
+        let prog = prog_with_instructions(1);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        // Symbolic current best and new candidate (last match).
+        let ob_len: usize = kani::any();
+        let ob_ord: u16 = kani::any();
+        let ob_ip: u32 = kani::any();
+        let lm_len: usize = kani::any();
+        let lm_ord: u16 = kani::any();
+        let lm_ip: u32 = kani::any();
+
+        vm.best_match_len = ob_len;
+        vm.best_match_order = ob_ord;
+        vm.best_match_ip = ob_ip;
+        vm.last_match_len = lm_len;
+        vm.last_match_order = lm_ord;
+        vm.last_match_ip = lm_ip;
+
+        vm.update_best_if_better();
+
+        let better = lm_len > ob_len || (lm_len == ob_len && lm_ord < ob_ord);
+        if better {
+            assert!(vm.best_match_len == lm_len);
+            assert!(vm.best_match_order == lm_ord);
+            assert!(vm.best_match_ip == lm_ip);
+        } else {
+            assert!(vm.best_match_len == ob_len);
+            assert!(vm.best_match_order == ob_ord);
+            assert!(vm.best_match_ip == ob_ip);
+        }
+    }
+
+    /// op_keyword_lookup is memory-safe when pos <= bytes.len() (a VM invariant)
+    /// and resolves the pending token correctly: the matched text is looked up
+    /// in the keyword table, yielding the entry's token id or the base id.
+    /// Uses a concrete table {"ab" -> 9, base 8}. Mirrors KeywordLookup.tla.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn keyword_lookup_resolves_correctly() {
+        let mut prog = prog_with_instructions(2);
+        let mut kt = KeywordTable::new(8); // base token id
+        kt.entries.push(KeywordEntry {
+            keyword: vec![0u8, 1u8], // "ab"
+            token_id: 9,
+        });
+        prog.keyword_tables.push(kt);
+
+        // Symbolic input over {0,1}.
+        let buf: [u8; 3] = kani::any();
+        kani::assume(buf[0] <= 1 && buf[1] <= 1 && buf[2] <= 1);
+        let blen: usize = kani::any();
+        kani::assume(blen <= 3);
+        let bytes = &buf[..blen];
+
+        let mut vm = VmState::new(&prog, bytes);
+        let mark: usize = kani::any();
+        let pos: usize = kani::any();
+        // VM invariant at call sites: mark <= pos <= input length.
+        kani::assume(mark <= pos && pos <= bytes.len());
+        vm.mark = mark;
+        vm.pos = pos;
+
+        op_keyword_lookup(&mut vm, 0);
+
+        assert!(vm.has_pending_token);
+        // Resolution: token id is 9 iff the matched text is exactly "ab", else 8.
+        let text = &bytes[mark..pos];
+        let is_ab = text.len() == 2 && text[0] == 0 && text[1] == 1;
+        if is_ab {
+            assert!(vm.pending_token_id == 9);
+        } else {
+            assert!(vm.pending_token_id == 8);
+        }
+    }
+
+    /// op_emit computes the token span correctly and advances mark: the emitted
+    /// span starts at the old mark, its length is pos-mark (saturating, never
+    /// underflowing), and mark moves to pos. With pos >= mark the span is
+    /// contiguous up to the new mark (single-step tiling). Mirrors TokenSpans.tla.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn emit_span_is_correct() {
+        let prog = prog_with_instructions(2);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        let mark: usize = kani::any();
+        let pos: usize = kani::any();
+        kani::assume(mark <= 1_000_000 && pos <= 1_000_000);
+        vm.mark = mark;
+        vm.pos = pos;
+        vm.has_pending_token = false; // token id comes from arg
+                                      // zero_progress_count is 0 (from new), so check_zero_progress cannot halt
+                                      // in a single step and op_emit always yields Some.
+        let arg: u32 = kani::any();
+
+        let (_result, emit) = op_emit(&mut vm, arg);
+        let e = emit.unwrap();
+
+        assert!(e.start == mark);
+        assert!(e.length == pos.saturating_sub(mark));
+        assert!(vm.mark == pos); // mark advanced to pos
+        if pos >= mark {
+            // contiguous: span end == new mark == pos
+            assert!(e.start + e.length == pos);
+            assert!(e.start + e.length == vm.mark);
+        }
+    }
 }
