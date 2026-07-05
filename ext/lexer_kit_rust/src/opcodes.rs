@@ -723,8 +723,23 @@ fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
 // Run with: cargo kani
 #[cfg(kani)]
 mod kani_proofs {
-    use super::op_switch_byte;
+    use super::{op_commit_best, op_switch_byte};
     use crate::types::{CompiledProgram, Instruction, JumpTable, VmResult, VmState};
+
+    // Build a CompiledProgram with `n` no-op instructions (so validate_jump has
+    // a bound to check against).
+    fn prog_with_instructions(n: usize) -> CompiledProgram {
+        let mut prog = CompiledProgram::new();
+        for _ in 0..n {
+            prog.instructions.push(Instruction {
+                opcode: 0,
+                arg_hi: 0,
+                arg_mid: 0,
+                arg_lo: 0,
+            });
+        }
+        prog
+    }
 
     /// After SWITCH_BYTE dispatch with a valid jump-table id, either the VM
     /// halts (validate_jump rejected an out-of-bounds offset) or `ip` points to
@@ -735,15 +750,7 @@ mod kani_proofs {
     fn switch_byte_dispatch_sound() {
         const N: usize = 4; // instruction count; valid ip is 0..N
 
-        let mut prog = CompiledProgram::new();
-        for _ in 0..N {
-            prog.instructions.push(Instruction {
-                opcode: 0,
-                arg_hi: 0,
-                arg_mid: 0,
-                arg_lo: 0,
-            });
-        }
+        let mut prog = prog_with_instructions(N);
 
         // One jump table with symbolic entries: models malformed serialized
         // data whose offsets may point anywhere, including out of bounds.
@@ -772,6 +779,52 @@ mod kani_proofs {
 
         if let VmResult::Continue = result {
             assert!((vm.ip as usize) < prog.instructions.len());
+        }
+    }
+
+    /// COMMIT_BEST commits the best match correctly on the real VM:
+    ///   - best_match_len > 0  => pos = mark + best_match_len, ip = best_match_ip
+    ///   - best_match_len == 0 => ip = arg (default), pos unchanged
+    ///   - in both cases a Continue result leaves ip pointing at a valid
+    ///     instruction (validate_jump rejects out-of-bounds action ips).
+    /// Mirrors formal/tla/CommitBest.tla (CommitCorrect / NoMatchCommit /
+    /// JumpValid) on the actual code, with a fully symbolic best match.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn commit_best_correct() {
+        const N: usize = 4; // instruction count; valid ip is 0..N
+
+        let prog = prog_with_instructions(N);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        // Symbolic best match. mark / best_match_len are bounded so that
+        // `mark + best_match_len` does not overflow (in the VM they are bounded
+        // by the input length); best_match_ip / arg are unconstrained to model
+        // arbitrary/malformed action offsets.
+        let mark: usize = kani::any();
+        let best_len: usize = kani::any();
+        kani::assume(mark <= 1_000_000 && best_len <= 1_000_000);
+        let best_ip: u32 = kani::any();
+        let arg: u32 = kani::any();
+
+        vm.mark = mark;
+        vm.best_match_len = best_len;
+        vm.best_match_ip = best_ip;
+
+        let result = op_commit_best(&mut vm, arg);
+
+        if let VmResult::Continue = result {
+            // JumpValid: committed ip is always in bounds.
+            assert!((vm.ip as usize) < prog.instructions.len());
+            if best_len > 0 {
+                // CommitCorrect: pos advanced to mark+best_len, jumped to best_ip.
+                assert!(vm.pos == mark + best_len);
+                assert!(vm.ip == best_ip);
+            } else {
+                // NoMatchCommit: jumped to the default arg.
+                assert!(vm.ip == arg);
+            }
         }
     }
 }
