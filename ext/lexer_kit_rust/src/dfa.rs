@@ -286,6 +286,57 @@ mod kani_proofs {
             first_nonescaped_close_ref(hay, &close, &escape, 1)
         );
     }
+
+    /// Reference for scan_until_escape with a Case-1 escape (escape STARTS with
+    /// close, e.g. close `{[` / escape `{[{]}`). Linearly returns the first
+    /// close occurrence that does not begin a full escape sequence.
+    /// Mirrors formal/tla/ScanEscapeCase1.tla.
+    fn first_nonescaped_close_case1_ref(
+        bytes: &[u8],
+        close: &[u8],
+        escape: &[u8],
+    ) -> (bool, usize) {
+        let mut i = 0;
+        while i + close.len() <= bytes.len() {
+            if &bytes[i..i + close.len()] == close {
+                let escaped =
+                    i + escape.len() <= bytes.len() && &bytes[i..i + escape.len()] == escape;
+                if !escaped {
+                    return (true, i);
+                }
+            }
+            i += 1;
+        }
+        (false, bytes.len())
+    }
+
+    /// scan_until_escape with a Case-1 escape and a multi-byte close equals the
+    /// reference. Exercises the "escape starts with close" branch and the
+    /// jump-past-escape logic against a linear reference.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn scan_until_escape_case1_matches_reference() {
+        // Case 1 has a multi-byte close, so scan_until's inner loop nests inside
+        // scan_until_escape's loop; use a smaller bound to stay tractable.
+        const M: usize = 5;
+        let mut buf = [0u8; M];
+        // alphabet {0,1,2}: close = "01", escape = "012" (escape starts with close)
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 2);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= M);
+        let hay = &buf[..len];
+
+        let close = [0u8, 1u8];
+        let escape = [0u8, 1u8, 2u8];
+
+        assert_eq!(
+            scan_until_escape(hay, &close, &escape),
+            first_nonescaped_close_case1_ref(hay, &close, &escape)
+        );
+    }
 }
 
 #[cfg(test)]
