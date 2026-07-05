@@ -72,6 +72,12 @@ pub fn step(vm: &mut VmState) -> StepResult {
 ///
 /// This is the batch collection function that avoids Ruby boundary crossings.
 /// Returns Err with error message if VM encounters a runtime error.
+///
+/// 形式仕様: 実行ループ全体の性質は多ステップ・統合のため Kani では扱えず、
+/// TLA+ が担保する — formal/tla/Progress.tla (停止性), ModeEmit.tla (モード x EMIT),
+/// EndToEnd.tla (トークン列全体)。加えて spec/formal_conformance_spec.rb が
+/// EndToEnd.tla の具体例を実パイプラインで検証する。この走査ループの意味を
+/// 変える場合は上記を見直すこと。
 pub fn collect_tokens(
     prog: &CompiledProgram,
     bytes: &[u8],

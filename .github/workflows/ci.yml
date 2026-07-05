@@ -93,3 +93,28 @@ jobs:
       - name: Run Miri safety tests
         run: cargo +nightly miri test
         working-directory: ext/lexer_kit_rust
+
+  # Drift tripwire: warn (not fail) when the VM core changes without touching
+  # the formal specs / Kani harnesses. A heuristic reminder to re-check the
+  # specs (see formal/README.md "保守方針"); the TLA+ specs verify an abstract
+  # model, so they do not update themselves when the implementation changes.
+  formal-drift:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Warn if VM core changed without touching specs
+        run: |
+          BASE="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "$BASE" HEAD)"
+          core='ext/lexer_kit_rust/src/(opcodes|dfa|trie|vm|types)\.rs'
+          if echo "$changed" | grep -qE "$core"; then
+            if echo "$changed" | grep -qE '^formal/|kani_proofs|spec/formal_conformance_spec\.rb'; then
+              echo "VM core and formal specs both changed - looks maintained."
+            else
+              echo "::warning::VM core (opcodes/dfa/trie/vm/types) changed but no formal spec, Kani harness, or conformance test was touched. Re-check formal/tla/ per formal/README.md (保守方針)."
+            fi
+          fi

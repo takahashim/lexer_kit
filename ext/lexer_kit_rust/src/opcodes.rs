@@ -111,6 +111,10 @@ fn load_constant_or_fail<'a>(vm: &mut VmState<'a>, const_id: usize) -> Option<&'
 }
 
 /// Check for zero-progress after emit (infinite loop detection)
+///
+/// 形式仕様: formal/tla/Progress.tla (termination via zero-progress detection).
+/// Kani では扱えない多ステップ停止性のため TLA+ のみが担保する。この関数の
+/// カウンタ・停止ロジックを変える場合は Progress.tla を必ず見直すこと。
 #[inline]
 fn check_zero_progress(vm: &mut VmState) -> VmResult {
     if vm.pos == vm.last_emit_pos {

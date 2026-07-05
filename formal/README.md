@@ -250,6 +250,44 @@ tie-break を後勝ちに→`CollisionResolved`、push がモードを積まな�
 (注: ステッパと参照は `Effect` を共有するため、`Effect` 自体の意味バグは差分検査では
 なく絶対不変条件が捕捉する — この分担を意図的に設計している。)
 
+## 保守方針 (ドリフト対策)
+
+TLA+ 仕様は実装の**抽象モデル**であり、実装との対応は自動保証されない (refinement
+gap)。実装を変更したのに仕様を更新しないと、仕様が緑のまま現実と乖離する
+(意味ドリフト)。これを防ぐため、検証を 3 層に分け、変更時に見直す対応表を定める。
+
+### 検証の 3 層
+
+| 層 | 何を検証するか | ドリフト gap |
+|----|----------------|--------------|
+| **TLA+ / TLC** (`formal/tla/`) | 抽象モデルの論理的正しさ (多ステップ・時相・統合) | あり — 手動同期が必要 |
+| **Kani** (`#[cfg(kani)]` in `ext/`) | **実コード**の関数単位の正しさ・メモリ安全性 | **なし** — コードを変えれば自動で再検証 |
+| **コンフォーマンステスト** (`spec/formal_conformance_spec.rb`) | 仕様の具体例を**実パイプライン**で再現 | 実行時に検出 |
+
+Kani が届く関数はドリフト gap がない (実コードを直接検証)。TLA+ のみの仕様
+(下表の「Kani」欄が空) が最もドリフトしやすいので、変更時は必ず対応仕様を見直す。
+
+### 実装 → 見直すべき仕様の対応表
+
+| 実装 (`ext/lexer_kit_rust/src/`) | TLA+ 仕様 | Kani ハーネス |
+|----------------------------------|-----------|---------------|
+| `opcodes.rs` `op_push_mode`/`op_pop_mode` | `ModeStack`, `ModeEmit`, `EndToEnd` | `push_mode_*`/`pop_mode_*` |
+| `types.rs` `update_best_if_better`, `opcodes.rs` `op_commit_best`/`op_set_match` | `LongestMatch`, `CommitBest` | `update_best_*`, `commit_best_*` |
+| `dfa.rs` `scan_until`/`scan_until_escape` | `ScanUntil`, `ScanEscapeCase1` | `scan_until_*` |
+| `dfa.rs` `DfaTable::run` | `DfaRun` | `dfa_run_is_memory_safe` (安全性のみ) |
+| `trie.rs` `run` | `TrieRun` | `run_is_memory_safe` (安全性のみ) |
+| `opcodes.rs` `op_switch_byte`/`validate_jump` | `SwitchByte` | `switch_byte_*` |
+| `opcodes.rs` `op_keyword_lookup` | `KeywordLookup`, `EndToEnd` | `keyword_lookup_*` |
+| `opcodes.rs` `op_emit`/`op_emit_skip` | `TokenSpans`, `EndToEnd` | `emit_span_*` |
+| `opcodes.rs` `check_zero_progress` | `Progress` | — (多ステップのため TLA+ のみ) |
+| `vm.rs` `step`/`collect_tokens` (実行ループ全体) | `Progress`, `ModeEmit`, `EndToEnd` | — (統合のため TLA+ のみ) |
+
+- **DFA/trie の機能的最長一致**は TLA+ (`DfaRun`/`TrieRun`) が担保し、Kani はメモリ安全性のみ。
+- Kani 欄が「—」または「安全性のみ」の行は、機能面のドリフトを TLA+ 側でしか検出できない。
+  該当実装を変えたら対応 `.tla` の不変条件を必ず見直すこと。
+- 実行時の裏付けとして `spec/formal_conformance_spec.rb` が `EndToEnd.tla` の具体例を
+  実パイプラインで検証する (実装がドリフトすれば RSpec が落ちる)。
+
 ## 設計上の注意
 
 - 上限定数 (`MaxDepth`=64, `MaxZero`=100, `InputLen`) は実装では大きいが、状態爆発を
