@@ -724,10 +724,12 @@ fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
 #[cfg(kani)]
 mod kani_proofs {
     use super::{
-        op_commit_best, op_match_range, op_pop_mode, op_push_mode, op_switch_byte, PackedArg,
+        op_commit_best, op_emit, op_keyword_lookup, op_match_range, op_pop_mode, op_push_mode,
+        op_switch_byte, PackedArg,
     };
     use crate::types::{
-        CompiledProgram, Instruction, JumpTable, VmResult, VmState, MAX_MODE_STACK,
+        CompiledProgram, Instruction, JumpTable, KeywordEntry, KeywordTable, VmResult, VmState,
+        MAX_MODE_STACK,
     };
 
     // Build a CompiledProgram with `n` no-op instructions (so validate_jump has
@@ -932,6 +934,122 @@ mod kani_proofs {
             assert!(vm.pos == start_pos + 1);
             assert!(start_pos < input.len());
             assert!(input[start_pos] >= lo && input[start_pos] <= hi);
+        }
+    }
+
+    /// VmState::update_best_if_better keeps the best match per the maximal-munch
+    /// ordering: last_match replaces best iff it is longer, or the same length
+    /// with a strictly smaller definition order. Otherwise best is unchanged.
+    /// Mirrors formal/tla/LongestMatch.tla on the real code.
+    #[kani::proof]
+    fn update_best_if_better_is_correct() {
+        let prog = prog_with_instructions(1);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        // Symbolic current best and new candidate (last match).
+        let ob_len: usize = kani::any();
+        let ob_ord: u16 = kani::any();
+        let ob_ip: u32 = kani::any();
+        let lm_len: usize = kani::any();
+        let lm_ord: u16 = kani::any();
+        let lm_ip: u32 = kani::any();
+
+        vm.best_match_len = ob_len;
+        vm.best_match_order = ob_ord;
+        vm.best_match_ip = ob_ip;
+        vm.last_match_len = lm_len;
+        vm.last_match_order = lm_ord;
+        vm.last_match_ip = lm_ip;
+
+        vm.update_best_if_better();
+
+        let better = lm_len > ob_len || (lm_len == ob_len && lm_ord < ob_ord);
+        if better {
+            assert!(vm.best_match_len == lm_len);
+            assert!(vm.best_match_order == lm_ord);
+            assert!(vm.best_match_ip == lm_ip);
+        } else {
+            assert!(vm.best_match_len == ob_len);
+            assert!(vm.best_match_order == ob_ord);
+            assert!(vm.best_match_ip == ob_ip);
+        }
+    }
+
+    /// op_keyword_lookup is memory-safe when pos <= bytes.len() (a VM invariant)
+    /// and resolves the pending token correctly: the matched text is looked up
+    /// in the keyword table, yielding the entry's token id or the base id.
+    /// Uses a concrete table {"ab" -> 9, base 8}. Mirrors KeywordLookup.tla.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn keyword_lookup_resolves_correctly() {
+        let mut prog = prog_with_instructions(2);
+        let mut kt = KeywordTable::new(8); // base token id
+        kt.entries.push(KeywordEntry {
+            keyword: vec![0u8, 1u8], // "ab"
+            token_id: 9,
+        });
+        prog.keyword_tables.push(kt);
+
+        // Symbolic input over {0,1}.
+        let buf: [u8; 3] = kani::any();
+        kani::assume(buf[0] <= 1 && buf[1] <= 1 && buf[2] <= 1);
+        let blen: usize = kani::any();
+        kani::assume(blen <= 3);
+        let bytes = &buf[..blen];
+
+        let mut vm = VmState::new(&prog, bytes);
+        let mark: usize = kani::any();
+        let pos: usize = kani::any();
+        // VM invariant at call sites: mark <= pos <= input length.
+        kani::assume(mark <= pos && pos <= bytes.len());
+        vm.mark = mark;
+        vm.pos = pos;
+
+        op_keyword_lookup(&mut vm, 0);
+
+        assert!(vm.has_pending_token);
+        // Resolution: token id is 9 iff the matched text is exactly "ab", else 8.
+        let text = &bytes[mark..pos];
+        let is_ab = text.len() == 2 && text[0] == 0 && text[1] == 1;
+        if is_ab {
+            assert!(vm.pending_token_id == 9);
+        } else {
+            assert!(vm.pending_token_id == 8);
+        }
+    }
+
+    /// op_emit computes the token span correctly and advances mark: the emitted
+    /// span starts at the old mark, its length is pos-mark (saturating, never
+    /// underflowing), and mark moves to pos. With pos >= mark the span is
+    /// contiguous up to the new mark (single-step tiling). Mirrors TokenSpans.tla.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn emit_span_is_correct() {
+        let prog = prog_with_instructions(2);
+        let bytes: [u8; 0] = [];
+        let mut vm = VmState::new(&prog, &bytes);
+
+        let mark: usize = kani::any();
+        let pos: usize = kani::any();
+        kani::assume(mark <= 1_000_000 && pos <= 1_000_000);
+        vm.mark = mark;
+        vm.pos = pos;
+        vm.has_pending_token = false; // token id comes from arg
+                                      // zero_progress_count is 0 (from new), so check_zero_progress cannot halt
+                                      // in a single step and op_emit always yields Some.
+        let arg: u32 = kani::any();
+
+        let (_result, emit) = op_emit(&mut vm, arg);
+        let e = emit.unwrap();
+
+        assert!(e.start == mark);
+        assert!(e.length == pos.saturating_sub(mark));
+        assert!(vm.mark == pos); // mark advanced to pos
+        if pos >= mark {
+            // contiguous: span end == new mark == pos
+            assert!(e.start + e.length == pos);
+            assert!(e.start + e.length == vm.mark);
         }
     }
 }
