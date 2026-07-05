@@ -166,6 +166,78 @@ pub fn scan_until_escape(bytes: &[u8], close: &[u8], escape: &[u8]) -> (bool, us
     (false, bytes.len())
 }
 
+// Kani proof harnesses: verify scan_until against a naive reference over all
+// bounded inputs (symbolic). Complements the bounded TLC model in
+// formal/tla/ScanUntil.tla by checking the real Rust code, not an abstraction.
+// Run with: cargo kani
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Obviously-correct reference: position of the first occurrence of `delim`
+    /// in `bytes`, or `bytes.len()` if not found (matching scan_until's contract).
+    fn first_match_ref(bytes: &[u8], delim: &[u8]) -> usize {
+        if delim.is_empty() {
+            return bytes.len();
+        }
+        let mut i = 0;
+        while i + delim.len() <= bytes.len() {
+            if &bytes[i..i + delim.len()] == delim {
+                return i;
+            }
+            i += 1;
+        }
+        bytes.len()
+    }
+
+    // Symbolic haystack of length 0..=N over a small alphabet {0,1}.
+    // The alphabet only needs 2 symbols to form matches and partial matches;
+    // keeping it small makes the proof tractable.
+    const N: usize = 6;
+
+    fn symbolic_haystack(buf: &mut [u8; N]) -> usize {
+        for b in buf.iter_mut() {
+            *b = kani::any();
+            kani::assume(*b <= 1);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        len
+    }
+
+    /// scan_until with a single-byte delimiter (memchr path) equals the reference.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scan_until_single_byte_matches_reference() {
+        let mut buf = [0u8; N];
+        let len = symbolic_haystack(&mut buf);
+        let hay = &buf[..len];
+
+        let d0: u8 = kani::any();
+        kani::assume(d0 <= 1);
+        let delim = [d0];
+
+        assert_eq!(scan_until(hay, &delim), first_match_ref(hay, &delim));
+    }
+
+    /// scan_until with a two-byte delimiter (partial-match / advance-by-1 path)
+    /// equals the reference. This exercises the bug-prone multi-byte logic.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn scan_until_multi_byte_matches_reference() {
+        let mut buf = [0u8; N];
+        let len = symbolic_haystack(&mut buf);
+        let hay = &buf[..len];
+
+        let d0: u8 = kani::any();
+        let d1: u8 = kani::any();
+        kani::assume(d0 <= 1 && d1 <= 1);
+        let delim = [d0, d1];
+
+        assert_eq!(scan_until(hay, &delim), first_match_ref(hay, &delim));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
