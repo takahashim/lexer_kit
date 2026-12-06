@@ -2,6 +2,8 @@
 name = "lexer_kit_core"
 version = "0.1.0"
 edition = "2021"
+# `as_chunks` (format.rs) is stable since 1.88.
+rust-version = "1.88"
 authors = ["LexerKit Authors"]
 license = "MIT"
 publish = false

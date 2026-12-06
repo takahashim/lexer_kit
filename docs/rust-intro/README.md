@@ -58,12 +58,13 @@ crates/lexer_kit_core/src/   # Rubyに依存しない中核
 ├── opcodes.rs       # オペコード実装
 ├── dfa.rs           # DFA実行エンジン
 ├── trie.rs          # Trie辞書検索
-└── token_buffer.rs  # トークン列のバッファ
+├── format.rs        # プログラムのバイナリの読み込み
+├── token_buffer.rs  # トークン列のバッファ
+└── safety_test.rs   # Miriで流す安全性のテスト
 
 ext/lexer_kit_rust/src/      # Ruby拡張（lexer_kit_coreを呼ぶ層）
 ├── lib.rs           # エントリポイント
-├── fast_stream.rs   # LexStream実装
-└── deserializer.rs  # Ruby→Rust変換
+└── fast_stream.rs   # LexStream実装
 ```
 
 ### 外部リソース

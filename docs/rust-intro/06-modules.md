@@ -259,35 +259,53 @@ crates/lexer_kit_core/src/   # Rubyに依存しない中核
 ├── opcodes.rs       # オペコード実装
 ├── dfa.rs           # DFA実行エンジン
 ├── trie.rs          # Trie辞書検索
-└── token_buffer.rs  # トークン列のバッファ
+├── format.rs        # プログラムのバイナリの読み込み
+├── token_buffer.rs  # トークン列のバッファ
+└── safety_test.rs   # Miriで流す安全性のテスト
 
 ext/lexer_kit_rust/src/      # Ruby拡張（lexer_kit_coreを呼ぶ層）
 ├── lib.rs           # エントリポイント
-├── fast_stream.rs   # LexStream実装
-└── deserializer.rs  # Ruby→Rust変換
+└── fast_stream.rs   # LexStream実装
 ```
 
 ### lib.rs
 
+中核の `crates/lexer_kit_core/src/lib.rs` は、モジュールを宣言して公開します。
+
 ```rust
-// モジュール宣言
-mod deserializer;
-mod dfa;
+pub mod dfa;
+pub mod format;
+pub mod opcodes;
+pub mod token_buffer;
+pub mod trie;
+pub mod types;
+pub mod vm;
+
+#[cfg(test)]
+mod safety_test;
+
+pub use format::{decode_program, DecodeError};
+pub use token_buffer::TokenBuffer;
+```
+
+拡張の `ext/lexer_kit_rust/src/lib.rs` は、別のcrateになった中核を `use` で取り込みます。
+
+```rust
 mod fast_stream;
-mod opcodes;
-mod trie;
-mod types;
-mod vm;
+
+// 別のcrate（lexer_kit_core）からのインポート
+use lexer_kit_core::{types, vm};
 
 // 外部クレートからのインポート
-use magnus::{function, method, prelude::*, Error, Ruby};
+use magnus::{method, prelude::*, Error, IntoValue, RArray, RString, Ruby, TryConvert, Value};
 use std::cell::RefCell;
-
-// 内部モジュールからのインポート
 use types::CompiledProgram;
 ```
 
 ### テスト時の公開制御
+
+中核を別のcrateに分ける前の拡張は、テストのときだけモジュールを公開していました。
+今の中核はモジュールを常に `pub` にしているので、この書き方は使っていません。
 
 ```rust
 // 通常は非公開
