@@ -18,6 +18,7 @@
 - Defining a mode again, `mode :default` included, adds to it instead of dropping the tokens defined before. Token, mode and keyword names given as Strings become Symbols.
 - `compile` checks more of the definition and raises `LexerKit::BuildError` for: a pattern that is neither a String nor a Regexp, an empty literal, a mode with no tokens, other tokens beside a `delimited` token in its mode, `:INVALID` as a keyword and a version outside 0 to 4,294,967,295. Each of these used to compile into a lexer that silently ignored tokens or failed later.
 - `compile` raises `LexerKit::CompileError` for a definition that does not fit the program binary, with or without the native extension. `IR::Instruction#to_binary` raises `ArgumentError` for an opcode or operand that does not fit, instead of truncating it.
+- Regular expressions with syntax the DFA does not support raise `LexerKit::ParseError` instead of compiling into a different pattern: unknown letter or digit escapes (`\h`, `\A`, `\z`, `\1`, `\p{...}`), `^` and `$` (which made the token never match), POSIX bracket expressions, nested classes and `&&`, `\D` `\W` `\S` inside a class, and the `/x` and `/m` flags.
 - The gem's license metadata lists Apache-2.0 alongside MIT: the native extension includes Nupur (`vendor/nupur`), which is under the Apache License 2.0.
 
 ### Added
@@ -31,6 +32,8 @@
 - The VM no longer returns the tokens so far when it stops abnormally. Mode stack overflow, the step and zero-progress limits, an unknown opcode and a jump outside the program raise `LexerKit::VMError` (mode stack overflow raised `RuntimeError` before).
 - The native extension rejects program binaries that the VM would misread instead of failing: mode 0 other than `default`, a mode name listed twice, a mode starting outside the instructions, a `PUSH_MODE` of a mode that does not exist, and DFA byte classes or transitions out of range.
 - Two regular expressions with the same source but different options (for example `/fo+/` and `/fo+/i`) shared one DFA.
+- `\d`, `\w` and `\s` inside a character class matched the letters `d`, `w` and `s`; `[\d.]+` did not match digits. An escaped non-ASCII character (`\あ`) became one wrong byte.
+- `check_conflicts` (and `lexer_kit compile --dry-run` / `--verbose`) failed on a mode with a `delimited` token, or on a literal beside a `utf8_range` token. It no longer reports a literal that a regex matches only in part, and finds overlaps with multibyte characters.
 - Making a token froze the caller's input String.
 - Token and mode names that are not ASCII did not survive saving and loading: they came back as different Symbols.
 - A program from `CompiledProgram.from_binary` raised `FrozenError` on its first lex once frozen. It is now loaded when decoded, and `freeze` loads a program first.

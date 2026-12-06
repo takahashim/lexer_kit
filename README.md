@@ -107,8 +107,8 @@ token :CJK,      LexerKit.utf8_range(0x4E00..0x9FFF)
 ## Regex Notes
 
 - Most common regex syntax is supported (`[]`, quantifiers, groups, alternation, escapes, `/.../i`)
-- Backtracking-dependent features are not supported (lookaround, backreference, etc.)
-- Anchors and word-boundary assertions are not used in lexer matching
+- Unsupported syntax raises `LexerKit::ParseError`: lookaround, backreferences, anchors (`^`, `$`, `\A`, `\z`), `\B`, POSIX classes, and flags other than `/i`
+- `.` and negated classes match one byte; use `utf8_range` for multibyte characters
 - `*?`, `+?`, `??` are parsed but behave as longest-match (DFA behavior)
 
 ## Stream API and Error Handling
