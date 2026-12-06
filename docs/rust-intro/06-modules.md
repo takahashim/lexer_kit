@@ -294,13 +294,21 @@ pub use token_buffer::TokenBuffer;
 mod fast_stream;
 
 // 別のcrate（lexer_kit_core）からのインポート
-use lexer_kit_core::{types, vm};
-
-// 外部クレートからのインポート
-use magnus::{method, prelude::*, Error, IntoValue, RArray, RString, Ruby, TryConvert, Value};
-use std::cell::RefCell;
-use types::CompiledProgram;
+use lexer_kit_core::types::CompiledProgram;
+use lexer_kit_core::vm;
+// Rubyバインディング層（vendor/nupur）からのインポート
+use nupur::args::string_arg;
+use nupur::method;
+use nupur::rb::object::{ivar_get, ivar_set};
+use nupur::rb::{
+    prelude::*, Builtin, DataClass, Error, HiddenId, IntoValue, RArray, RString, RbConst, Ruby,
+    Value,
+};
+use nupur::typed::{Birth, Payload, Typed, TypedType};
+use std::sync::OnceLock;
 ```
+
+`nupur` は、Rubyとやりとりするための層を `vendor/nupur` に置いたcrateです（第8章参照）。
 
 ### テスト時の公開制御
 
@@ -375,10 +383,10 @@ impl Breakfast {
 よく使う型を一括インポートするパターン:
 
 ```rust
-// magnus クレートの prelude
-use magnus::prelude::*;
+// nupur クレートの prelude（ext/lexer_kit_rust/src/lib.rs でも使っている）
+use nupur::rb::prelude::*;
 
-// これにより TryConvert, IntoValue などが使える
+// これにより Module, Object, ReprValue, TryConvert のトレイトのメソッドが使える
 ```
 
 自分で定義する場合:

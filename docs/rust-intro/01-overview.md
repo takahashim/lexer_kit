@@ -65,22 +65,26 @@ let sum: i32 = (0..1000)
 Ruby, Python, Node.jsなどの他言語から、Rust製のコードを効率的に呼び出すための拡張機能を簡単に作成できます:
 
 ```rust
-// Rubyから呼び出せる関数
-#[magnus::wrap(class = "MyClass")]
-struct MyClass { value: i32 }
+// LexerKitの ext/lexer_kit_rust/src/fast_stream.rs より（抜粋）
+/// `#advance`: moves to the next token. Returns self.
+fn advance(_: &Ruby, this: Value) -> Result<Value, Error> {
+    stream(this)?.data().buffer.borrow_mut().advance();
+    Ok(this)
+}
 
-impl MyClass {
-    fn new(value: i32) -> Self {
-        Self { value }
-    }
-
-    fn double(&self) -> i32 {
-        self.value * 2
-    }
+pub(crate) fn init(ruby: &Ruby, lexer_kit: RModule) -> Result<(), Error> {
+    let class = lexer_kit.define_data_class(ruby, "LexStream", None)?;
+    // ...
+    class.define_method("advance", method!(advance, 0))?; // Rubyの LexStream#advance になる
+    // ...
+    Ok(())
 }
 ```
 
 これは、RustがGCを持たず、C言語互換のメモリレイアウトを持つため、他言語のランタイムに干渉せずにネイティブな拡張として統合できるからです。
+
+LexerKitは、Rubyとやりとりする部分をNupurという層（`vendor/nupur`）を通して書いています。
+詳しくは第8章で扱います。
 
 ---
 
@@ -185,7 +189,7 @@ LexerKitでは、RubyとRustが以下のように役割分担をしています�
 | **C** | 直接書ける（unsafe） |
 | **C++** | 複雑（C ABI変換が必要） |
 | **Go** | cgo経由（オーバーヘッド大） |
-| **Rust** | magnus/rb-sysで簡単 |
+| **Rust** | rb-sysの上のバインディング（magnus、LexerKitが使うNupurなど）で安全に書ける |
 
 ### 構文の似ている部分
 

@@ -1,233 +1,182 @@
-//! LexerKit Rust Extension
+//! LexerKit's Ruby native extension: runs compiled lexer programs on `lexer_kit_core`'s VM.
 //!
-//! High-performance VM for executing compiled lexer programs.
+//! Everything that touches Ruby goes through Nupur (vendor/nupur, a copy of Makiri's binding
+//! layer). Two kinds of objects are wrapped, and neither payload holds a Ruby value:
+//!
+//! - `LexerKit::IR::RustHandle`: a program decoded from its binary (`IR::Serializer`). A
+//!   `CompiledProgram` keeps its handle in a hidden instance variable.
+//! - `LexerKit::LexStream`: the tokens of one input, read in order with lookahead. It keeps the
+//!   input String alive in its slot.
+//!
+//! The rules at the boundary:
+//!
+//! - The extension calls no Ruby method and runs no block. `lex_rust_native` returns the tokens
+//!   as one flat Array, and `CompiledProgram#lowlevel_each` yields them from Ruby.
+//! - The VM runs no Ruby code. A long input is copied and lexed with the GVL released.
+//! - A panic becomes `LexerKit::InternalError`, a child of `Exception` that `rescue => e` does
+//!   not catch.
 
 mod fast_stream;
 
-use lexer_kit_core::{types, vm};
+use lexer_kit_core::types::CompiledProgram;
+use lexer_kit_core::vm;
+use nupur::args::string_arg;
+use nupur::method;
+use nupur::rb::object::{ivar_get, ivar_set};
+use nupur::rb::{
+    prelude::*, Builtin, DataClass, Error, HiddenId, IntoValue, RArray, RString, RbConst, Ruby,
+    Value,
+};
+use nupur::typed::{Birth, Payload, Typed, TypedType};
+use std::sync::OnceLock;
 
-use magnus::{method, prelude::*, Error, IntoValue, RArray, RString, Ruby, TryConvert, Value};
-use std::cell::RefCell;
-use types::CompiledProgram;
-
-/// Wrapper for CompiledProgram to make it shareable with Ruby
-#[magnus::wrap(class = "LexerKit::IR::RustHandle", free_immediately, size)]
-struct RustHandle {
-    prog: RefCell<CompiledProgram>,
+/// A program decoded from its binary.
+pub(crate) struct ProgramBox {
+    prog: CompiledProgram,
 }
 
-impl RustHandle {
-    /// Load program from its binary form (`IR::Serializer`), decoded by lexer_kit_core
-    fn load_from_binary(rb_binary: RString) -> Result<Self, Error> {
-        let ruby = Ruby::get().unwrap();
-        // Copy first: decoding runs no Ruby code, but the copy keeps the slice's lifetime trivial.
-        let bytes = unsafe { rb_binary.as_slice() }.to_vec();
-        let prog = lexer_kit_core::decode_program(&bytes)
-            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-        Ok(Self {
-            prog: RefCell::new(prog),
-        })
+impl Payload for ProgramBox {}
+
+static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHandle");
+static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
+
+/// The hidden instance variable of a `CompiledProgram` that holds its `RustHandle`.
+static HANDLE_IVAR: OnceLock<HiddenId> = OnceLock::new();
+
+fn handle_ivar(ruby: &Ruby) -> Result<HiddenId, Error> {
+    if let Some(id) = HANDLE_IVAR.get() {
+        return Ok(*id);
     }
-
-    /// Tokenize input using the VM and yield tokens
-    fn lex_native(&self, rb_bytes: RString) -> Result<RArray, Error> {
-        let ruby = Ruby::get().unwrap();
-        let bytes = unsafe { rb_bytes.as_slice() };
-        let prog = self.prog.borrow();
-
-        let tokens = vm::collect_tokens(&prog, bytes)
-            .map_err(|e| Error::new(ruby.exception_runtime_error(), e))?;
-
-        let result = ruby.ary_new_capa(tokens.len());
-        for (token_id, start, length) in tokens {
-            let token = ruby.ary_new_from_values(&[
-                ruby.into_value(token_id),
-                ruby.into_value(start),
-                ruby.into_value(length),
-            ]);
-            result.push(token)?;
-        }
-
-        Ok(result)
-    }
-
-    /// Tokenize input and yield each token to a block
-    fn lex_native_block(&self, rb_bytes: RString) -> Result<Value, Error> {
-        let ruby = Ruby::get().unwrap();
-        let bytes = unsafe { rb_bytes.as_slice() };
-        let prog = self.prog.borrow();
-
-        let tokens = vm::collect_tokens(&prog, bytes)
-            .map_err(|e| Error::new(ruby.exception_runtime_error(), e))?;
-
-        for (token_id, start, length) in tokens {
-            let args = (
-                ruby.into_value(token_id),
-                ruby.into_value(start),
-                ruby.into_value(length),
-            );
-            let _: Value = ruby.yield_values(args)?;
-        }
-
-        Ok(ruby.qnil().as_value())
-    }
+    let id = HiddenId::intern(ruby, c"__lkt_rust__")?;
+    Ok(*HANDLE_IVAR.get_or_init(|| id))
 }
 
-/// Internal variable name for Rust handle (non-@ name, inaccessible from Ruby)
-static RUST_HANDLE_IVAR: &std::ffi::CStr = c"__lkt_rust__";
-
-/// RustNative module methods - added to CompiledProgram
-struct RustNative;
-
-impl RustNative {
-    /// Load Rust native handle from the program binary (`CompiledProgram#to_binary`)
-    /// compiled_program.load_rust_native(binary) -> self
-    fn load_rust_native(rb_self: Value, rb_binary: RString) -> Result<Value, Error> {
-        Self::store_handle(rb_self, RustHandle::load_from_binary(rb_binary)?)
+/// The handle `load_rust_native` stored in `program`.
+fn program_handle(ruby: &Ruby, program: Value) -> Result<Typed<ProgramBox, 0>, Error> {
+    let handle = ivar_get(program, handle_ivar(ruby)?);
+    if handle.is_nil() {
+        return Err(Error::new(
+            Builtin::RuntimeError,
+            "Rust native not loaded. Call load_rust_native first.",
+        ));
     }
-
-    fn store_handle(rb_self: Value, handle: RustHandle) -> Result<Value, Error> {
-        let ruby = Ruby::get().unwrap();
-
-        // Store handle as internal variable (non-@ name)
-        unsafe {
-            let ivar_id = rb_sys::rb_intern(RUST_HANDLE_IVAR.as_ptr());
-            let handle_value: rb_sys::VALUE =
-                std::mem::transmute::<Value, rb_sys::VALUE>(handle.into_value_with(&ruby));
-            rb_sys::rb_ivar_set(
-                std::mem::transmute::<Value, rb_sys::VALUE>(rb_self),
-                ivar_id,
-                handle_value,
-            );
-        }
-
-        Ok(rb_self)
-    }
-
-    /// Check if Rust native handle is loaded
-    fn rust_native_loaded(rb_self: Value) -> bool {
-        let handle = unsafe {
-            let ivar_id = rb_sys::rb_intern(RUST_HANDLE_IVAR.as_ptr());
-            rb_sys::rb_ivar_get(
-                std::mem::transmute::<Value, rb_sys::VALUE>(rb_self),
-                ivar_id,
-            )
-        };
-        handle != rb_sys::Qnil as rb_sys::VALUE
-    }
-
-    /// Tokenize using Rust VM and yield to block
-    fn lex_rust_native(rb_self: Value, rb_bytes: RString) -> Result<Value, Error> {
-        let handle = Self::get_handle(rb_self)?;
-        handle.lex_native_block(rb_bytes)
-    }
-
-    /// Create a LexStream
-    fn create_rust_stream(rb_self: Value, rb_bytes: RString) -> Result<Value, Error> {
-        use magnus::IntoValue;
-        let handle = Self::get_handle(rb_self)?;
-        let prog = handle.prog.borrow();
-        let ruby = Ruby::get().unwrap();
-
-        // Set current program for LexStream to use
-        fast_stream::set_current_program(&*prog as *const CompiledProgram);
-
-        // Create LexStream directly using rb-sys
-        let result = unsafe {
-            let klass = rb_sys::rb_const_get(
-                rb_sys::rb_const_get(rb_sys::rb_cObject, rb_sys::rb_intern(c"LexerKit".as_ptr())),
-                rb_sys::rb_intern(c"LexStream".as_ptr()),
-            );
-            let program_value: rb_sys::VALUE = std::mem::transmute(rb_self);
-            let input_value: rb_sys::VALUE = std::mem::transmute(rb_bytes.into_value_with(&ruby));
-            rb_sys::rb_funcall(
-                klass,
-                rb_sys::rb_intern(c"create".as_ptr()),
-                2,
-                program_value,
-                input_value,
-            )
-        };
-
-        Ok(unsafe { std::mem::transmute::<rb_sys::VALUE, Value>(result) })
-    }
-
-    /// Get handle from internal variable
-    ///
-    /// # Safety
-    /// The returned reference is valid as long as `rb_self` is kept alive by Ruby's GC.
-    /// Since this is called within Ruby method invocations where `rb_self` is rooted,
-    /// the reference is guaranteed to be valid for the duration of the method call.
-    ///
-    /// Note: The lifetime is tied to magnus's TypedData wrapper, not truly 'static.
-    /// Callers must not store this reference beyond the current method call.
-    fn get_handle<'a>(rb_self: Value) -> Result<&'a RustHandle, Error> {
-        let ruby = Ruby::get().unwrap();
-        let handle_value = unsafe {
-            let ivar_id = rb_sys::rb_intern(RUST_HANDLE_IVAR.as_ptr());
-            rb_sys::rb_ivar_get(
-                std::mem::transmute::<Value, rb_sys::VALUE>(rb_self),
-                ivar_id,
-            )
-        };
-
-        if handle_value == rb_sys::Qnil as rb_sys::VALUE {
-            return Err(Error::new(
-                ruby.exception_runtime_error(),
-                "Rust native not loaded. Call load_rust_native first.",
-            ));
-        }
-
-        // Convert VALUE back to RustHandle reference.
-        // Safety: The handle is stored as an instance variable of rb_self.
-        // Ruby's GC keeps rb_self alive during method calls, so the handle
-        // is valid for the duration of the caller's use.
-        let handle: &RustHandle = unsafe {
-            let value: Value = std::mem::transmute(handle_value);
-            TryConvert::try_convert(value)?
-        };
-
-        Ok(handle)
-    }
+    PROGRAM.check(handle)
 }
 
-#[magnus::init]
+/// Inputs at least this long are copied and lexed with the GVL released, so other Ruby threads
+/// run meanwhile. A shorter input is read in place: releasing and taking back the GVL would
+/// cost more than lexing it.
+const GVL_RELEASE_MIN_BYTES: usize = 64 * 1024;
+
+/// The tokens of `input` as (token ID, start, length).
+pub(crate) fn lex(
+    ruby: &Ruby,
+    prog: &CompiledProgram,
+    input: RString,
+) -> Result<Vec<(u16, usize, usize)>, Error> {
+    let tokens = if input.len() < GVL_RELEASE_MIN_BYTES {
+        input.with_bytes(|bytes| vm::collect_tokens(prog, bytes))
+    } else {
+        // A copy, not a loan: with the GVL released, another thread could change the String.
+        let bytes = nupur::string::read_bytes(input)?;
+        nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
+    };
+    tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
+}
+
+/// `CompiledProgram#load_rust_native(binary)`: decodes the program binary and keeps the result
+/// in the program. Returns the program.
+fn load_rust_native(ruby: &Ruby, this: Value, binary: Value) -> Result<Value, Error> {
+    let binary = string_arg(binary)?;
+    // A closure, not the function: nupur_lints checks what a body lent the bytes calls.
+    #[allow(clippy::redundant_closure)]
+    let prog = binary
+        .with_bytes(|bytes| lexer_kit_core::decode_program(bytes))
+        .map_err(|e| Error::new(Builtin::ArgumentError, format_args!("{e}")))?;
+    let birth = Birth {
+        klass: PROGRAM_CLASS.defined(ruby)?,
+        data: ProgramBox { prog },
+        roots: [],
+    };
+    let handle = PROGRAM.wrap::<Value>(ruby, birth)?;
+    ivar_set(this, handle_ivar(ruby)?, handle.value())?;
+    Ok(this)
+}
+
+/// `CompiledProgram#rust_native_loaded?`
+fn rust_native_loaded(ruby: &Ruby, this: Value) -> Result<bool, Error> {
+    Ok(PROGRAM.is(ivar_get(this, handle_ivar(ruby)?)))
+}
+
+/// How many values `lex_rust_native` appends to its Array in one call.
+const FLAT_CHUNK: usize = 3 * 64;
+
+/// `CompiledProgram#lex_rust_native(bytes)`: the tokens of `bytes` as one flat Array,
+/// `[token_id, start, length, token_id, start, length, ...]`.
+fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Error> {
+    let bytes = string_arg(bytes)?;
+    let handle = program_handle(ruby, this)?;
+    let tokens = lex(ruby, &handle.data().prog, bytes)?;
+
+    let flat = nupur::build::ary(ruby, tokens.len().saturating_mul(3))?;
+    // On the stack, where the GC sees the values until they are in the Array.
+    let mut chunk = [ruby.qnil(); FLAT_CHUNK];
+    let mut filled = 0;
+    for (token_id, start, length) in tokens {
+        chunk[filled] = u32::from(token_id).into_value(ruby)?;
+        chunk[filled + 1] = start.into_value(ruby)?;
+        chunk[filled + 2] = length.into_value(ruby)?;
+        filled += 3;
+        if filled == FLAT_CHUNK {
+            nupur::build::ary_cat(flat, &chunk)?;
+            filled = 0;
+        }
+    }
+    nupur::build::ary_cat(flat, &chunk[..filled])?;
+    Ok(flat)
+}
+
+/// `CompiledProgram#create_rust_stream(input)`: a `LexStream` over the tokens of `input`.
+fn create_rust_stream(ruby: &Ruby, this: Value, input: Value) -> Result<Value, Error> {
+    let input = string_arg(input)?;
+    let handle = program_handle(ruby, this)?;
+    fast_stream::create(ruby, &handle.data().prog, input)
+}
+
+fn check(ruby: &Ruby) -> Result<(), Error> {
+    nupur::abi::check_running_api("lexer_kit_rust", "rake compile")?;
+    nupur::abi::check_raise_state(ruby)
+}
+
 fn init(ruby: &Ruby) -> Result<(), Error> {
-    // Define LexerKit module and IR submodule
     let lexer_kit = ruby.define_module("LexerKit")?;
+    let internal = lexer_kit.define_error("InternalError", ruby.exception_exception())?;
+    nupur::rb::error::INTERNAL_ERROR.set(internal)?;
+
     let ir = lexer_kit.define_module("IR")?;
+    let handle = ir.define_data_class(ruby, "RustHandle", None)?;
+    PROGRAM_CLASS.set(handle)?;
 
-    // Define RustHandle class (internal, not meant to be used directly)
-    let rust_handle = ir.define_class("RustHandle", ruby.class_object())?;
-    rust_handle.define_method("lex_native", method!(RustHandle::lex_native, 1))?;
-    rust_handle.define_method("lex_native_block", method!(RustHandle::lex_native_block, 1))?;
-
-    // Define RustNative module (to be included in CompiledProgram)
+    // Included into CompiledProgram, defined in Ruby before the extension is loaded.
     let rust_native = ir.define_module("RustNative")?;
-    rust_native.define_method("load_rust_native", method!(RustNative::load_rust_native, 1))?;
-    rust_native.define_method(
-        "rust_native_loaded?",
-        method!(RustNative::rust_native_loaded, 0),
-    )?;
-    rust_native.define_method("lex_rust_native", method!(RustNative::lex_rust_native, 1))?;
-    rust_native.define_method(
-        "create_rust_stream",
-        method!(RustNative::create_rust_stream, 1),
-    )?;
-
-    // Include RustNative into CompiledProgram if it exists
-    let compiled_program = ir.const_get::<_, Value>("CompiledProgram");
-    if let Ok(cp) = compiled_program {
-        unsafe {
-            rb_sys::rb_include_module(
-                std::mem::transmute::<Value, rb_sys::VALUE>(cp),
-                std::mem::transmute::<Value, rb_sys::VALUE>(rust_native.as_value()),
-            );
+    rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
+    rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
+    rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+    rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
+    if ir.const_defined(ruby, "CompiledProgram")? {
+        if let Some(program) = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
+        {
+            program.include_module(rust_native)?;
         }
     }
 
-    // Initialize LexStream class (rb-sys based, no RefCell overhead)
-    fast_stream::init_lex_stream();
-
+    fast_stream::init(ruby, lexer_kit)?;
     Ok(())
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "C" fn Init_lexer_kit_rust() {
+    // SAFETY: Ruby calls `Init_lexer_kit_rust` on its thread, with the GVL held.
+    unsafe { nupur::rb::method::run_init(check, init) };
 }

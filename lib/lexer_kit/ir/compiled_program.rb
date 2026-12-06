@@ -94,12 +94,15 @@ module LexerKit
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
       # @raise [NativeExtensionError] if Rust extension is not loaded
-      def lowlevel_each(bytes, &)
-        bytes = bytes.b
-        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
-
-        ensure_rust_native!
-        lex_rust_native(bytes, &)
+      def lowlevel_each(bytes)
+        flat = native_tokens(bytes.b)
+        i = 0
+        n = flat.size
+        while i < n
+          yield flat[i], flat[i + 1], flat[i + 2]
+          i += 3
+        end
+        nil
       end
 
       # Check if a token ID is an error token
@@ -161,16 +164,22 @@ module LexerKit
         bytes = input.b
         source = Core::Source.new(bytes, filename: filename)
 
+        # Straight from the flat Array: a yield per token would cost as much as making the Token.
+        flat = native_tokens(bytes)
         tokens = []
-        lowlevel_each(bytes) do |tok_id, start, len|
+        i = 0
+        n = flat.size
+        while i < n
+          tok_id = flat[i]
           tokens << Core::Token.new(
             id: tok_id,
             name: token_name(tok_id),
-            start: start,
-            len: len,
+            start: flat[i + 1],
+            len: flat[i + 2],
             source: source,
             meta: @token_meta[tok_id]
           )
+          i += 3
         end
         tokens
       end
@@ -202,6 +211,16 @@ module LexerKit
       end
 
       private
+
+      # The tokens of bytes as one flat Array, [id, start, len, id, start, len, ...]. The
+      # extension runs no block, so the callers yield from Ruby.
+      # @raise [NativeExtensionError] if Rust extension is not loaded
+      def native_tokens(bytes)
+        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+
+        ensure_rust_native!
+        lex_rust_native(bytes)
+      end
 
       # Ensure Rust native is loaded
       # @api private

@@ -2,6 +2,7 @@
 name = "lexer_kit_rust"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.95"
 authors = ["LexerKit Authors"]
 license = "MIT"
 publish = false
@@ -9,10 +10,12 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[lints]
+workspace = true
+
 [dependencies]
 lexer_kit_core = { path = "../../crates/lexer_kit_core" }
-magnus = "0.8"
-rb-sys = "0.9"
-libc = "0.2"
+# Everything that touches Ruby goes through Nupur: this crate names neither rb-sys nor magnus.
+nupur = { path = "../../vendor/nupur" }
 
 # Profile settings are in workspace root Cargo.toml

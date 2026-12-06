@@ -6,15 +6,22 @@
 
 - The program binary (`CompiledProgram#to_binary`, the payload of `.lkb1` and `.lkt1`) is now format version 4: constant lengths are u32 instead of u16. Version 3 artifacts made by lexer_kit 0.6 and earlier still load. lexer_kit 0.6 and earlier cannot load version 4 artifacts.
 - The VM core is a separate crate, `lexer_kit_core`, with no dependency on Ruby. The native extension receives the program binary and decodes it in Rust instead of building the tables from a Ruby Hash.
+- The native extension is written on Nupur, the Ruby binding layer of Makiri, copied into `vendor/nupur`, instead of magnus and raw rb-sys. Building from source needs Rust 1.95 or later.
+- Inputs of 64 KiB or more are lexed with the GVL released, so other Ruby threads run meanwhile. The input is copied first; the caller's String is not locked.
+- The extension runs no Ruby block: `lowlevel_each` yields from Ruby over a flat Array the extension returns.
+- The native methods take only a String: an object that merely responds to `to_str` raises `TypeError`.
+- `LexerKit::LexStream.create` is removed. Make a stream with `CompiledProgram#stream`.
+
+### Added
+
+- `LexerKit::InternalError`, a child of `Exception`, raised for a panic in the native extension.
 
 ### Fixed
 
 - Lexers with a constant longer than 65,535 bytes (for example, the trie of a few hundred literals sharing a first byte) were corrupted when saved: the length was truncated to 16 bits.
 - Pushing a mode that is referenced before an earlier-defined mode entered the wrong mode. Mode IDs now follow definition order. A saved program whose mode list is out of mode ID order fails to load instead of entering the wrong mode; recompile such artifacts.
 - Definitions over the limits of the instruction encoding emitted wrong tokens instead of failing: more than 1,016 tokens besides keywords, more than 1,024 distinct regular expressions or tokens in one mode, or jump targets beyond instruction 16,383. They now raise `LexerKit::CompileError`. Values that do not fit a field of the program binary raise `ArgumentError` when encoding.
-
-### Fixed
-
+- The source gem now contains the workspace's `Cargo.toml` and `Cargo.lock`, so it builds with the release profile and the locked dependency versions.
 - Publish precompiled gems with versionless platforms (e.g. `arm64-darwin` instead of `arm64-darwin-23`) via rb-sys-dock cross-compilation, so binary gems install on any macOS / Linux version. Targets: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `arm64-darwin` for Ruby 3.3 / 3.4 / 4.0.
 - Declare `rb_sys` as a dependency so the source gem builds without a preinstalled `rb_sys`.
 - Load Ruby-version-specific precompiled binaries (`lexer_kit_rust/<ruby minor>/`), falling back to the locally compiled extension.

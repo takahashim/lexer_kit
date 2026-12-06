@@ -1,9 +1,37 @@
 # Required for `rb_sys` rake tasks: `cargo metadata` is executed at repo root.
 [workspace]
-members = ["crates/lexer_kit_core", "ext/lexer_kit_rust"]
+members = [
+    "crates/lexer_kit_core",
+    "ext/lexer_kit_rust",
+    # The Ruby binding layer: a copy of Makiri's Nupur (rakelib/nupur.rake). Never edit it here.
+    "vendor/nupur",
+    "vendor/nupur/sys",
+]
+# The crates that build without Ruby's headers: what `cargo build` and `cargo test` build by default.
+default-members = ["crates/lexer_kit_core"]
 resolver = "2"
+
+# The lint settings Nupur assumes (vendor/nupur/README.md). Nupur and the extension use them
+# through `[lints] workspace = true`.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(nupur_lint_probe)',
+    'cfg(nupur_sys_lint_probe)',
+    'cfg(nupur_no_unwind)',
+    'cfg(dylint_lib, values(any()))',
+] }
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+# Nupur turns a panic in the extension into a Ruby exception, which needs unwinding.
+[profile.dev]
+panic = "unwind"
 
 [profile.release]
 lto = true
 codegen-units = 1
 opt-level = 3
+panic = "unwind"

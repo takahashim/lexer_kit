@@ -2,6 +2,7 @@
 
 require "bundler/gem_tasks"
 require "rspec/core/rake_task"
+ROOT = __dir__
 GEMSPEC = Gem::Specification.load("lexer_kit.gemspec")
 
 RSpec::Core::RakeTask.new(:spec)
@@ -23,3 +24,15 @@ task :formal do
 end
 
 task default: %i[compile spec]
+
+# rustfmt and clippy cover our own crates. The copy of Nupur (vendor/nupur) is never edited, so it is not linted here.
+OWN_CRATES = %w[lexer_kit_core lexer_kit_rust].freeze
+
+namespace :rust do
+  desc "Check our crates with rustfmt and clippy"
+  task :lint do
+    packages = OWN_CRATES.flat_map { |name| ["-p", name] }
+    sh "cargo", "fmt", *packages, "--check", chdir: ROOT
+    sh "cargo", "clippy", *packages, "--all-targets", "--", "-D", "warnings", chdir: ROOT
+  end
+end

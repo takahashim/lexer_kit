@@ -9,7 +9,7 @@
 //! - VM execution (infinite loop detection, stack overflow)
 //!
 //! Scope: Miri covers the pure-Rust core reachable from these tests. It does
-//! NOT execute the extension's magnus/FFI unsafe boundary (e.g. reading the
+//! NOT execute the extension's boundary with Ruby (Nupur; e.g. reading the
 //! program binary out of a Ruby String in `ext/lexer_kit_rust/src/lib.rs`),
 //! which requires a real Ruby runtime and is exercised by the rspec suite
 //! instead. The Kani harnesses (`cargo kani`) additionally

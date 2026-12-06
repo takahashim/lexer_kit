@@ -121,8 +121,9 @@ Ruby は要らない。
   Ruby の `CompiledProgram#to_binary` が作るバイト列を、そのまま渡す。
 - `LexStream` は、Nupur の TypedData（`Typed` のハンドル）で表す。
   入力の String は、Nupur のスロット（`Root`）で保持する。
-- 入力のバイト列は、Nupur の `string::read::with_locked_bytes` か `read_bytes` で読む。
+- 入力のバイト列は、短い入力なら Nupur の `RString::with_bytes` でコピーせずに読み、長い入力なら `read_bytes` でコピーする。
   入力は不正な UTF-8 でもよいので、UTF-8 を検査する `read_utf8` は使わない。
+- 拡張は Ruby のブロックもメソッドも呼ばない。
 
 ## 段階
 
@@ -133,7 +134,7 @@ Ruby は要らない。
 | 0：基準の測定 | 済み | なし |
 | 1：lexer_kit_core の切り出し | 済み | なし |
 | 2：Rust で本体を読む | 済み | 1 |
-| 3：Nupur への置き換え | まだ | 2 |
+| 3：Nupur への置き換え | 済み（事前コンパイルの gem は CI で確かめる） | 2 |
 | 4：性能の比較 | まだ | 0、3 |
 | 5：natsuzora での利用 | まだ | 2 |
 | 6：規則の表 | まだ | なし |
@@ -298,35 +299,84 @@ examples の4言語と natsuzora の2つの字句解析器は、どの上限に�
 
 ### 段階3：Nupur への置き換え
 
-- fmspec の `rakelib/nupur.rake` に倣い、Nupur の写しを置く。
-  - `vendor/nupur` と `vendor/nupur.sha256` を置き、Makiri のコミットを固定する。
-  - rake の task として、`nupur:check`、`nupur:upstream`、`nupur:vendor`、`nupur:lint` を足す。
+次を行った。
+
+- Makiri v0.17.0（77fa60f8）の Nupur を `vendor/nupur` に写した。
+  - `rakelib/nupur.rake` は、fmspec のものに倣った。
+    `nupur:check`、`nupur:upstream`、`nupur:vendor`、`nupur:lint` の task がある。
   - 写しは編集しない。
     変更は Makiri の側で行い、固定するコミットを上げる。
-- `lib.rs` を、Nupur の `run_init`、`define_module`、`method!`、`function!` で書き直す。
-- `docs/internals/rust-implementation.ja.md`、`docs/rust-intro/08-ffi.md`、`docs/rust-intro/10-next-steps.md` のコードの抜粋を、Nupur の形に書き直す。
-  今の抜粋は、magnus、段階2で消した `deserializer.rs`、段階1で `TokenBuffer` に名前を変えた `FastTokenBuffer` を載せている。
-- `fast_stream.rs` を、Nupur の TypedData で書き直す。
-  - スレッドローカル変数によるプログラムの受け渡しをやめる。
-    `LexStream` の作成時に、プログラムのハンドルを引数で受け取る。
-  - `eof?`、`advance`、`token_id`、`start`、`len`、`peek_*` は、Nupur のメソッドとして定義する。
-- 長い入力の字句解析で GVL を解放するかを検討する。
-  Nupur の `gvl` の機能を使えば、解放中に Ruby を呼ばないことを型で保てる。
-- CI に、Nupur の写しの検査（`nupur:check`）と lint（`nupur:lint`、`no_unwind`、`unsafe:boundaries`）を足す。
-- 事前にコンパイルした gem（`native-gem.yml`、`release.yml`）が、Nupur を含めて作れることを確かめる。
-- ソース gem に、Nupur の写しを同梱する。
-  - gemspec の `files` に、`vendor/nupur` と `vendor/nupur.sha256` を足す。
-  - ルートの `Cargo.toml` と `Cargo.lock` も足す。
-    今のソース gem は、どちらも含まない。
-    このため、ルートの `Cargo.toml` に書いたリリースのプロファイル（`lto` など）が効かず、依存の版も固定されない。
-    `Cargo.lock` は、今はリポジトリにも入っていない。
-  - 展開したソース gem から、拡張をビルドできることを確かめる。
+  - ルートの `Cargo.toml` のワークスペースに、写しの2つの crate を加えた。
+    Nupur が前提とする lint の設定（`unexpected_cfgs` の `check-cfg`）、`panic = "unwind"`、`clippy.toml` の `large-error-threshold` も足した。
+  - `default-members` は `lexer_kit_core` だけにした。
+    Nupur は `link-ruby` なしで作られているので、拡張の crate は、リンクの設定を渡す `rake compile` でしかリンクできない。
+  - rb-sys を、Makiri と同じ 0.9.130 にした。
+    0.9.124 には、Nupur が使う `stable-api` の関数がない。
+- `lib.rs` と `fast_stream.rs` を Nupur で書き直した。
+  拡張の crate は、rb-sys も magnus も名指ししない。
+  - `RustHandle` と `LexStream` は、Nupur の `TypedType` で包む。
+    どちらのペイロードも Ruby の値を持たない。
+    `LexStream` は入力の String をスロットに持つ。
+  - スレッドローカル変数によるプログラムの受け渡しと、`LexStream.create` をなくした。
+    `create_rust_stream` が、プログラムを引数で `LexStream` の作成に渡す。
+  - 拡張は Ruby のブロックを呼ばない。
+    Nupur の `yield` は値を1つしか渡せないので、`lex_rust_native` はトークンを1つの平坦な配列で返し、`lowlevel_each` が Ruby から3つの値を `yield` する。
+    `tokenize` は `yield` を経由せず、平坦な配列から直接 Token を作る。
+  - 引数は String だけを受け付ける。
+    magnus は `to_str` で変換していた。
+  - 拡張の中の panic は、`LexerKit::InternalError`（`Exception` の子）になる。
+- 64 KiB 以上の入力は、`read_bytes` でコピーしてから、GVL を解放して字句解析する。
+  それより短い入力は、`with_bytes` でコピーせずに読む。
+  文字列をロックする `with_locked_bytes` は、呼び出し側の文字列への変更が `RuntimeError` になるので使わなかった。
+- `rake nupur:lint`（Makiri の `nupur_lints`）が通ることを確かめた。
+  `with_bytes` に関数をそのまま渡すと、中で呼ぶものを検査できないので誤りになる。
+  クロージャを書き、clippy の `redundant_closure` を抑えた。
+- CI に次を足した。
+  - `lint` のジョブに `nupur:check`。
+  - `rust-lint` のジョブ（`rake rust:lint`。自前の crate の rustfmt と clippy）。
+  - `nupur` のジョブ（Makiri の固定したコミットを取得して、`nupur:upstream` と `nupur:lint`）。
+  計画の初めに挙げた `no_unwind` と `unsafe:boundaries` は、Makiri の task で、fmspec も CI で実行していない。
+  `nupur:lint` の検査で足りるかは、Makiri の側の文書で確かめる。
+- ソース gem に、`vendor/nupur`、`vendor/nupur.sha256`、ルートの `Cargo.toml` と `Cargo.lock` を入れた。
+  `Cargo.lock` もリポジトリに入れた。
+  作った gem を、空のディレクトリに入れてビルドし、字句解析できることを確かめた。
+- 試験を足した（`spec/native_boundary_spec.rb`）。
+  GVL を解放する長さの入力、複数のスレッドからの同時の字句解析、`LexStream` を直接作れないこと、`peek_*` の引数、`InternalError` を確かめる。
+  Ruby 4.0.10 と 3.3.14 で、rspec がすべて通る。
+- `docs/internals/rust-implementation.ja.md` と `docs/rust-intro/` のコードの抜粋を、Nupur の形に書き直した。
+
+残りは次のとおりである。
+
+- 事前にコンパイルする gem（`native-gem.yml`、`release.yml`）が作れることを、CI で確かめる。
+  手元では Docker のデーモンが動いておらず、rb-sys-dock を試せなかった。
+  rb-sys-dock のイメージの Rust が 1.95 より古ければ、ビルドできない。
+- `lowlevel_each` の速さ（段階4）。
 
 ### 段階4：性能の比較
 
 - 段階0の記録と比べる。
 - 遅くなった場合は、原因が Nupur の呼び出しの費用か、入力のコピーか、TypedData の参照かを切り分ける。
 - 許容する範囲は、この段階の前に決める（「決めること」）。
+
+段階3の直後に、同じ機械で magnus 版と Nupur 版を続けて測った（`benchmark/throughput.rb` の最大の入力）。
+
+| 字句解析器と入力 | API | magnus | Nupur |
+|---|---|---|---|
+| JSON、50000 項目 | `stream` | 59.1 MB/s | 57.0 MB/s |
+| | `tokenize` | 20.3 MB/s | 19.3 MB/s |
+| | `lowlevel_each` | 79.7 MB/s | 54.9 MB/s |
+| ECMAScript、50000 行 | `stream` | 33.8 MB/s | 31.9 MB/s |
+| | `tokenize` | 11.5 MB/s | 10.6 MB/s |
+| | `lowlevel_each` | 43.1 MB/s | 30.8 MB/s |
+
+`stream` と `tokenize` は、数%から1割遅い。
+`stream` の差は、メソッドを呼ぶたびに `TypedType::check` で型を確かめる費用と考えられるが、まだ切り分けていない。
+
+`lowlevel_each` は約3割遅い。
+JSON の 220,001 トークンの入力で分けて測ると、拡張の側（字句解析と平坦な配列づくり）は 1 トークンあたり約 38 ns で、Ruby の `while` と `yield` が約 40 ns だった。
+magnus 版は、C から3つの値を直接 `yield` していた（`rb_yield_values`）。
+差を縮めるには、Nupur に複数の値を渡す `yield` を足す必要がある。
+これは Makiri の側の変更で、固定するコミットを上げることになる（「決めること」）。
 
 ### 段階5：natsuzora での利用
 
@@ -433,4 +483,5 @@ examples の4言語と natsuzora の2つの字句解析器は、どの上限に�
   ただし、Ruby の側でメタデータを読む機能（`lexer_kit` の CLI など）をどうするかを決める必要がある。
 - 段階4で許容する性能の範囲。
   段階8では、コンパイルの速さも比べる。
-- Nupur の固定するコミット（段階3の前）。
+- `lowlevel_each` の速さを、段階3の後の約3割遅いままにするか（段階4）。
+  戻すには、Makiri の Nupur に複数の値を渡す `yield` を足し、固定するコミットを上げる。

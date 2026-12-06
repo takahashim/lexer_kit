@@ -1,0 +1,3 @@
+# Nupur's `rb::Error` keeps its message inline (256 bytes), so `Result<_, Error>` is over
+# clippy's default threshold for result_large_err (vendor/nupur/README.md).
+large-error-threshold = 288
