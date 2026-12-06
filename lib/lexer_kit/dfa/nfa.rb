@@ -133,8 +133,15 @@ module LexerKit
 
       private
 
+      # The empty sequence: one state that both starts and accepts. Two separate states would
+      # have no path between them and so match nothing.
+      def build_empty
+        state = new_state
+        [state, state]
+      end
+
       def build_literal(node)
-        return [new_state, new_state] if node.byte.nil? # empty
+        return build_empty if node.byte.nil?
 
         start = new_state
         accept = new_state
@@ -188,7 +195,7 @@ module LexerKit
       end
 
       def build_concat(node)
-        return [new_state, new_state] if node.children.empty?
+        return build_empty if node.children.empty?
 
         fragments = node.children.map { |child| build(child) }
 

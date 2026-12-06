@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- An empty alternative or an empty group in a regex matches the empty sequence, as in Ruby. `/(a|)b/` matched nothing at `b`, and `/()a/` matched nothing at all.
 - `tokenize` and `lowlevel_each` raise `TypeError` for an input that is not a String, as `stream` does and as documented. They raised `NoMethodError` before.
 
 ## v0.7.0
