@@ -61,5 +61,63 @@ RSpec.describe LexerKit::Builder::Validator do
 
       expect { described_class.new(builder).validate! }.not_to raise_error
     end
+
+    it "rejects a pattern that is neither a String nor a Regexp" do
+      expect { LexerKit.build { token :A, nil }.compile }.to raise_error(LexerKit::BuildError, /needs a String or Regexp/)
+      expect { LexerKit.build { token :A, :a }.compile }.to raise_error(LexerKit::BuildError, /needs a String or Regexp/)
+    end
+
+    it "rejects an empty literal" do
+      expect { LexerKit.build { token :E, "" }.compile }.to raise_error(LexerKit::BuildError, /empty pattern/)
+    end
+
+    it "rejects a mode without tokens" do
+      builder = LexerKit.build do
+        token :OPEN, "(", push: :inner
+        mode(:inner) { nil }
+      end
+      expect { builder.compile }.to raise_error(LexerKit::BuildError, /mode :inner defines no tokens/)
+    end
+
+    it "rejects other tokens beside a delimited token" do
+      builder = LexerKit.build do
+        token :A, "a"
+        delimited :TEXT, delimiter: "{[" do
+          token :CLOSE, "]}", pop: true
+        end
+      end
+      expect { builder.compile }.to raise_error(LexerKit::BuildError, /delimited token/)
+    end
+
+    it "rejects :INVALID as a keyword" do
+      expect { LexerKit.build { keyword :INVALID, "if" } }.to raise_error(LexerKit::BuildError, /reserved/)
+    end
+
+    it "rejects a version outside u32" do
+      expect { LexerKit.build { version(-1) && token(:A, "a") }.compile }.to raise_error(LexerKit::BuildError, /version/)
+      expect { LexerKit.build { version(2**32) && token(:A, "a") }.compile }.to raise_error(LexerKit::BuildError, /version/)
+    end
+  end
+
+  describe "the DSL" do
+    it "adds to a mode that is defined again, the default mode included" do
+      program = LexerKit.build do
+        token :A, "a"
+        token :OPEN, "(", push: :inner
+        mode(:inner) { token :X, "x" }
+        mode(:inner) { token :CLOSE, ")", pop: true }
+        mode(:default) { token :B, "b" }
+      end.compile
+      expect(program.tokenize("ab(x)").map(&:name)).to eq([:A, :B, :OPEN, :X, :CLOSE])
+    end
+
+    it "takes String names as Symbols" do
+      program = LexerKit.build do
+        token "OPEN", "(", push: "inner"
+        mode("inner") { token "CLOSE", ")", pop: true }
+      end.compile
+      expect(program.token_names).to include(:OPEN, :CLOSE)
+      expect(program.mode_id(:inner)).not_to be_nil
+    end
   end
 end

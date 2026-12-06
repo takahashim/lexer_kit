@@ -15,6 +15,9 @@
 - `lowlevel_each` without a block returns an Enumerator (it raised `LocalJumpError` when there were tokens).
 - `stream` keeps a copy of an unfrozen input, so changing the caller's String afterwards no longer changes the stream's tokens and text.
 - `NativeExtensionError` says why the extension did not load.
+- Defining a mode again, `mode :default` included, adds to it instead of dropping the tokens defined before. Token, mode and keyword names given as Strings become Symbols.
+- `compile` checks more of the definition and raises `LexerKit::BuildError` for: a pattern that is neither a String nor a Regexp, an empty literal, a mode with no tokens, other tokens beside a `delimited` token in its mode, `:INVALID` as a keyword and a version outside 0 to 4,294,967,295. Each of these used to compile into a lexer that silently ignored tokens or failed later.
+- `compile` raises `LexerKit::CompileError` for a definition that does not fit the program binary, with or without the native extension. `IR::Instruction#to_binary` raises `ArgumentError` for an opcode or operand that does not fit, instead of truncating it.
 - The gem's license metadata lists Apache-2.0 alongside MIT: the native extension includes Nupur (`vendor/nupur`), which is under the Apache License 2.0.
 
 ### Added

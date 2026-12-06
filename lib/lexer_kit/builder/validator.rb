@@ -13,9 +13,54 @@ module LexerKit
       def validate!
         validate_mode_references!
         validate_reserved_token_names!
+        validate_patterns!
+        validate_modes!
+        validate_version!
       end
 
       private
+
+      def validate_patterns!
+        @builder.token_defs.each do |token_def|
+          next if token_def.delimited?
+
+          pattern = token_def.pattern
+          if pattern.is_a?(String)
+            next unless pattern.empty?
+
+            error!(token_def.location, "token :#{token_def.name} has an empty pattern")
+          end
+          next if token_def.regex?
+
+          error!(token_def.location, "token :#{token_def.name} needs a String or Regexp pattern, got #{pattern.inspect}")
+        end
+      end
+
+      # A delimited token scans a whole mode, so it is the mode's only token.
+      def validate_modes!
+        @builder.mode_defs.each_value do |mode_def|
+          if mode_def.tokens.empty?
+            error!(mode_def.location, "mode :#{mode_def.name} defines no tokens")
+          end
+
+          delimited = mode_def.tokens.select(&:delimited?)
+          next if delimited.empty? || mode_def.tokens.size == 1
+
+          other = mode_def.tokens.find { |t| !t.equal?(delimited.first) }
+          error!(other.location, "mode :#{mode_def.name} has a delimited token, so it can have no other token")
+        end
+      end
+
+      def validate_version!
+        version = @builder.version
+        return if version.is_a?(Integer) && version >= 0 && version <= IR::Limits::U32_MAX
+
+        error!(nil, "version must be an Integer from 0 to #{IR::Limits::U32_MAX}, got #{version.inspect}")
+      end
+
+      def error!(location, message)
+        raise LexerKit::BuildError.from_location(location, message)
+      end
 
       def validate_reserved_token_names!
         @builder.token_defs.each do |token_def|

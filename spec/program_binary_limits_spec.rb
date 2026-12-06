@@ -187,6 +187,18 @@ RSpec.describe "Program binary limits" do
       )
       expect { program.to_binary }.to raise_error(ArgumentError, /length of a token name/)
     end
+
+    it "makes compile raise CompileError for a definition that does not fit" do
+      long_name = :"#{'n' * 65_536}"
+      expect { LexerKit.build { token long_name, "a" }.compile }
+        .to raise_error(LexerKit::CompileError, /length of a token name/)
+    end
+
+    it "rejects an instruction whose opcode or operand does not fit" do
+      expect { LexerKit::IR::Instruction.new(LexerKit::IR::Opcode::JUMP, 2**24).to_binary }
+        .to raise_error(ArgumentError, /operand of JUMP/)
+      expect { LexerKit::IR::Instruction.new(0x100).to_binary }.to raise_error(ArgumentError, /opcode/)
+    end
   end
 
   describe "artifacts of format version 3" do

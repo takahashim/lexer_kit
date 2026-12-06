@@ -40,8 +40,8 @@ token :TOKEN_NAME, pattern, options
 
 | 引数 | 型 | 説明 |
 |------|-----|------|
-| name | Symbol | トークン名（大文字推奨） |
-| pattern | String / Regexp / RegexAstProvider互換オブジェクト | マッチパターン |
+| name | Symbol / String | トークン名（大文字推奨）。String は Symbol に変換する |
+| pattern | String / Regexp / RegexAstProvider互換オブジェクト | マッチパターン。空の String は `BuildError` |
 | options | Hash | オプション（後述） |
 
 ### パターン
@@ -179,6 +179,9 @@ end
 
 `mode` ブロックの外に定義されたトークンはデフォルトモード（`:default`）に属します。
 
+同じ名前の `mode` をもう一度書くと、そのモードにトークンを追加します（`mode :default` も同じ）。
+トークンを1つも持たないモードは `BuildError` になります。
+
 ### モードスタック
 
 初期状態は `[default]` です。
@@ -289,8 +292,7 @@ end
 
 ### 実装上の重要な制約
 
-- `delimited` を定義したモードは「delimited専用モード」としてコンパイルされます。通常の `token` ルールと混在させても、実行時は `delimited` 側の動作が優先されます。
-- 同一モードに複数の `delimited` を定義した場合、現在実装では最後に定義したものだけが有効です。
+- `delimited` を定義したモードは「delimited専用モード」としてコンパイルされます。同じモードにほかの `token` や2つ目の `delimited` を定義すると、`BuildError` になります。
 - `delimiter` が見つからない場合、テキストは EOF まで `name` トークンとして取得されます。
 
 ### 例: テンプレートエンジン
@@ -375,12 +377,14 @@ end
 ```
 
 省略時のデフォルトは `1` です。
+0 から 4,294,967,295 までの整数でなければ `BuildError` になります。
 
 ## 定義の上限
 
 コンパイルした命令は、引数の一部を10ビットと14ビットの欄に詰めます。
 このため、定義には次の上限があります。
 上限を超える定義は、`compile` が `LexerKit::CompileError` を発生させます。
+本体の欄に収まらない値（65,535 バイトを超える名前、65,535 を超える DFA の状態の数など）も同じです。
 
 | 上限 | 値 |
 |------|----|
