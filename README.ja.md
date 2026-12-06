@@ -22,6 +22,9 @@ gem "lexer_kit"
 bundle install
 ```
 
+x86_64 と arm64 の Linux と macOS 向けに、Ruby 3.3、3.4、4.0 のビルド済み gem を公開しています。
+それ以外の環境では、インストール時に拡張をソースからビルドします。これには Rust 1.95 以降が必要です。
+
 ## クイックスタート
 
 ```ruby
@@ -154,4 +157,5 @@ JSONベンチマーク（600KB入力、同梱ベンチマークスクリプト�
 
 ## ライセンス
 
-MIT License
+MIT License。
+拡張には、[Makiri](https://github.com/takahashim/makiri) の Nupur を `vendor/nupur` に写して組み込んでいます。Nupur のライセンスは Apache License 2.0 です（`vendor/nupur/LICENSE`、`vendor/nupur/NOTICE`）。

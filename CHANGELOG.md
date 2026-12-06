@@ -11,6 +11,7 @@
 - `lowlevel_each` collects every token before it runs the block, so the block may lex again or reload the program. `tokenize` takes the tokens as one flat Array from the extension.
 - The native methods take only a String: an object that merely responds to `to_str` raises `TypeError`.
 - `LexerKit::LexStream.create` is removed. Make a stream with `CompiledProgram#stream`.
+- The gem's license metadata lists Apache-2.0 alongside MIT: the native extension includes Nupur (`vendor/nupur`), which is under the Apache License 2.0.
 
 ### Added
 
@@ -30,6 +31,11 @@
 - Pushing a mode that is referenced before an earlier-defined mode entered the wrong mode. Mode IDs now follow definition order. A saved program whose mode list is out of mode ID order fails to load instead of entering the wrong mode; recompile such artifacts.
 - Definitions over the limits of the instruction encoding emitted wrong tokens instead of failing: more than 1,016 tokens besides keywords, more than 1,024 distinct regular expressions or tokens in one mode, or jump targets beyond instruction 16,383. They now raise `LexerKit::CompileError`. Values that do not fit a field of the program binary raise `ArgumentError` when encoding.
 - The source gem now contains the workspace's `Cargo.toml` and `Cargo.lock`, so it builds with the release profile and the locked dependency versions.
+
+## v0.6.1
+
+### Fixed
+
 - Publish precompiled gems with versionless platforms (e.g. `arm64-darwin` instead of `arm64-darwin-23`) via rb-sys-dock cross-compilation, so binary gems install on any macOS / Linux version. Targets: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `arm64-darwin` for Ruby 3.3 / 3.4 / 4.0.
 - Declare `rb_sys` as a dependency so the source gem builds without a preinstalled `rb_sys`.
 - Load Ruby-version-specific precompiled binaries (`lexer_kit_rust/<ruby minor>/`), falling back to the locally compiled extension.

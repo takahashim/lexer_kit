@@ -22,6 +22,9 @@ gem "lexer_kit"
 bundle install
 ```
 
+Precompiled gems are published for x86_64 and arm64 Linux and macOS, for Ruby 3.3, 3.4 and 4.0.
+On other platforms the gem builds its native extension from source, which needs Rust 1.95 or later.
+
 ## Quick Start
 
 ```ruby
@@ -154,4 +157,5 @@ JSON benchmark (600KB input, project benchmark script):
 
 ## License
 
-MIT License
+MIT License.
+The native extension includes Nupur from [Makiri](https://github.com/takahashim/makiri) in `vendor/nupur`, under the Apache License 2.0 (`vendor/nupur/LICENSE`, `vendor/nupur/NOTICE`).
