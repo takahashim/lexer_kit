@@ -7,10 +7,11 @@ module LexerKit
     class Source
       attr_reader :bytes, :filename
 
-      # @param input [String] input string (will be stored as-is for char conversion, and as BINARY for byte operations)
+      # @param input [String] input string (kept for char conversion, and as BINARY for byte operations).
+      #   The caller's String is not frozen: an unfrozen input is copied.
       # @param filename [String, nil] optional filename for diagnostics
       def initialize(input, filename: nil)
-        @original_string = input.freeze
+        @original_string = input.frozen? ? input : input.dup.freeze
         @bytes = input.dup.force_encoding(Encoding::BINARY).freeze
         @filename = filename&.freeze
         @line_starts = nil

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "json"
+
 module LexerKit
   module IR
     # Serializer handles binary encoding/decoding of CompiledProgram.
@@ -23,8 +25,14 @@ module LexerKit
       # Decode binary data to a CompiledProgram.
       # @param bytes [String] binary data
       # @return [CompiledProgram]
+      # @raise [InvalidBinaryError] if the binary is malformed
       def self.from_binary(bytes)
         new.decode(bytes)
+      rescue InvalidBinaryError
+        raise
+      rescue ArgumentError, TypeError, NoMethodError, RangeError, IndexError, EncodingError, JSON::ParserError => e
+        # The table decoders read untrusted bytes: whatever a malformed binary breaks becomes one error
+        raise InvalidBinaryError, "invalid program binary: #{e.message}"
       end
 
       # Encode CompiledProgram to binary.
@@ -116,7 +124,7 @@ module LexerKit
         mode_count = read_uint16
         modes = {}
         mode_count.times do
-          name = read_length_prefixed_string.to_sym
+          name = read_symbol
           offset = read_uint32
           modes[name] = offset
         end
@@ -196,12 +204,20 @@ module LexerKit
         end
       end
 
+      # Decode a name, written as its UTF-8 bytes.
+      def read_symbol
+        name = read_length_prefixed_string.force_encoding(Encoding::UTF_8)
+        raise ArgumentError, "name is not valid UTF-8: #{name.b.inspect}" unless name.valid_encoding?
+
+        name.to_sym
+      end
+
       # Decode an array of symbols.
       def decode_symbol_array
         count = read_uint16
         symbols = []
         count.times do
-          symbols << read_length_prefixed_string.to_sym
+          symbols << read_symbol
         end
         symbols
       end
@@ -246,7 +262,6 @@ module LexerKit
       # Encode token metadata hash.
       # Format: [count: u16] [token_id: u16, json_len: u16, json: bytes]×n
       def encode_token_meta(parts, token_meta)
-        require "json"
         parts << [Limits.check!(token_meta.size, Limits::U16_MAX, "number of token metadata entries")].pack("S>")
         token_meta.each do |token_id, meta|
           json_bytes = Limits.u16_string!(JSON.generate(meta), "token metadata")
@@ -257,7 +272,6 @@ module LexerKit
 
       # Decode token metadata hash.
       def decode_token_meta
-        require "json"
         count = read_uint16
         token_meta = {}
         count.times do

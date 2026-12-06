@@ -69,7 +69,11 @@ module LexerKit
           compiled = builder.compile
 
           # Write output
-          output_path = options[:output] || path.sub(/\.rb$/, ".lkt1")
+          output_path = options[:output] || default_output_path(path)
+          if File.expand_path(output_path) == File.expand_path(path)
+            warn "error: Output file is the input file: #{output_path}"
+            return 1
+          end
           if output_path.end_with?(".lkb1")
             Format::LKB1.save(compiled, path: output_path)
           else
@@ -78,6 +82,11 @@ module LexerKit
           warn "Compiled: #{output_path}"
 
           0
+        end
+
+        # file.rb => file.lkt1; any other name gets .lkt1 appended
+        def self.default_output_path(path)
+          path.end_with?(".rb") ? "#{path.delete_suffix('.rb')}.lkt1" : "#{path}.lkt1"
         end
       end
 
@@ -110,8 +119,8 @@ module LexerKit
           puts
 
           puts "Tokens (#{lexer.tokens.size}):"
-          lexer.tokens.each_with_index do |name, id|
-            puts "  #{id.to_s.rjust(3)}: #{name}"
+          lexer.tokens.each do |name|
+            puts "  #{lexer.token_id(name).to_s.rjust(3)}: #{name}"
           end
           puts
 
@@ -180,11 +189,11 @@ module LexerKit
           lexer_path = argv.shift
           lexer = CLI.load_lexer(lexer_path)
 
-          # Read input
+          # Read input as bytes: token offsets are byte offsets
           input = if argv.empty?
-                    $stdin.read
+                    $stdin.binmode.read
                   else
-                    File.read(argv.shift)
+                    File.binread(argv.shift)
                   end
 
           # Collect tokens
@@ -197,7 +206,8 @@ module LexerKit
             tokens << {
               id: tok_id,
               name: lexer.token_name(tok_id),
-              text: input.byteslice(start, len),
+              # A token may end inside a multibyte character, so its text is scrubbed for output
+              text: input.byteslice(start, len).force_encoding(Encoding::UTF_8).scrub,
               line: line,
               col: col,
               start: start,

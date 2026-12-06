@@ -34,6 +34,8 @@
 
 use std::fmt;
 
+use crate::opcodes::OP_PUSH_MODE;
+
 use crate::types::{
     CompiledProgram, ConstantEntry, DfaTable, Instruction, JumpTable, KeywordEntry, KeywordTable,
     Mode, DFA_NO_ACCEPT,
@@ -80,7 +82,17 @@ pub fn decode_program(bytes: &[u8]) -> Result<CompiledProgram, DecodeError> {
     skip_names(&mut r, "token names")?;
     let mut mode_names = Vec::new();
     for _ in 0..r.u16("mode name count")? {
-        mode_names.push(r.short_bytes("mode name")?);
+        let at = r.pos;
+        let name = r.short_bytes("mode name")?;
+        if mode_names.contains(&name) {
+            return Err(r.error_at(at, "mode names list a name twice"));
+        }
+        mode_names.push(name);
+    }
+    // POP_MODE on an empty stack returns to mode 0, and execution starts at the default
+    // mode: the two must be the same mode.
+    if mode_names.first().copied() != Some(&b"default"[..]) {
+        return Err(r.error_at(r.pos, "mode 0 is not the default mode"));
     }
 
     let at = r.pos;
@@ -135,6 +147,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<CompiledProgram, DecodeError> {
     }
 
     let instruction_count = r.u32("instruction count")? as usize;
+    let code_at = r.pos;
     let code = r.take_many(instruction_count, 4, "instructions")?;
     prog.instructions = code
         .as_chunks::<4>()
@@ -144,7 +157,26 @@ pub fn decode_program(bytes: &[u8]) -> Result<CompiledProgram, DecodeError> {
         .collect();
 
     r.finish("trailing bytes after the program")?;
+    check_modes(&r, &prog, code_at)?;
     Ok(prog)
+}
+
+/// Every mode starts inside the program, and every PUSH_MODE names a mode: the VM would
+/// otherwise fall back to another mode without an error.
+fn check_modes(r: &Reader<'_>, prog: &CompiledProgram, code_at: usize) -> Result<(), DecodeError> {
+    if prog
+        .modes
+        .iter()
+        .any(|m| m.start_offset as usize >= prog.instructions.len())
+    {
+        return Err(r.error_at(code_at, "a mode starts outside the instructions"));
+    }
+    for (i, instr) in prog.instructions.iter().enumerate() {
+        if instr.opcode == OP_PUSH_MODE && instr.arg() as usize >= prog.modes.len() {
+            return Err(r.error_at(code_at + i * 4, "PUSH_MODE names no mode"));
+        }
+    }
+    Ok(())
 }
 
 fn skip_names(r: &mut Reader<'_>, what: &'static str) -> Result<(), DecodeError> {
@@ -161,14 +193,23 @@ fn read_dfa_table(r: &mut Reader<'_>) -> Result<DfaTable, DecodeError> {
     let class_count = r.u16("DFA class count")?;
     let byte_class = r.take(256, "DFA byte classes")?.to_vec();
 
+    // A class at or past class_count would read the next state's row.
+    if byte_class.iter().any(|&c| u16::from(c) >= class_count) {
+        return Err(r.error_at(r.pos - 256, "DFA byte class out of range"));
+    }
+
     let cells = state_count as usize * class_count as usize;
-    let transitions = r
+    let at = r.pos;
+    let transitions: Vec<u16> = r
         .take_many(cells, 2, "DFA transitions")?
         .as_chunks::<2>()
         .0
         .iter()
         .map(|b| u16::from_be_bytes(*b))
         .collect();
+    if transitions.iter().any(|&t| t >= state_count) {
+        return Err(r.error_at(at, "DFA transition out of range"));
+    }
 
     let mut accept_tokens = vec![DFA_NO_ACCEPT; state_count as usize];
     for _ in 0..r.u16("DFA accept count")? {
@@ -323,9 +364,21 @@ mod tests {
         )
     }
 
+    /// Six HALTs, so that mode `str` (offset 5) starts inside the program.
+    const HALTS: [[u8; 4]; 6] = [[0xFF, 0, 0, 0]; 6];
+
     /// The sample program with the given constant pool and mode list. The mode
     /// names are always `["default", "str"]`.
     fn program(constants: &[Vec<u8>], modes: &[(&[u8], u32)]) -> Vec<u8> {
+        program_with(constants, modes, &[b"default", b"str"], &HALTS)
+    }
+
+    fn program_with(
+        constants: &[Vec<u8>],
+        modes: &[(&[u8], u32)],
+        mode_names: &[&[u8]],
+        code: &[[u8; 4]],
+    ) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"LKT1");
         b.extend_from_slice(&4u16.to_be_bytes());
@@ -334,9 +387,8 @@ mod tests {
         b.extend_from_slice(&1u16.to_be_bytes());
         b.extend_from_slice(&1u16.to_be_bytes());
         b.extend_from_slice(b"A");
-        // mode names: ["default", "str"]
-        b.extend_from_slice(&2u16.to_be_bytes());
-        for name in [&b"default"[..], b"str"] {
+        b.extend_from_slice(&(mode_names.len() as u16).to_be_bytes());
+        for name in mode_names {
             b.extend_from_slice(&(name.len() as u16).to_be_bytes());
             b.extend_from_slice(name);
         }
@@ -384,9 +436,10 @@ mod tests {
         b.extend_from_slice(&8u16.to_be_bytes());
         b.extend_from_slice(&2u16.to_be_bytes());
         b.extend_from_slice(b"{}");
-        // instructions: HALT
-        b.extend_from_slice(&1u32.to_be_bytes());
-        b.extend_from_slice(&[0xFF, 0, 0, 0]);
+        b.extend_from_slice(&(code.len() as u32).to_be_bytes());
+        for instr in code {
+            b.extend_from_slice(instr);
+        }
         b
     }
 
@@ -409,7 +462,7 @@ mod tests {
         assert_eq!(keywords.base_token_id, 8);
         assert_eq!(keywords.entries[0].keyword, b"if");
         assert_eq!(keywords.entries[0].token_id, 9);
-        assert_eq!(prog.instructions.len(), 1);
+        assert_eq!(prog.instructions.len(), 6);
         assert_eq!(prog.instructions[0].opcode, 0xFF);
     }
 
@@ -493,5 +546,54 @@ mod tests {
             decode_program(&bytes).unwrap_err().reason,
             "mode list does not match the mode names"
         );
+    }
+
+    fn reason(bytes: &[u8]) -> &'static str {
+        decode_program(bytes).unwrap_err().reason
+    }
+
+    #[test]
+    fn rejects_mode_lists_the_vm_would_misread() {
+        let modes: &[(&[u8], u32)] = &[(b"str", 0), (b"default", 1)];
+        let bytes = program_with(&[], modes, &[b"str", b"default"], &HALTS);
+        assert_eq!(reason(&bytes), "mode 0 is not the default mode");
+
+        let modes: &[(&[u8], u32)] = &[(b"default", 0), (b"default", 1)];
+        let bytes = program_with(&[], modes, &[b"default", b"default"], &HALTS);
+        assert_eq!(reason(&bytes), "mode names list a name twice");
+
+        let bytes = program(&[], &[(b"default", 0), (b"str", 6)]);
+        assert_eq!(reason(&bytes), "a mode starts outside the instructions");
+    }
+
+    #[test]
+    fn rejects_a_push_of_a_mode_that_does_not_exist() {
+        let modes: &[(&[u8], u32)] = &[(b"default", 0), (b"str", 1)];
+        let names: &[&[u8]] = &[b"default", b"str"];
+        let push = |m: u8| [[OP_PUSH_MODE, 0, 0, m], [0xFF, 0, 0, 0]];
+        assert!(decode_program(&program_with(&[], modes, names, &push(1))).is_ok());
+        assert_eq!(
+            reason(&program_with(&[], modes, names, &push(2))),
+            "PUSH_MODE names no mode"
+        );
+    }
+
+    #[test]
+    fn rejects_dfa_classes_and_transitions_out_of_range() {
+        // The sample DFA has 2 states and 1 class; its 256 byte classes follow `0, 2, 0, 1`.
+        let bytes = sample();
+        let classes = bytes
+            .windows(4)
+            .position(|w| w == [0, 2, 0, 1])
+            .expect("DFA header")
+            + 4;
+
+        let mut b = bytes.clone();
+        b[classes + b'x' as usize] = 1;
+        assert_eq!(reason(&b), "DFA byte class out of range");
+
+        let mut b = bytes.clone();
+        b[classes + 257] = 2; // the second transition (state 1, class 0)
+        assert_eq!(reason(&b), "DFA transition out of range");
     }
 }

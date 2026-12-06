@@ -25,8 +25,8 @@ use nupur::args::string_arg;
 use nupur::method;
 use nupur::rb::object::{ivar_get, ivar_set};
 use nupur::rb::{
-    prelude::*, Builtin, DataClass, Error, HiddenId, IntoValue, RArray, RString, RbConst, Ruby,
-    Value,
+    prelude::*, Builtin, DataClass, Error, ExceptionClass, HiddenId, IntoValue, RArray, RModule,
+    RString, RbConst, Ruby, Value,
 };
 use nupur::typed::{Birth, Payload, Typed, TypedType};
 use std::sync::OnceLock;
@@ -40,6 +40,11 @@ impl Payload for ProgramBox {}
 
 static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHandle");
 static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
+
+/// `LexerKit::VMError`, defined in Ruby: the VM stopped on an error.
+static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
+/// `LexerKit::InvalidBinaryError`, defined in Ruby: the program binary did not decode.
+static INVALID_BINARY: RbConst<ExceptionClass> = RbConst::new();
 
 /// The hidden instance variable of a `CompiledProgram` that holds its `RustHandle`.
 static HANDLE_IVAR: OnceLock<HiddenId> = OnceLock::new();
@@ -82,7 +87,7 @@ pub(crate) fn lex(
         let bytes = nupur::string::read_bytes(input)?;
         nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
     };
-    tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
+    tokens.map_err(|e| Error::new(&VM_ERROR, e))
 }
 
 /// `CompiledProgram#load_rust_native(binary)`: decodes the program binary and keeps the result
@@ -93,7 +98,7 @@ fn load_rust_native(ruby: &Ruby, this: Value, binary: Value) -> Result<Value, Er
     #[allow(clippy::redundant_closure)]
     let prog = binary
         .with_bytes(|bytes| lexer_kit_core::decode_program(bytes))
-        .map_err(|e| Error::new(Builtin::ArgumentError, format_args!("{e}")))?;
+        .map_err(|e| Error::new(&INVALID_BINARY, format_args!("{e}")))?;
     let birth = Birth {
         klass: PROGRAM_CLASS.defined(ruby)?,
         data: ProgramBox { prog },
@@ -174,31 +179,47 @@ fn create_rust_stream(ruby: &Ruby, this: Value, input: Value) -> Result<Value, E
 
 fn check(ruby: &Ruby) -> Result<(), Error> {
     nupur::abi::check_running_api("lexer_kit_rust", "rake compile")?;
-    nupur::abi::check_raise_state(ruby)
+    nupur::abi::check_raise_state(ruby)?;
+    // A second copy (the versioned binary and a local build) is a LoadError, not a half-run init.
+    nupur::abi::check_undefined(ruby, &["LexerKit", "IR", "RustHandle"])
+}
+
+/// The exception class `LexerKit::<name>`, which lib/lexer_kit/errors.rb defines.
+fn ruby_error(ruby: &Ruby, lexer_kit: RModule, name: &str) -> Result<ExceptionClass, Error> {
+    ExceptionClass::from_value(lexer_kit.const_get(ruby, name)?).ok_or_else(|| {
+        Error::new(
+            Builtin::TypeError,
+            format_args!("LexerKit::{name} is not an exception class"),
+        )
+    })
 }
 
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let lexer_kit = ruby.define_module("LexerKit")?;
     let internal = lexer_kit.define_error("InternalError", ruby.exception_exception())?;
     nupur::rb::error::INTERNAL_ERROR.set(internal)?;
+    VM_ERROR.set(ruby_error(ruby, lexer_kit, "VMError")?)?;
+    INVALID_BINARY.set(ruby_error(ruby, lexer_kit, "InvalidBinaryError")?)?;
 
     let ir = lexer_kit.define_module("IR")?;
     let handle = ir.define_data_class(ruby, "RustHandle", None)?;
     PROGRAM_CLASS.set(handle)?;
 
-    // Included into CompiledProgram, defined in Ruby before the extension is loaded.
+    // Included into CompiledProgram, defined in Ruby (lib/lexer_kit/ir) before the extension is loaded.
+    let program = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
+        .ok_or_else(|| {
+            Error::new(
+                Builtin::TypeError,
+                "LexerKit::IR::CompiledProgram is not a class",
+            )
+        })?;
     let rust_native = ir.define_module("RustNative")?;
     rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
     rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
     rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
     rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
     rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
-    if ir.const_defined(ruby, "CompiledProgram")? {
-        if let Some(program) = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
-        {
-            program.include_module(rust_native)?;
-        }
-    }
+    program.include_module(rust_native)?;
 
     fast_stream::init(ruby, lexer_kit)?;
     Ok(())

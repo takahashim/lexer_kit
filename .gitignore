@@ -3,21 +3,15 @@
 /vendor/bundle
 Gemfile.lock
 
-# C extension build artifacts
+# Native extension build artifacts: rake compile installs into lib/lexer_kit_rust/,
+# and a cross build into lib/lexer_kit_rust/<ruby minor>/
 /tmp/
-/lib/lexer_kit/*.so
-/lib/lexer_kit/*.bundle
-/lib/lexer_kit/*.dll
-/ext/lexer_kit/*.bundle
-/ext/lexer_kit/*.bundle.dSYM/
+/target/
+/lib/lexer_kit_rust/
 *.o
 *.a
 Makefile
 mkmf.log
-
-# Rust extension build artifacts
-/target/
-/lib/lexer_kit_rust/*.bundle
 
 # Gem build
 /*.gem

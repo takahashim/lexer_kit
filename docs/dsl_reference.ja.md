@@ -40,8 +40,8 @@ token :TOKEN_NAME, pattern, options
 
 | 引数 | 型 | 説明 |
 |------|-----|------|
-| name | Symbol | トークン名（大文字推奨） |
-| pattern | String / Regexp / RegexAstProvider互換オブジェクト | マッチパターン |
+| name | Symbol / String | トークン名（大文字推奨）。String は Symbol に変換する |
+| pattern | String / Regexp / RegexAstProvider互換オブジェクト | マッチパターン。空の String は `BuildError` |
 | options | Hash | オプション（後述） |
 
 ### パターン
@@ -90,6 +90,10 @@ token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/, meta: { category: "identifier", color: "
 ```
 
 `push` と `pop` を同時指定した場合、現在実装では `push` が優先されます（`pop` は無視されます）。
+
+`meta` は JSON として保存します。
+そのため、保存して読み込んだ後は、キーが Symbol に、値は JSON の型（String、数値、真偽値、nil、Array、Hash）になります。
+たとえば `{ kind: :ident }` は `{ kind: "ident" }` として読み込まれます。
 
 ### マッチング規則
 
@@ -178,6 +182,9 @@ end
 ### デフォルトモード
 
 `mode` ブロックの外に定義されたトークンはデフォルトモード（`:default`）に属します。
+
+同じ名前の `mode` をもう一度書くと、そのモードにトークンを追加します（`mode :default` も同じ）。
+トークンを1つも持たないモードは `BuildError` になります。
 
 ### モードスタック
 
@@ -289,8 +296,7 @@ end
 
 ### 実装上の重要な制約
 
-- `delimited` を定義したモードは「delimited専用モード」としてコンパイルされます。通常の `token` ルールと混在させても、実行時は `delimited` 側の動作が優先されます。
-- 同一モードに複数の `delimited` を定義した場合、現在実装では最後に定義したものだけが有効です。
+- `delimited` を定義したモードは「delimited専用モード」としてコンパイルされます。同じモードにほかの `token` や2つ目の `delimited` を定義すると、`BuildError` になります。
 - `delimiter` が見つからない場合、テキストは EOF まで `name` トークンとして取得されます。
 
 ### 例: テンプレートエンジン
@@ -375,12 +381,14 @@ end
 ```
 
 省略時のデフォルトは `1` です。
+0 から 4,294,967,295 までの整数でなければ `BuildError` になります。
 
 ## 定義の上限
 
 コンパイルした命令は、引数の一部を10ビットと14ビットの欄に詰めます。
 このため、定義には次の上限があります。
 上限を超える定義は、`compile` が `LexerKit::CompileError` を発生させます。
+本体の欄に収まらない値（65,535 バイトを超える名前、65,535 を超える DFA の状態の数など）も同じです。
 
 | 上限 | 値 |
 |------|----|
@@ -407,10 +415,11 @@ LexerKitはどのパターンにもマッチしない入力文字を自動的に
 | 構文 | 説明 | 例 |
 |------|------|-----|
 | リテラル | そのままの文字にマッチ | `abc` |
-| `.` | 改行以外の任意の1文字 | `a.c` |
+| `.` | 改行以外の任意の1バイト | `a.c` |
 | `[abc]` | 文字クラス（いずれか1文字） | `[aeiou]` |
 | `[a-z]` | 範囲指定 | `[0-9A-Fa-f]` |
-| `[^abc]` | 否定文字クラス | `[^"\\]` |
+| `[^abc]` | 否定文字クラス（いずれでもない1バイト） | `[^"\\]` |
+| `[\d\w\s]` | 文字クラスの中の `\d` `\w` `\s` | `[\d.]+` |
 | `\d` `\D` | 数字 / 非数字 | `\d+` |
 | `\w` `\W` | 単語文字 / 非単語文字 | `\w+` |
 | `\s` `\S` | 空白 / 非空白 | `\s*` |
@@ -423,17 +432,23 @@ LexerKitはどのパターンにもマッチしない入力文字を自動的に
 | `|` | 選択（いずれか） | `cat|dog` |
 | `(...)` | グループ化 | `(ab)+` |
 | `(?:...)` | 非キャプチャグループ | `(?:ab)+` |
-| `\\` | エスケープ | `\.` `\\` |
+| `\\` | 記号のエスケープ | `\.` `\\` |
 | `\xHH` | 16進エスケープ | `\x41` (= "A") |
 | `\uHHHH` | Unicodeエスケープ | `\u3042` (= "あ") |
 | `/pattern/i` | 大文字小文字を無視（ASCII文字のみ） | `/select/i` |
 
+`.` と否定文字クラスは1バイトにマッチします。マルチバイト文字を1文字として扱うには `utf8_range` を使ってください。
+`\d` `\w` `\s` は ASCII の文字だけを含みます。
+
 ### 非対応の構文
+
+次の構文は、`compile` が `LexerKit::ParseError` を発生させます。
+英字と数字のエスケープは、上の表にあるものだけを受け付けます。
 
 | 機能 | 理由 |
 |------|------|
-| `\A` `\z` `\Z` | アンカー未対応（現在実装では `\A` などは通常文字として扱われる） |
-| `^` `$` | アンカー未対応（現在実装では no-op として無視される） |
+| `\A` `\z` `\Z` | アンカー未対応 |
+| `^` `$` | アンカー未対応（トークンは前のトークンの終わりから照合するため、行のアンカーに意味がない） |
 | `\b` `\B` | 単語境界 — コンテキスト認識が必要 |
 | `(?=...)` `(?!...)` | 先読み — バックトラックが必要 |
 | `(?<=...)` `(?<!...)` | 後読み — バックトラックが必要 |
@@ -442,6 +457,10 @@ LexerKitはどのパターンにもマッチしない入力文字を自動的に
 | `(?i)` | インラインフラグ — `/pattern/i` を使用 |
 | `\p{L}` `\P{L}` | Unicodeプロパティ |
 | `[[:alpha:]]` | POSIX文字クラス |
+| `[a[b]]` `[a&&b]` | 入れ子の文字クラス、文字クラスの積 |
+| `[\D]` `[\W]` `[\S]` | 文字クラスの中の否定のクラス |
+| `\h` など | 上の表にない英字のエスケープ |
+| `/pattern/x` `/pattern/m` | `i` 以外のフラグ |
 | `(?P<name>...)` | 名前付きキャプチャグループ |
 
 注意: LexerKitでは `\b` は単語境界ではなくバックスペース文字（`0x08`）として扱われます。
@@ -490,7 +509,7 @@ token :DOUBLE_STRING, /"[^"]*"/
 
 `builder.compile` が返すコンパイル済みlexerオブジェクトです。
 
-注意: `stream` / `tokenize` / `lowlevel_each` はネイティブ拡張（Rust）がロードされている必要があります。未ロード時は `LexerKit::NativeExtensionError` が発生します。
+注意: `stream` / `tokenize` / `lowlevel_each` はネイティブ拡張（Rust）がロードされている必要があります。未ロード時は `LexerKit::NativeExtensionError` が発生し、メッセージにロードできなかった理由が入ります。
 
 ### トークン情報
 
@@ -523,11 +542,11 @@ end
 |---------|--------|------|
 | `eof?` | Boolean | 終端に達したか |
 | `advance` | — | 次のトークンに進む |
-| `token_id` | Integer | トークンID |
-| `token_name` | Symbol | トークン名 |
-| `text` | String | マッチしたテキスト |
-| `start` | Integer | 開始バイトオフセット |
-| `len` | Integer | バイト長 |
+| `token_id` | Integer / nil | トークンID（終端では `nil`） |
+| `token_name` | Symbol / nil | トークン名 |
+| `text` | String / nil | マッチしたテキスト（入力のエンコーディングのまま切り出す） |
+| `start` | Integer / nil | 開始バイトオフセット |
+| `len` | Integer / nil | バイト長 |
 | `error?` | Boolean | エラートークンか |
 | `make_token` | Token | Tokenオブジェクト生成 |
 | `line_col` | Array | `[行番号, 列番号]`（1始まり） |
@@ -539,6 +558,9 @@ end
 
 `start` と `len` はバイト位置です。マルチバイト文字を含む入力では `input.byteslice(start, len)` を使ってください。
 `peek_*` の `n` は `0` 以上で、負数を渡すと `ArgumentError` になります。
+
+`stream` は、凍結していない入力を複製して持ちます。
+作った後に呼び出し元が入力の String を書き換えても、ストリームのトークンとテキストは変わりません。
 
 ### オンデマンドToken API
 
@@ -580,12 +602,35 @@ tokens = lexer.tokenize(input, filename: "source.txt")  # ファイル名付き
 | `render_diagnostic(msg)` | String | エラー診断メッセージ |
 | `to_diagnostic(msg, opts)` | Diagnostic | 詳細な診断オブジェクト |
 
+### lowlevel_each — トークンIDと位置だけを受け取る
+
+ブロックに、トークンごとに `token_id, start, len` の3つの整数を渡します。
+`Token` も `Runner` も作らないので、もっとも速い方法です。
+
+```ruby
+lexer.lowlevel_each(input) do |token_id, start, len|
+  text = input.byteslice(start, len)
+end
+
+lexer.lowlevel_each(input).to_a  # ブロックなしでは Enumerator を返す
+```
+
+すべてのトークンを集め終えてから、ブロックを呼びます。
+そのため、ブロックの中で同じ lexer を使って字句解析をしてもかまいません。
+
 ### stream と tokenize の選択
 
 | | stream | tokenize |
 |--|--------|----------|
 | Token生成 | 明示的に `make_token` 時のみ | 全トークン |
 | 用途 | パフォーマンス重視、大量データ | 便利さ重視、デバッグ |
+
+### 実行時のエラーと制限
+
+- 入力は String に限ります。`to_str` に応答するだけのオブジェクトは `TypeError` になります。
+- モードスタックの深さは64までです。これを超えると `LexerKit::VMError` になり、トークンは返りません。入力を消費しないまま命令を実行し続けたときなど、VM が異常に止まったときも同じです。
+- 64 KiB 以上の入力は、複製したうえで GVL を手放して字句解析します。そのあいだ、ほかの Ruby のスレッドは動けます。
+- 拡張の中の panic は `LexerKit::InternalError` になります。拡張の不具合を表すので `Exception` の子にしてあり、`rescue => e` では捕まりません。
 
 ## シリアライズ
 

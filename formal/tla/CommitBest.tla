@@ -15,6 +15,10 @@
 (*   crates/lexer_kit_core/src/opcodes.rs  op_clear_best / op_set_match /    *)
 (*       op_commit_best, VmState::update_best_if_better                      *)
 (*   docs/ir-spec.ja.md §6.2 (CLEAR_BEST / SET_MATCH / COMMIT_BEST)          *)
+(*                                                                           *)
+(* 候補の長さは入力内に収まるものとする。mark+best_len が入力を超える       *)
+(* 不正なプログラムでは commit_fits がエラー停止させる。その検査は Kani の   *)
+(* commit_best_correct が受け持つ。                                          *)
 (*****************************************************************************)
 EXTENDS Naturals, Sequences, Integers
 

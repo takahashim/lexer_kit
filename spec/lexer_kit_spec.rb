@@ -25,6 +25,19 @@ RSpec.describe LexerKit do
       expect(src.line_slice(2)).to eq("world")
       expect(src.line_slice(3)).to eq("foo")
     end
+
+    it "does not freeze the caller's String" do
+      input = +"a b"
+      LexerKit::Core::Source.new(input)
+      expect(input).not_to be_frozen
+    end
+
+    it "is not changed by a later change to the caller's String" do
+      input = +"héllo"
+      src = LexerKit::Core::Source.new(input)
+      input.replace("x")
+      expect(src.byte_offset_for_char_index(2)).to eq(3)
+    end
   end
 
   describe "Core::Span" do

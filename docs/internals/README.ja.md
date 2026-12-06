@@ -46,9 +46,10 @@ flowchart TB
 
 ## ドキュメント一覧
 
-- [regex-to-dfa.md](./regex-to-dfa.md)  正規表現→DFA変換仕様（RegexParser、NFA、DFABuilder）
-- [compiler.md](./compiler.md)  コンパイラ仕様（First-byte dispatch、Longest match、モード処理）
-- [vm-execution.md](./vm-execution.md)  VM実行仕様（オペコードセマンティクス、DFA実行）
+- [regex-to-dfa.ja.md](./regex-to-dfa.ja.md)  正規表現→DFA変換仕様（RegexParser、NFA、DFABuilder）
+- [compiler.ja.md](./compiler.ja.md)  コンパイラ仕様（First-byte dispatch、Longest match、モード処理）
+- [vm-execution.ja.md](./vm-execution.ja.md)  VM実行仕様（オペコードセマンティクス、DFA実行、停止条件）
+- [vm_interface.md](./vm_interface.md)  RubyとネイティブVMの境界（英語）
 - [rust-implementation.ja.md](./rust-implementation.ja.md)  Rust実装仕様（Rubyに依存しない中核 `lexer_kit_core` と、Nupur で書いたRuby拡張）
 
 ## データフロー
@@ -100,7 +101,7 @@ flowchart LR
         D[DFA_RUN<br/>正規表現マッチ]
         D2[DFA_RUN_IF_MATCH<br/>単一候補最適化]
         E[LITERAL_TRIE_RUN<br/>リテラルマッチ]
-        F[UPDATE_BEST<br/>最良選択]
+        F[SET_MATCH / COMMIT_BEST<br/>最良選択]
         G[EMIT<br/>トークン出力]
     end
 
@@ -120,7 +121,10 @@ flowchart LR
     G --> H
 ```
 
-stream APIでは、C側でトークン列をまとめて作成し、Ruby側はそれを参照して先読み（peek）を行う。lowlevel_eachは逐次yieldで直接返す。
+どの入口でも、Rust側が入力全体のトークン列を先に集める。
+`stream` はそのトークン列をバッファに持ち、Ruby側はそれを参照して先読み（peek）を行う。
+`lowlevel_each` は集め終えたトークンを1つずつyieldする。
+`tokenize` は平坦なArrayで受け取り、Ruby側で `Core::Token` を作る。
 
 ## 主要コンポーネント
 
@@ -168,8 +172,8 @@ Builder定義をIRに変換します。
 IRを解釈実行してトークンを生成します。
 
 #### 実装
-- Rust実装。VM は Ruby に依存しない `lexer_kit_core`（`crates/lexer_kit_core`）にあり、Ruby拡張（`ext/lexer_kit_rust`）は Nupur を通して呼ぶ
-- Ruby側はデバッグ用の可視化・逆アセンブルのみ
+- Rust実装で、VM は Ruby に依存しない `lexer_kit_core`（`crates/lexer_kit_core`）にあり、Ruby拡張（`ext/lexer_kit_rust`）は Nupur を通して呼ぶ
+- Ruby側にあるのはデバッグ用の可視化と逆アセンブルのみ
 
 ## 用語集
 

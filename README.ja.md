@@ -22,6 +22,9 @@ gem "lexer_kit"
 bundle install
 ```
 
+x86_64 と arm64 の Linux と macOS 向けに、Ruby 3.3、3.4、4.0 のビルド済み gem を公開しています。
+それ以外の環境では、インストール時に拡張をソースからビルドします。これには Rust 1.95 以降が必要です。
+
 ## クイックスタート
 
 ```ruby
@@ -104,8 +107,8 @@ token :CJK,      LexerKit.utf8_range(0x4E00..0x9FFF)
 ## 正規表現に関する注意
 
 - 一般的な構文（`[]`, 量指定子, グループ, alternation, エスケープ, `/.../i`）をサポートしています
-- バックトラック依存機能（lookaround, backreference など）は非対応です
-- アンカーや単語境界アサーションはlexerマッチングでは使いません
+- 非対応の構文は `LexerKit::ParseError` になります。先読みと後読み、後方参照、アンカー（`^`、`$`、`\A`、`\z`）、`\B`、POSIX 文字クラス、`/i` 以外のフラグが該当します
+- `.` と否定文字クラスは1バイトにマッチします。マルチバイト文字には `utf8_range` を使ってください
 - `*?`, `+?`, `??` はパースされますが最長一致として動作します（DFAの性質による制約）
 
 ## Stream API とエラー処理
@@ -154,4 +157,5 @@ JSONベンチマーク（600KB入力、同梱ベンチマークスクリプト�
 
 ## ライセンス
 
-MIT License
+MIT License。
+拡張には、[Makiri](https://github.com/takahashim/makiri) の Nupur を `vendor/nupur` に写して組み込んでいます。Nupur のライセンスは Apache License 2.0 です（`vendor/nupur/LICENSE`、`vendor/nupur/NOTICE`）。

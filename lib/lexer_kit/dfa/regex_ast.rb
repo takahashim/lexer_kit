@@ -52,6 +52,10 @@ module LexerKit
           when LexerKit::RegexAstProvider
             pattern.to_regex
           else
+            if pattern.is_a?(Regexp) && pattern.options.anybits?(Regexp::EXTENDED | Regexp::MULTILINE)
+              raise LexerKit::ParseError, "regex flags other than /i are not supported: #{pattern.inspect}"
+            end
+
             source = pattern.is_a?(Regexp) ? pattern.source : pattern
             case_insensitive = pattern.is_a?(Regexp) && pattern.casefold?
             ast = RegexParser.new(source).parse

@@ -501,6 +501,17 @@ RSpec.describe LexerKit::DFA do
       expect(test_input.call("SeLeCt")).to eq(:SELECT)
       expect(test_input.call("hello")).to eq(:IDENT)
     end
+
+    it "does not share a DFA between the same source with and without /i" do
+      lexer = LexerKit.build do
+        token :A, /fo+/, push: :upper
+        mode :upper do
+          token :B, /fo+/i, pop: true
+        end
+      end.compile
+
+      expect(lexer.tokenize("fooFOO").map(&:name)).to eq([:A, :B])
+    end
   end
 
   describe "first_byte_set" do
@@ -582,6 +593,32 @@ RSpec.describe LexerKit::DFA do
       end
 
       expect(tokens).to eq([:BLOCK_COMMENT, :IDENT, :STAR, :IDENT, :SLASH, :IDENT])
+    end
+  end
+
+  describe "regex syntax" do
+    def lex(pattern, input)
+      LexerKit.build { token :T, pattern }.compile.tokenize(input).map { |t| [t.name, t.text] }
+    end
+
+    it "reads \\d, \\w and \\s inside a character class as their ranges" do
+      expect(lex(/[\d.]+/, "12.5")).to eq([[:T, "12.5"]])
+      expect(lex(/[\d.]+/, "d")).to eq([[:INVALID, "d"]])
+      expect(lex(/[\w-]+/, "a_b-1")).to eq([[:T, "a_b-1"]])
+      expect(lex(/[\s,]+/, " ,\t")).to eq([[:T, " ,\t"]])
+    end
+
+    it "rejects syntax it would otherwise read as something else" do
+      [/\h/, /\A/, /a\z/, /\Z/, /\B/, /\p{L}/, Regexp.new("(a)\\1"), /^a/, /a$/,
+       /[[:alpha:]]/, Regexp.new("[a[b]]"), /[a&&b]/, Regexp.new("[\\D]"), /a/x, /a/m].each do |pattern|
+        expect { LexerKit.build { token :T, pattern }.compile }
+          .to raise_error(LexerKit::ParseError), "expected #{pattern.inspect} to be rejected"
+      end
+    end
+
+    it "still reads an escaped punctuation character or non-ASCII character as itself" do
+      expect(lex(Regexp.new("\\.\\-\\["), ".-[")).to eq([[:T, ".-["]])
+      expect(lex(Regexp.new("\\あ"), "あ")).to eq([[:T, "あ".b]])
     end
   end
 end

@@ -12,20 +12,25 @@ require_relative "lexer_kit/format"
 require_relative "lexer_kit/trie"
 
 # Try to load Rust extension
+lexer_kit_load_errors = []
 begin
   begin
     # Precompiled gems ship one binary per Ruby minor version
     require "lexer_kit_rust/#{RUBY_VERSION[/\d+\.\d+/]}/lexer_kit_rust"
-  rescue LoadError
+  rescue LoadError => e
+    lexer_kit_load_errors << e.message
     require "lexer_kit_rust/lexer_kit_rust"
   end
   LEXER_KIT_NATIVE = true
 
   # Runner wraps LexStream (defined in Rust) with high-level methods
   require_relative "lexer_kit/runner"
-rescue LoadError
+rescue LoadError => e
+  lexer_kit_load_errors << e.message
   LEXER_KIT_NATIVE = false
 end
+# Why the extension did not load, for NativeExtensionError
+LEXER_KIT_NATIVE_LOAD_ERROR = (lexer_kit_load_errors.join("; ") unless LEXER_KIT_NATIVE)
 
 module LexerKit
   # Reserved token IDs
@@ -97,6 +102,14 @@ module LexerKit
   # @return [Boolean]
   def self.native?
     LEXER_KIT_NATIVE
+  end
+
+  # @raise [NativeExtensionError] with the reason the extension did not load
+  # @api private
+  def self.require_native!
+    return if LEXER_KIT_NATIVE
+
+    raise NativeExtensionError, "Rust extension not loaded: #{LEXER_KIT_NATIVE_LOAD_ERROR}"
   end
 
   # Build a lexer from DSL

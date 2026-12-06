@@ -14,6 +14,13 @@ module LexerKit
       # Include AST types from RegexAST module
       include RegexAST
 
+      # Byte ranges of the class escapes \d, \w and \s (ASCII only)
+      CLASS_ESCAPES = {
+        "d" => [[0x30, 0x39]],
+        "w" => [[0x30, 0x39], [0x41, 0x5A], [0x61, 0x7A], [0x5F, 0x5F]],
+        "s" => [[0x09, 0x0D], [0x20, 0x20]]
+      }.freeze
+
       def initialize(source)
         @source = source.is_a?(Regexp) ? source.source : source
         @pos = 0
@@ -145,9 +152,8 @@ module LexerKit
           advance
           Any.new(meta: meta_for_span(start_pos, @pos, literal_text: "."))
         when "^", "$"
-          # Anchors - not supported in DFA, just skip
-          advance
-          Literal.new(byte: nil, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos]))
+          # A token is matched where the previous one ended: a line anchor has no meaning there
+          error("anchor #{peek} is not supported at position #{@pos}")
         when nil, "|", ")", "*", "+", "?", "{"
           error("unexpected '#{peek}' at position #{@pos}")
         else
@@ -177,7 +183,9 @@ module LexerKit
         while peek && peek != "]"
           start_item = parse_char_class_item
 
-          if range_follows?
+          if start_item[:type] == :ranges
+            start_item[:value].each { |lo, hi| collector.add_range({ type: :byte, value: lo }, { type: :byte, value: hi }) }
+          elsif range_follows?
             advance # skip -
             end_item = parse_char_class_item
             collector.add_range(start_item, end_item)
@@ -198,8 +206,19 @@ module LexerKit
       end
 
       def parse_char_class_item
+        error("POSIX bracket expressions like [[:alpha:]] are not supported") if peek == "[" && @source[@pos + 1] == ":"
+        error("nested character classes are not supported; escape [ as \\[") if peek == "["
+        error("character class intersection (&&) is not supported") if peek == "&" && @source[@pos + 1] == "&"
+
         if peek == "\\"
           advance
+          if CLASS_ESCAPES.key?(peek)
+            ranges = CLASS_ESCAPES[peek]
+            advance
+            return { type: :ranges, value: ranges }
+          end
+          error("\\#{peek} is not supported inside a character class") if %w[D W S].include?(peek)
+
           bytes = parse_escape_char
           if bytes.length == 1
             return { type: :byte, value: bytes[0] }
@@ -285,10 +304,23 @@ module LexerKit
         when nil
           error("unexpected end of pattern after \\")
         else
-          byte = peek.ord
+          unsupported_escape! if peek.match?(/[0-9A-Za-z]/)
+          char = peek
           advance
-          Literal.new(byte: byte, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: byte, bytes: [byte]))
+          bytes = char.bytes
+          meta = meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: char.ord, bytes: bytes)
+          if bytes.size == 1
+            Literal.new(byte: bytes[0], meta: meta)
+          else
+            Concat.new(children: bytes.map { |b| Literal.new(byte: b, meta: nil) }, meta: meta)
+          end
         end
+      end
+
+      # A letter or digit escape that is not listed above: an anchor (\A, \z), a backreference
+      # (\1), \h, \p{...} and so on. Reading it as the plain character would change the pattern.
+      def unsupported_escape!
+        error("unsupported escape \\#{peek} at position #{@pos}")
       end
 
       def consume_hex_digits(count)
@@ -335,9 +367,10 @@ module LexerKit
           [codepoint].pack("U").bytes
         when nil then error("unexpected end of pattern after \\")
         else
-          byte = peek.ord
+          unsupported_escape! if peek.match?(/[0-9A-Za-z]/)
+          char = peek
           advance
-          [byte]
+          char.bytes
         end
       end
 

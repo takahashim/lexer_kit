@@ -143,4 +143,37 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       expect(minus_conflicts).not_to be_empty
     end
   end
+
+  describe "patterns of other kinds" do
+    it "skips a delimited token, which has no pattern" do
+      builder = LexerKit.build do
+        token :OPEN, "{", push: :text
+        mode :text do
+          delimited :TEXT, delimiter: "}" do
+            token :X, "x"
+          end
+        end
+      end
+      expect { builder.check_conflicts }.not_to raise_error
+    end
+
+    it "compares a literal with a utf8_range token as regexes" do
+      builder = LexerKit.build do
+        token :LP, "("
+        token :KANA, LexerKit.utf8_range("あ".."ん")
+        token :A, "あ"
+      end
+      pairs = builder.check_conflicts.map { |c| [c.token1, c.token2] }
+      expect(pairs).to include(%i[KANA A])
+      expect(pairs).not_to include(%i[LP KANA])
+    end
+
+    it "reports a literal only when the regex matches all of it" do
+      builder = LexerKit.build do
+        token :A1, "a1"
+        token :DIGIT, /\d/
+      end
+      expect(builder.check_conflicts).to be_empty
+    end
+  end
 end

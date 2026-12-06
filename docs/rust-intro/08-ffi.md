@@ -228,7 +228,7 @@ fn load_rust_native(ruby: &Ruby, this: Value, binary: Value) -> Result<Value, Er
     #[allow(clippy::redundant_closure)]
     let prog = binary
         .with_bytes(|bytes| lexer_kit_core::decode_program(bytes))
-        .map_err(|e| Error::new(Builtin::ArgumentError, format_args!("{e}")))?;
+        .map_err(|e| Error::new(&INVALID_BINARY, format_args!("{e}")))?;
     let birth = Birth {
         klass: PROGRAM_CLASS.defined(ruby)?,
         data: ProgramBox { prog },
@@ -245,7 +245,8 @@ fn load_rust_native(ruby: &Ruby, this: Value, binary: Value) -> Result<Value, Er
 1. `string_arg(binary)?` で、引数が `String` であることを確かめます。
    違えば `TypeError` が `Err` として返り、`?` でそのまま呼び出し元に戻ります。
 2. `with_bytes` は、Stringのバイト列をクロージャに貸し出します。
-   デコードに失敗したら `ArgumentError` にします。
+   デコードに失敗したら `LexerKit::InvalidBinaryError` にします。
+   `INVALID_BINARY` は、`init` でこのクラスを入れておく `RbConst` です。
 3. `Birth` は、新しいオブジェクトのクラス（`klass`）、ペイロード（`data`）、スロットの中身（`roots`）をまとめたものです。
    `ProgramBox` はRubyの値を生かしておく必要がないので、スロットは空（`[]`）です。
 4. `PROGRAM.wrap` でオブジェクトを作り、`CompiledProgram` のインスタンス変数に入れます。
@@ -412,7 +413,7 @@ pub(crate) fn lex(
         let bytes = nupur::string::read_bytes(input)?;
         nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
     };
-    tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
+    tokens.map_err(|e| Error::new(&VM_ERROR, e))
 }
 ```
 

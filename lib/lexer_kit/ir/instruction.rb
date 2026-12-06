@@ -16,7 +16,10 @@ module LexerKit
 
       # Encode to binary (4 bytes: 1 opcode + 3 arg)
       # @return [String] binary representation
+      # @raise [ArgumentError] if the opcode or argument does not fit (u8, u24)
       def to_binary
+        Limits.check!(@opcode, Limits::U8_MAX, "opcode")
+        Limits.check!(@arg, Limits::U24_MAX, "operand of #{Opcode.name(@opcode)}")
         [
           @opcode,
           (@arg >> 16) & 0xFF,

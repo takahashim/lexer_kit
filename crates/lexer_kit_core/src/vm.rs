@@ -32,6 +32,11 @@ pub enum StepResult {
 /// Execute one token step of the VM
 ///
 /// This function executes instructions until a token is emitted or the VM halts.
+/// `HALT` and running off the end of the instructions end normally; every other halt sets
+/// `vm.error`.
+///
+/// The step budget counts instructions since input was last consumed: a skipped token
+/// moves `mark` and starts a new budget, so a long run of skipped tokens is not cut short.
 pub fn step(vm: &mut VmState) -> StepResult {
     let mut step_count = 0u32;
 
@@ -42,6 +47,8 @@ pub fn step(vm: &mut VmState) -> StepResult {
 
         step_count += 1;
         if step_count > MAX_STEPS_PER_TOKEN {
+            vm.error =
+                Some("step limit exceeded: the program ran too long without consuming input");
             return StepResult::Halt;
         }
 
@@ -50,6 +57,7 @@ pub fn step(vm: &mut VmState) -> StepResult {
             return StepResult::Halt;
         }
 
+        let mark = vm.mark;
         let (result, emit) = opcodes::execute(vm, opcode, arg);
 
         match result {
@@ -59,9 +67,19 @@ pub fn step(vm: &mut VmState) -> StepResult {
                 }
             }
             VmResult::Halt => {
+                if vm.error.is_none() {
+                    vm.error = Some("invalid program: unknown opcode or jump target out of range");
+                }
                 return StepResult::Halt;
             }
-            VmResult::Continue => {}
+            VmResult::Continue => {
+                // Only a mark that moved forward inside the input starts a new budget: a
+                // malformed program can move it past the end (COMMIT_BEST of a stale best
+                // match) without reading input, and must not loop forever.
+                if vm.mark > mark && vm.mark <= vm.bytes.len() {
+                    step_count = 0;
+                }
+            }
         }
     }
 
@@ -156,7 +174,7 @@ impl<'a> Iterator for TokenIterator<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{DfaTable, Instruction, Mode};
+    use crate::types::{DfaTable, Instruction, KeywordEntry, KeywordTable, Mode};
 
     fn create_simple_program() -> CompiledProgram {
         // Create a simple program that matches "a" and emits token 1
@@ -250,6 +268,145 @@ mod tests {
         let prog = create_simple_program();
         let tokens = collect_tokens(&prog, b"b").unwrap();
         assert_eq!(tokens.len(), 0);
+    }
+
+    fn ins(opcode: u8, arg: u32) -> Instruction {
+        Instruction {
+            opcode,
+            arg_hi: (arg >> 16) as u8,
+            arg_mid: (arg >> 8) as u8,
+            arg_lo: arg as u8,
+        }
+    }
+
+    /// `dfa=upper, fail=lower` for the packed opcodes.
+    fn packed(upper: u32, lower: u32) -> u32 {
+        (upper << 14) | lower
+    }
+
+    /// A DFA that matches one `byte`, or with `plus` a run of them.
+    fn dfa_byte(byte: u8, plus: bool) -> DfaTable {
+        let mut dfa = DfaTable::new();
+        dfa.state_count = 3;
+        dfa.class_count = 2;
+        dfa.byte_class = vec![0; 256];
+        dfa.byte_class[byte as usize] = 1;
+        dfa.transitions = vec![0, 0, 0, 2, 0, if plus { 2 } else { 0 }];
+        dfa.accept_tokens = vec![0xFFFF, 0xFFFF, 1];
+        dfa
+    }
+
+    /// Skips each `a` as its own token, emits runs of `b` as token 8, and halts on anything else.
+    /// With `keywords`, a keyword lookup runs before the skip, as the compiler emits it.
+    fn skip_a_emit_b(keywords: bool) -> CompiledProgram {
+        let mut prog = CompiledProgram::new();
+        prog.dfa_tables.push(dfa_byte(b'a', false));
+        prog.dfa_tables.push(dfa_byte(b'b', true));
+        let mut kt = KeywordTable::new(9);
+        kt.entries.push(KeywordEntry {
+            keyword: b"a".to_vec(),
+            token_id: 10,
+        });
+        prog.keyword_tables.push(kt);
+        let lookup = if keywords {
+            ins(opcodes::OP_KEYWORD_LOOKUP, 0)
+        } else {
+            ins(opcodes::OP_JUMP, 4)
+        };
+        prog.instructions = vec![
+            ins(opcodes::OP_JUMP_IF_EOF, 8),                 // 0
+            ins(opcodes::OP_MARK, 0),                        // 1
+            ins(opcodes::OP_DFA_RUN_IF_MATCH, packed(0, 5)), // 2
+            lookup,                                          // 3
+            ins(opcodes::OP_EMIT_SKIP_AND_JUMP, 0),          // 4
+            ins(opcodes::OP_DFA_RUN_IF_MATCH, packed(1, 8)), // 5
+            ins(opcodes::OP_EMIT, 8),                        // 6
+            ins(opcodes::OP_JUMP, 0),                        // 7
+            ins(opcodes::OP_HALT, 0),                        // 8
+        ];
+        prog.modes.push(Mode { start_offset: 0 });
+        prog
+    }
+
+    #[test]
+    fn test_many_skipped_tokens_keep_the_rest_of_the_input() {
+        let prog = skip_a_emit_b(false);
+        let input = "a".repeat(20_000) + "bb";
+        let tokens = collect_tokens(&prog, input.as_bytes()).unwrap();
+        assert_eq!(tokens, vec![(8, 20_000, 2)]);
+    }
+
+    #[test]
+    fn test_skipped_keyword_does_not_rename_the_next_token() {
+        let prog = skip_a_emit_b(true);
+        let tokens = collect_tokens(&prog, b"ab").unwrap();
+        assert_eq!(tokens, vec![(8, 1, 1)]);
+    }
+
+    #[test]
+    fn test_loop_without_progress_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.instructions = vec![ins(opcodes::OP_JUMP, 0)];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"x").is_err());
+    }
+
+    #[test]
+    fn test_zero_length_tokens_forever_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.instructions = vec![ins(opcodes::OP_EMIT, 8), ins(opcodes::OP_JUMP, 0)];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"x").is_err());
+    }
+
+    #[test]
+    fn test_bad_jump_target_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.instructions = vec![ins(opcodes::OP_JUMP, 99)];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"x").is_err());
+    }
+
+    #[test]
+    fn test_unknown_opcode_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.instructions = vec![ins(0xEE, 0)];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"x").is_err());
+    }
+
+    /// A stale best match committed again and again moves `mark` past the input without
+    /// reading it: the step budget must still end the loop.
+    #[test]
+    fn test_commit_past_the_input_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.dfa_tables.push(dfa_byte(b'a', false));
+        prog.instructions = vec![
+            ins(opcodes::OP_MARK, 0),                 // 0
+            ins(opcodes::OP_DFA_RUN, 0),              // 1
+            ins(opcodes::OP_SET_MATCH, packed(0, 3)), // 2
+            ins(opcodes::OP_MARK, 0),                 // 3
+            ins(opcodes::OP_COMMIT_BEST, 3),          // 4
+        ];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"a").is_err());
+    }
+
+    /// A commit of a best match that ends past the input stops instead of moving `pos` there.
+    #[test]
+    fn test_commit_beyond_the_input_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.dfa_tables.push(dfa_byte(b'a', false));
+        prog.instructions = vec![
+            ins(opcodes::OP_MARK, 0),                 // 0
+            ins(opcodes::OP_DFA_RUN, 0),              // 1
+            ins(opcodes::OP_SET_MATCH, packed(0, 4)), // 2
+            ins(opcodes::OP_COMMIT_BEST, 4),          // 3
+            ins(opcodes::OP_EMIT, 8),                 // 4
+            ins(opcodes::OP_JUMP, 3),                 // 5
+        ];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"a").is_err());
     }
 
     #[test]

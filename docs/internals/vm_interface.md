@@ -17,10 +17,10 @@ The LexerKit VM executes compiled lexer programs (bytecode) to tokenize input. T
 The main entry point for lexing input.
 
 ```ruby
-# @param bytes [String] Input bytes (ASCII-8BIT encoding)
+# @param bytes [String] Input (read as bytes)
 # @yield [token_id, start, len] For each token
-# @return [nil]
-program.lowlevel_each(input.b) do |token_id, start, len|
+# @return [nil], or an Enumerator without a block
+program.lowlevel_each(input) do |token_id, start, len|
   # token_id: Integer
   # start: Integer (byte offset in input)
   # len: Integer (byte length of token)
@@ -28,10 +28,10 @@ end
 ```
 
 **Behavior:**
-- Processes input from start to end
-- Yields each token as it's recognized
+- Lexes the whole input first, then yields each token, so the block may lex again
 - Handles mode stack internally
-- Stops when input is exhausted or HALT opcode is reached
+- Raises `LexerKit::VMError` (and yields nothing) if the VM stops on an error
+- Inputs of 64 KiB or more are copied and lexed with the GVL released
 
 ### Runner
 
@@ -62,33 +62,46 @@ Tests and debug tools should rely on the compiled program interfaces instead.
 
 ## Error Handling
 
-### RuntimeError
+### LexerKit::VMError
 
-Raised for VM execution errors:
+Raised when the VM stops on an error. No tokens are returned.
 - Mode stack overflow (exceeds 64 levels)
+- 10,000 instructions without consuming input, or 100 tokens in a row that end at the same position
+- An unknown opcode or a jump target outside the program
 
-### ArgumentError
+### LexerKit::InvalidBinaryError
 
-Raised for invalid arguments during program loading:
-- Invalid program data or truncation while loading native structures
--- Overflow conditions when decoding native data
+Raised when a program binary does not decode, by `CompiledProgram.from_binary` or by the native extension:
+- Bad magic, an unsupported format version, truncation or trailing bytes
+- A table or value that the format does not allow (for example, a mode list out of mode ID order)
+
+`.lkb1` and `.lkt1` loaders report the same problems as `LexerKit::IntegrityError`.
+
+### TypeError
+
+Raised when a native method gets an argument that is not a String (or, for offsets, not an Integer). Nothing is converted with `to_str` or `to_int`.
+
 ### NativeExtensionError
 
-Raised when the Rust extension is not loaded.
+Raised when the Rust extension is not loaded. The message says why it did not load.
+
+### LexerKit::InternalError
+
+Raised for a panic inside the native extension, which is a bug in the extension. It is a child of `Exception`, so `rescue => e` does not catch it.
 
 ## Thread Safety
 
-The VM is designed to be thread-safe for reading. Multiple threads can execute
-the same compiled program on different inputs simultaneously. The program data
-is immutable after loading. Streaming uses thread-local state during stream
-creation; callers should not invoke low-level class constructors directly.
+Multiple threads can lex with the same compiled program at once: the decoded
+program is immutable after loading. Inputs of 64 KiB or more are lexed with the
+GVL released, on a copy of the input, so other Ruby threads run meanwhile.
+`LexStream` has no constructor; make one with `CompiledProgram#stream`.
 
 ## Memory Limits
 
 | Resource | Limit | Notes |
 |----------|-------|-------|
-| Mode stack | 64 levels | RuntimeError on overflow |
-| Steps per token | 10,000 | Prevents infinite loops |
+| Mode stack | 64 levels | `VMError` on overflow |
+| Steps without consuming input | 10,000 | `VMError`; prevents infinite loops |
 | DFA states | 65,535 | uint16_t limit |
 | Token IDs | 65,535 | uint16_t limit |
 | Instruction count | 16,777,215 | 24-bit instruction address limit |

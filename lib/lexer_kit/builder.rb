@@ -22,10 +22,10 @@ module LexerKit
       def token(name, pattern, skip: false, push: nil, pop: false, meta: nil)
         location = caller_locations(1, 1).first
         token_def = TokenDef.new(
-          name: name,
+          name: dsl_name(name, location),
           pattern: pattern,
           skip: skip,
-          push: push,
+          push: push && dsl_name(push, location),
           pop: pop,
           meta: meta,
           location: location
@@ -38,7 +38,7 @@ module LexerKit
       # @param name [Symbol] keyword token name
       # @param value [String] keyword string
       def keyword(name, value)
-        @keywords[value.freeze] = name
+        add_keyword(name, value, caller_locations(1, 1).first)
       end
 
       # Define multiple keywords at once
@@ -50,20 +50,22 @@ module LexerKit
       #   # keyword :ELSE, "else"
       #   # keyword :WHILE, "while"
       def define_keywords(*names)
+        location = caller_locations(1, 1).first
         names.each do |name|
           token_name = name.to_s.upcase.to_sym
           value = name.to_s.downcase
-          keyword(token_name, value)
+          add_keyword(token_name, value, location)
         end
       end
 
       # Define a mode
       # @param name [Symbol] mode name
       # @yield mode definition block
+      # Defining a mode again adds to it.
       def mode(name, &block)
         location = caller_locations(1, 1).first
-        mode_def = ModeDef.new(name, location: location)
-        @mode_defs[name] = mode_def
+        name = dsl_name(name, location)
+        @mode_defs[name] ||= ModeDef.new(name, location: location)
 
         old_mode = @current_mode
         @current_mode = name
@@ -96,6 +98,7 @@ module LexerKit
           raise LexerKit::BuildError.from_location(location, message)
         end
         location = caller_locations(1, 1).first
+        name = dsl_name(name, location)
 
         token_def = add_delimited_token(
           name: name,
@@ -173,10 +176,16 @@ module LexerKit
 
     # Compile to IR
     # @return [IR::CompiledProgram]
+    # @raise [BuildError, CompileError] if the definitions are invalid or do not fit the program binary
     def compile
       Validator.new(self).validate!
       program = Compiler.new(self).compile
-      program.load_native! if LexerKit.native?
+      begin
+        binary = program.to_binary
+      rescue ArgumentError => e
+        raise LexerKit::CompileError, e.message
+      end
+      program.load_rust_native(binary) if LexerKit.native?
       program
     end
 
@@ -201,6 +210,24 @@ module LexerKit
 
     def current_mode_def
       @mode_defs[@current_mode]
+    end
+
+    # A token or mode name as a Symbol: a String is converted, anything else is an error.
+    def dsl_name(name, location)
+      return name if name.is_a?(Symbol)
+      return name.to_sym if name.is_a?(String) && !name.empty?
+
+      raise LexerKit::BuildError.from_location(location, "a name must be a Symbol or String, got #{name.inspect}")
+    end
+
+    # Define a keyword, reporting errors at location (the user's call, not this file).
+    def add_keyword(name, value, location)
+      name = dsl_name(name, location)
+      if name == :INVALID
+        raise LexerKit::BuildError.from_location(location, ":INVALID is reserved for error tokens")
+      end
+
+      @keywords[value.freeze] = name
     end
 
     # Generate unique internal mode name for scan_until etc.

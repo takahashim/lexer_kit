@@ -74,7 +74,7 @@ module LexerKit
         class_count = byte_class_result[:class_count]
         transitions = byte_class_result[:transitions]
 
-        # Minimize DFA using Hopcroft's algorithm
+        # Minimize DFA by partition refinement
         minimizer = DFAMinimizer.new(
           state_count: @state_count,
           transitions: transitions,

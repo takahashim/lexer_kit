@@ -22,6 +22,9 @@ gem "lexer_kit"
 bundle install
 ```
 
+Precompiled gems are published for x86_64 and arm64 Linux and macOS, for Ruby 3.3, 3.4 and 4.0.
+On other platforms the gem builds its native extension from source, which needs Rust 1.95 or later.
+
 ## Quick Start
 
 ```ruby
@@ -104,8 +107,8 @@ token :CJK,      LexerKit.utf8_range(0x4E00..0x9FFF)
 ## Regex Notes
 
 - Most common regex syntax is supported (`[]`, quantifiers, groups, alternation, escapes, `/.../i`)
-- Backtracking-dependent features are not supported (lookaround, backreference, etc.)
-- Anchors and word-boundary assertions are not used in lexer matching
+- Unsupported syntax raises `LexerKit::ParseError`: lookaround, backreferences, anchors (`^`, `$`, `\A`, `\z`), `\B`, POSIX classes, and flags other than `/i`
+- `.` and negated classes match one byte; use `utf8_range` for multibyte characters
 - `*?`, `+?`, `??` are parsed but behave as longest-match (DFA behavior)
 
 ## Stream API and Error Handling
@@ -154,4 +157,5 @@ JSON benchmark (600KB input, project benchmark script):
 
 ## License
 
-MIT License
+MIT License.
+The native extension includes Nupur from [Makiri](https://github.com/takahashim/makiri) in `vendor/nupur`, under the Apache License 2.0 (`vendor/nupur/LICENSE`, `vendor/nupur/NOTICE`).

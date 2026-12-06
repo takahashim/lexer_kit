@@ -91,13 +91,15 @@ rake formal              # 全仕様を検査
 - `crates/lexer_kit_core/src/opcodes.rs` の `op_keyword_lookup`
   (予約語表に一致すれば `entry.token_id`、無ければ `base_token_id`、先勝ち)、
   `op_emit` / `op_emit_and_jump` (`has_pending ? pending : arg`、発行で pending 消費)、
-  `op_emit_skip` (pending を消費しない)
+  `op_emit_skip` / `op_emit_skip_and_jump` / `op_mark` (pending を捨てる)
 - `docs/ir-spec.ja.md` §6.2
 
 検証する不変条件 (`Correctness`):
 - **PendingConsistent**: pending が有効な間、その id はマッチ文字列の参照解決
   (予約語ならその token、非予約語なら base=IDENT) と常に一致する。
 - **EmitCorrect**: pending 経由で発行されたトークンは必ず参照解決の結果である。
+- **NoStalePending**: EMIT は、読み飛ばした token や捨てた試行の pending を使わない。
+  補助変数 `stale` で、pending を残したまま token が終わったことを記録して検査する。
 
 ### `tla/ModeEmit.tla` — 複数モード x EMIT の相互作用
 
@@ -302,6 +304,7 @@ Kani が届く関数はドリフト gap がない (実コードを直接検証)�
   - `Progress`: ゼロ進捗の HALT を外すと `zero_progress_count` が上限を超え無限ループ
     (安全性・停止性の違反) を検出。
   - `KeywordLookup`: 解決を常に base にすると予約語が誤って IDENT 発行され違反を検出。
+    `EMIT_SKIP` と `MARK` が pending を捨てないようにすると `NoStalePending` の違反を検出。
   - `ModeEmit`: EMIT が `mode_sp` を書き換えるとスタック整合性違反を検出。
   - `DfaRun`: `last_accept` 更新を off-by-one (`Len+1`→`Len`) にすると最長一致違反を検出。
   - `ScanUntil`: エスケープ判定を無視すると非エスケープ出現仕様との不一致を検出。

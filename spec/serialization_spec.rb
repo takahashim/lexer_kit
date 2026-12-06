@@ -62,6 +62,20 @@ RSpec.describe "Serialization" do
         expect(restored.constant_pool.get(idx)).to eq(entry)
       end
     end
+
+    it "preserves token and mode names that are not ASCII" do
+      original = LexerKit.build do
+        token :開き, "(", push: :中
+        mode :中 do
+          token :閉じ, ")", pop: true
+        end
+      end.compile
+      restored = LexerKit::IR::CompiledProgram.from_binary(original.to_binary)
+
+      expect(restored.token_id(:開き)).to eq(original.token_id(:開き))
+      expect(restored.mode_id(:中)).to eq(original.mode_id(:中))
+      expect(restored.tokenize("()").map(&:name)).to eq([:開き, :閉じ])
+    end
   end
 
   describe "DFATable binary format" do
@@ -396,6 +410,43 @@ RSpec.describe "Serialization" do
       meta = restored.token_meta_for(restored.token_id(:A))
       expect(meta[:tags]).to eq(["keyword", "control"])
       expect(meta[:nested]).to eq({ foo: "bar" })
+    end
+  end
+
+  describe "a corrupted program binary" do
+    let(:binary) do
+      LexerKit.build do
+        token :NUM, /[0-9]+/
+        token :ARROW, "->"
+        token :WS, /\s+/, skip: true
+        keyword :IF, "if"
+        token :OPEN, "(", push: :inner, meta: { kind: "paren" }
+        mode :inner do
+          token :CLOSE, ")", pop: true
+        end
+      end.compile.to_binary
+    end
+
+    it "fails to decode with InvalidBinaryError and nothing else" do
+      random = Random.new(1234)
+      300.times do
+        bytes = binary.dup
+        3.times { bytes.setbyte(random.rand(bytes.bytesize), random.rand(256)) }
+        bytes = bytes.byteslice(0, random.rand(bytes.bytesize)) if random.rand(4).zero?
+
+        begin
+          LexerKit::IR::Serializer.from_binary(bytes)
+        rescue LexerKit::InvalidBinaryError
+          nil
+        end
+        next unless LexerKit.native?
+
+        begin
+          LexerKit::IR::Serializer.from_binary(binary).load_rust_native(bytes)
+        rescue LexerKit::InvalidBinaryError
+          nil
+        end
+      end
     end
   end
 end

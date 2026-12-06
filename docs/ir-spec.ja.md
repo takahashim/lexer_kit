@@ -158,7 +158,7 @@ CompiledProgramは以下の図のように構成されています。
 | `PUSH_MODE` | `0x30` | mode_id | モードをスタックにプッシュ |
 | `POP_MODE` | `0x31` | - | スタックに要素があればポップし、現在モードの開始位置にジャンプ |
 
-モードスタック: 最大深度は実装依存（推奨: 64）。オーバーフロー時は停止し、アンダーフローは no-op（モード不変）。
+モードスタック: 最大深度は実装依存（推奨: 64）。オーバーフローは実行時エラーとし、アンダーフローは no-op（モード不変）。
 
 #### トークン操作 (Emit / Match 処理)
 
@@ -256,8 +256,8 @@ function dfa_run(table, input, pos):
 
 ```
 JumpTable {
-    entries:        Map<u8, u32>   # バイト → 命令オフセット
-    default_offset: u32            # マッチしないバイトのオフセット
+    entries:        Map<u8, u24>   # バイト → 命令オフセット
+    default_offset: u24            # マッチしないバイトのオフセット
 }
 ```
 
@@ -322,12 +322,17 @@ Edge {
 
 各ノードは `[edge_start, edge_count)` の範囲で子エッジを参照します。エッジは、ノードごとにバイト値の昇順で並べます。
 
-### 4.8 ネイティブ拡張への読み込み
+### 4.7 ネイティブ拡張への読み込み
 
 ネイティブ拡張は、§5.1 の CompiledProgram バイナリ（`CompiledProgram#to_binary`）をそのまま受け取り、`lexer_kit_core` の `decode_program` で読み込みます。
 読み込みでは、フォーマットバージョンが4であること、各セクションの長さが範囲に収まり、セクションとバイナリ全体がちょうど読み切られること、`modes` が `mode_names` と同じ順であること（7.1節）を確かめます。
+VM が誤って読むおそれのある本体も、次のとおり拒否します。
+- モード0が `default` でない。同じモード名が2度現れる。
+- 命令の外から始まるモードがある。`PUSH_MODE` の引数がどのモードも指さない。
+- DFA のバイトのクラスが `class_count` 未満でない。遷移先が `state_count` 未満でない。
+
 定数プールは位置のとおりに保ちます（同じ内容の定数をまとめません）。
-命令の引数（ジャンプ先、表の番号）は、VM が実行時に確かめます。
+そのほかの命令の引数（ジャンプ先、表の番号）は、VM が実行時に確かめ、誤りがあればエラーで停止します（6.2節）。
 
 VM は、読み込んだ表を次のインメモリ表現で持ちます。
 
@@ -432,10 +437,10 @@ DFATable バイナリフォーマット:
 ```
 JumpTable バイナリフォーマット:
 +----------------------------------------------+
-| default_offset: u32                          |
+| default_offset: u24                          |
 +----------------------------------------------+
 | entry_count: u16                             |
-| 各要素: byte: u8, offset: u32                |
+| 各要素: byte: u8, offset: u24                |
 +----------------------------------------------+
 ```
 
@@ -500,7 +505,11 @@ VMState {
 
 以下の疑似コードは説明用であり、実行可能ではありません。Rust実装が唯一の正とします。
 
-ゼロ進捗検出: `EMIT` / `EMIT_SKIP` / `EMIT_AND_JUMP` / `EMIT_SKIP_AND_JUMP` は、`pos` が進まない操作が `MAX_ZERO_PROGRESS_TOKENS` 連続した場合に停止します。
+ゼロ進捗検出: `EMIT` / `EMIT_SKIP` / `EMIT_AND_JUMP` / `EMIT_SKIP_AND_JUMP` は、`pos` が進まない操作が `MAX_ZERO_PROGRESS_TOKENS`（100）回連続した場合に、エラーとして停止します。
+
+命令数の上限: 入力を消費しないまま `MAX_STEPS_PER_TOKEN`（10,000）命令を実行すると、エラーとして停止します。この数は、トークンを発行したとき、または入力を読み飛ばしたときに数え直します。
+
+正常な終了は `HALT`（または最後の命令を越えること）だけです。それ以外の停止はすべて実行時エラーで、それまでに集めたトークンは捨てます。命令数とゼロ進捗の上限、モードスタックのオーバーフロー、未知のオペコード、プログラムの外を指すジャンプ先がこれに当たります。Ruby からは `LexerKit::VMError` が発生します。
 
 ```
 function execute(program, input):
@@ -740,7 +749,7 @@ function execute(program, input):
 - `PUSH_MODE`: 現在のモードIDをモードスタックに保存し、指定モードの開始オフセットにジャンプ
 - `POP_MODE`: モードスタックに要素があればモードIDを復元し、そのモードの開始オフセットにジャンプ
   （スタックが空の場合はモードを変更せず継続）
-  （モードスタック深さは64に制限され、オーバーフロー時は停止）
+  （モードスタック深さは64に制限され、オーバーフローは実行時エラー）
 
 例: 文字列解析
 ```
@@ -889,6 +898,55 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 `.lkb1` は `magic` / `header_version` / `format_version` と payload の `sha256` を検証してから payload をパースする。
 生バイナリは `magic` と `format_version` を検証してから直接パースする。
 
+### 7.5 CLI での使い方
+
+```bash
+# DSL を .lkt1（JSON コンテナ）にコンパイルする
+lexer_kit compile json_lexer.rb
+# => json_lexer.lkt1
+
+# DSL を .lkb1（バイナリコンテナ）にコンパイルする
+lexer_kit compile json_lexer.rb -o json_lexer.lkb1
+
+# 出力先を指定してコンパイルする
+lexer_kit compile json_lexer.rb -o output.lkt1
+```
+
+### 7.6 読み込み
+
+```ruby
+# カレントディレクトリから読み込む
+program = LexerKit.load_lexer("json_lexer.lkt1")
+program = LexerKit.load_lexer("json_lexer.lkb1")
+
+# 基準を明示したパスで読み込む
+program = LexerKit.load_lexer(File.expand_path("lexers/json_lexer.lkt1", __dir__))
+program = LexerKit.load_lexer(File.expand_path("lexers/json_lexer.lkb1", __dir__))
+
+# 低レベルのバイナリ API
+binary = compiled_program.to_binary
+program = LexerKit::IR::CompiledProgram.from_binary(binary)
+```
+
+### 7.7 パスの解決
+
+`LexerKit.load_lexer` は引数 `path` を1つだけ受け取る。
+相対パスは、カレントディレクトリ（`Dir.pwd`）から解決する。
+ライブラリのコードでは、`File.expand_path(..., __dir__)` で絶対パスを作る。
+
+```ruby
+# lib/my_gem/parser.rb の中で
+
+# lib/my_gem/json.lkt1 を読み込む
+LexerKit.load_lexer(File.expand_path("json.lkt1", __dir__))
+
+# lib/my_gem/lexers/json.lkb1 を読み込む
+LexerKit.load_lexer(File.expand_path("lexers/json.lkb1", __dir__))
+
+# data/lexers/json.lkt1 を読み込む（lib/my_gem/ から見たパス）
+LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
+```
+
 ---
 
 ## 付録A: オペコード一覧
@@ -955,8 +1013,9 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 
 | バージョン | 日付 | 変更内容 |
 |-----------|------|---------|
-| 1.4 | 2026-12 | フォーマットバージョン4（定数長を u32 に）、`modes` と `mode_names` の順序の条件、分割引数の上限を追加 |
-| 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
-| 1.2 | 2026-01 | バイトコード最適化と統合オペコードを反映 |
-| 1.1 | 2026-01 | `DFA_RUN_IF_MATCH`オペコード（失敗時ジャンプ先埋め込み）を追加 |
 | 1.0 | 2026-01 | 初版 |
+| 1.1 | 2026-01 | `DFA_RUN_IF_MATCH`オペコード（失敗時ジャンプ先埋め込み）を追加 |
+| 1.2 | 2026-01 | バイトコード最適化と統合オペコードを反映 |
+| 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
+| 1.4 | 2026-12 | フォーマットバージョン4（定数長を u32 に）、`modes` と `mode_names` の順序の条件、分割引数の上限を追加 |
+| 1.5 | 2026-12 | 実行時エラーによる停止（6.2節）、読み込み時の検査（4.7節）を追加。ジャンプテーブルの幅を u24 に訂正 |

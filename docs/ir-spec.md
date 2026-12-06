@@ -151,7 +151,7 @@ The 10+14 fields put these limits on a lexer definition:
 | `PUSH_MODE` | `0x30` | mode_id | Push mode onto mode stack |
 | `POP_MODE` | `0x31` | - | Pop mode from stack if available, jump to current mode start |
 
-`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Overflow halts execution; underflow is a no-op (mode remains unchanged).
+`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Overflow is a runtime error; underflow is a no-op (mode remains unchanged).
 
 #### Token Operations (Emit / Match Resolution)
 
@@ -190,7 +190,7 @@ The 10+14 fields put these limits on a lexer definition:
 
 `EMIT_SKIP_AND_JUMP`: Combined skip-and-jump instruction. Sets `mark = pos` and jumps to target.
 
-Emit/skip operations may halt after too many consecutive zero-length operations (see Execution Model).
+Emit/skip operations fail after too many consecutive zero-length operations (see Execution Model).
 
 ### 3.3 Bytecode Optimizations and Compatibility
 
@@ -251,8 +251,8 @@ Jump tables map bytes to instruction offsets for first-byte dispatch.
 
 ```
 JumpTable {
-    entries:        Map<u8, u32>   # Byte → instruction offset
-    default_offset: u32            # Offset for unmatched bytes
+    entries:        Map<u8, u24>   # Byte → instruction offset
+    default_offset: u24            # Offset for unmatched bytes
 }
 ```
 
@@ -317,12 +317,17 @@ Edge {
 
 Nodes reference their outgoing edges by `[edge_start, edge_count)`. Edges are stored in byte-sorted order for each node.
 
-### 4.8 Loading into the Native Extension
+### 4.7 Loading into the Native Extension
 
 The native extension takes the CompiledProgram binary of §5.1 (`CompiledProgram#to_binary`) as is and reads it with `decode_program` of `lexer_kit_core`.
 Reading checks that the format version is 4, that every section length stays in range, that each section and the whole binary are consumed exactly, and that `modes` is in the order of `mode_names` (Section 7.1).
+It also rejects a program the VM would misread instead of failing:
+- mode 0 is not `default`, or a mode name appears twice;
+- a mode starts outside the instructions, or a `PUSH_MODE` operand names no mode;
+- a DFA byte class is not below `class_count`, or a transition is not below `state_count`.
+
 The constant pool keeps its entries by position (equal constants are not merged).
-Instruction operands (jump targets, table ids) are checked by the VM when it runs them.
+Other instruction operands (jump targets, table ids) are checked by the VM when it runs them; a bad one stops it with an error (Section 6.2).
 
 The VM holds the tables in these in-memory forms.
 
@@ -427,10 +432,10 @@ DFATable Binary Format:
 ```
 JumpTable Binary Format:
 +----------------------------------------------+
-| default_offset: u32                          |
+| default_offset: u24                          |
 +----------------------------------------------+
 | entry_count: u16                             |
-| for each: byte: u8, offset: u32              |
+| for each: byte: u8, offset: u24              |
 +----------------------------------------------+
 ```
 
@@ -493,9 +498,13 @@ VMState {
 
 ### 6.2 Execution Loop
 
-The following pseudo-code is illustrative only. It is not executable and may omit edge-case details. The C implementation is the source of truth.
+The following pseudo-code is illustrative only. It is not executable and may omit edge-case details. The Rust implementation (`crates/lexer_kit_core`) is the source of truth.
 
-Zero-progress detection: `EMIT`, `EMIT_SKIP`, `EMIT_AND_JUMP`, and `EMIT_SKIP_AND_JUMP` halt execution after `MAX_ZERO_PROGRESS_TOKENS` consecutive operations that do not advance `pos`.
+Zero-progress detection: `EMIT`, `EMIT_SKIP`, `EMIT_AND_JUMP`, and `EMIT_SKIP_AND_JUMP` stop execution with an error after `MAX_ZERO_PROGRESS_TOKENS` (100) consecutive operations that do not advance `pos`.
+
+Step limit: execution stops with an error after `MAX_STEPS_PER_TOKEN` (10,000) instructions without consuming input. The count restarts whenever a token is emitted or skipped past input.
+
+Only `HALT` (or running past the last instruction) ends execution normally. Every other stop is a runtime error, and the tokens collected so far are discarded: the step and zero-progress limits, mode stack overflow, an unknown opcode, and a jump target outside the program. From Ruby, a runtime error raises `LexerKit::VMError`.
 
 ```
 function execute(program, input):
@@ -734,7 +743,7 @@ Modes enable context-sensitive lexing. Each mode has its own instruction sequenc
 - PUSH_MODE: Pushes current mode ID to mode stack, jumps to mode's start offset
 - POP_MODE: Pops mode ID from stack if available, jumps to that mode's start offset
   (if stack is empty, mode is unchanged and execution continues)
-  (mode stack depth is limited to 64; overflow halts execution)
+  (mode stack depth is limited to 64; overflow is a runtime error)
 
 Example: String parsing
 ```
@@ -1011,3 +1020,4 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | 1.2 | 2026-01 | Documented bytecode optimizations and new combined opcodes |
 | 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |
 | 1.4 | 2026-12 | Format version 4 (u32 constant lengths), the order of `modes` and `mode_names`, limits of split arguments |
+| 1.5 | 2026-12 | Runtime errors that stop the VM (Section 6.2), checks made when loading (Section 4.7); jump table offsets corrected to u24 |

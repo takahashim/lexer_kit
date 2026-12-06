@@ -44,7 +44,7 @@ fn read_u16(bytes: &[u8]) -> u16 {
 ///
 /// Returns None if no match, Some(TrieMatch) on match.
 pub fn run(trie: &[u8], input: &[u8]) -> Option<TrieMatch> {
-    // Minimum trie size: header (8) + at least one node (12)
+    // The header is 8 bytes; each node read below is bounds-checked
     if trie.len() < 8 {
         return None;
     }

@@ -40,6 +40,8 @@ module LexerKit
       def check_pair(token1, token2)
         # Skip if both have the same name (same token defined multiple times is ok)
         return if token1.name == token2.name
+        # A delimited token has no pattern: it scans its whole mode
+        return if token1.delimited? || token2.delimited?
 
         pattern1 = token1.pattern
         pattern2 = token2.pattern
@@ -51,8 +53,13 @@ module LexerKit
         elsif pattern1.is_a?(Regexp) && pattern2.is_a?(String)
           check_literal_regex_pair(token2, token1)
         else
-          check_regex_pair(token1, token2)
+          # A literal against another kind of pattern (e.g. utf8_range): compare as regexes
+          check_regex_pair(token1, token2, as_regex(pattern1), as_regex(pattern2))
         end
+      end
+
+      def as_regex(pattern)
+        pattern.is_a?(String) ? Regexp.new(Regexp.escape(pattern)) : pattern
       end
 
       def check_literal_pair(token1, token2)
@@ -89,8 +96,8 @@ module LexerKit
         literal = literal_token.pattern
         regex = regex_token.pattern
 
-        # Check if the literal matches the regex
-        return unless regex.match?(literal)
+        # Check if the regex matches the whole literal
+        return unless Regexp.new("\\A(?:#{regex.source})\\z", regex.options).match?(literal)
 
         @conflicts << Conflict.new(
           type: :literal_matches_regex,
@@ -101,13 +108,10 @@ module LexerKit
         )
       end
 
-      def check_regex_pair(token1, token2)
+      def check_regex_pair(token1, token2, pattern1 = token1.pattern, pattern2 = token2.pattern)
         # For regex pairs, we need to check if they can match the same string
         # We do this by building a combined DFA and checking for states
         # that accept both patterns
-
-        pattern1 = token1.pattern
-        pattern2 = token2.pattern
 
         # Check first byte overlap
         regex1 = DFA::RegexAST::Regex.parse(pattern1)
@@ -163,9 +167,9 @@ module LexerKit
         dfa1 = DFA.compile_regex(regex1, 1)
         dfa2 = DFA.compile_regex(regex2, 2)
 
-        # BFS to find accepting strings
-        # State: [dfa1_state, dfa2_state, accumulated_string]
-        queue = [[1, 1, ""]]
+        # BFS over bytes to find accepting strings
+        # State: [dfa1_state, dfa2_state, accumulated bytes]
+        queue = [[1, 1, "".b]]
         visited = Set.new
         max_depth = 10
 
@@ -179,26 +183,20 @@ module LexerKit
 
           # Check if both DFAs accept at this point
           if dfa1.accept(dfa1_state) && dfa2.accept(dfa2_state) && !str.empty?
-            examples << str
+            text = str.dup.force_encoding(Encoding::UTF_8)
+            examples << (text.valid_encoding? ? text : str)
             next
           end
 
           # Explore transitions
-          (0..127).each do |byte|
+          (0..255).each do |byte|
             next_state1 = dfa1.transition(dfa1_state, byte)
             next_state2 = dfa2.transition(dfa2_state, byte)
 
             # Both must have valid transitions
             next if next_state1.zero? || next_state2.zero?
 
-            char = begin
-              byte.chr
-            rescue StandardError
-              next
-            end
-            next unless char.valid_encoding?
-
-            queue << [next_state1, next_state2, str + char]
+            queue << [next_state1, next_state2, str + byte.chr]
           end
         end
 

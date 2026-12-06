@@ -10,7 +10,16 @@
 - Inputs of 64 KiB or more are lexed with the GVL released, so other Ruby threads run meanwhile. The input is copied first; the caller's String is not locked.
 - `lowlevel_each` collects every token before it runs the block, so the block may lex again or reload the program. `tokenize` takes the tokens as one flat Array from the extension.
 - The native methods take only a String: an object that merely responds to `to_str` raises `TypeError`.
+- A program binary that does not decode raises `LexerKit::InvalidBinaryError`, from `CompiledProgram.from_binary` and from the native extension alike. Before, the error was `ArgumentError`, and a corrupted binary could also raise `NoMethodError` or `JSON::ParserError`.
 - `LexerKit::LexStream.create` is removed. Make a stream with `CompiledProgram#stream`.
+- `lowlevel_each` without a block returns an Enumerator (it raised `LocalJumpError` when there were tokens).
+- `stream` keeps a copy of an unfrozen input, so changing the caller's String afterwards no longer changes the stream's tokens and text.
+- `NativeExtensionError` says why the extension did not load.
+- Defining a mode again, `mode :default` included, adds to it instead of dropping the tokens defined before. Token, mode and keyword names given as Strings become Symbols.
+- `compile` checks more of the definition and raises `LexerKit::BuildError` for: a pattern that is neither a String nor a Regexp, an empty literal, a mode with no tokens, other tokens beside a `delimited` token in its mode, `:INVALID` as a keyword and a version outside 0 to 4,294,967,295. Each of these used to compile into a lexer that silently ignored tokens or failed later.
+- `compile` raises `LexerKit::CompileError` for a definition that does not fit the program binary, with or without the native extension. `IR::Instruction#to_binary` raises `ArgumentError` for an opcode or operand that does not fit, instead of truncating it.
+- Regular expressions with syntax the DFA does not support raise `LexerKit::ParseError` instead of compiling into a different pattern: unknown letter or digit escapes (`\h`, `\A`, `\z`, `\1`, `\p{...}`), `^` and `$` (which made the token never match), POSIX bracket expressions, nested classes and `&&`, `\D` `\W` `\S` inside a class, and the `/x` and `/m` flags.
+- The gem's license metadata lists Apache-2.0 alongside MIT: the native extension includes Nupur (`vendor/nupur`), which is under the Apache License 2.0.
 
 ### Added
 
@@ -18,10 +27,27 @@
 
 ### Fixed
 
+- A long run of skipped tokens (for example, a thousand comment lines) made lexing stop silently and drop the rest of the input. The VM's step budget now restarts whenever input is consumed.
+- A keyword lookup made for a skipped token gave its keyword ID to the next emitted token.
+- The VM no longer returns the tokens so far when it stops abnormally. Mode stack overflow, the step and zero-progress limits, an unknown opcode and a jump outside the program raise `LexerKit::VMError` (mode stack overflow raised `RuntimeError` before).
+- The native extension rejects program binaries that the VM would misread instead of failing: mode 0 other than `default`, a mode name listed twice, a mode starting outside the instructions, a `PUSH_MODE` of a mode that does not exist, and DFA byte classes or transitions out of range.
+- A malformed program could commit a match that ends past the input, after which the VM panicked or emitted tokens without end. It now stops with `LexerKit::VMError`.
+- Two regular expressions with the same source but different options (for example `/fo+/` and `/fo+/i`) shared one DFA.
+- `\d`, `\w` and `\s` inside a character class matched the letters `d`, `w` and `s`; `[\d.]+` did not match digits. An escaped non-ASCII character (`\あ`) became one wrong byte.
+- `check_conflicts` (and `lexer_kit compile --dry-run` / `--verbose`) failed on a mode with a `delimited` token, or on a literal beside a `utf8_range` token. It no longer reports a literal that a regex matches only in part, and finds overlaps with multibyte characters.
+- Making a token froze the caller's input String.
+- Token and mode names that are not ASCII did not survive saving and loading: they came back as different Symbols.
+- A program from `CompiledProgram.from_binary` raised `FrozenError` on its first lex once frozen. It is now loaded when decoded, and `freeze` loads a program first.
+- `lexer_kit compile` overwrote an input file whose name does not end in `.rb`; it now appends `.lkt1` and refuses to write over its input. `lexer_kit info` printed list positions instead of token IDs. `lexer_kit lex -f json` failed on a token that ends inside a multibyte character; `lex` now reads its input as bytes.
 - Lexers with a constant longer than 65,535 bytes (for example, the trie of a few hundred literals sharing a first byte) were corrupted when saved: the length was truncated to 16 bits.
 - Pushing a mode that is referenced before an earlier-defined mode entered the wrong mode. Mode IDs now follow definition order. A saved program whose mode list is out of mode ID order fails to load instead of entering the wrong mode; recompile such artifacts.
 - Definitions over the limits of the instruction encoding emitted wrong tokens instead of failing: more than 1,016 tokens besides keywords, more than 1,024 distinct regular expressions or tokens in one mode, or jump targets beyond instruction 16,383. They now raise `LexerKit::CompileError`. Values that do not fit a field of the program binary raise `ArgumentError` when encoding.
 - The source gem now contains the workspace's `Cargo.toml` and `Cargo.lock`, so it builds with the release profile and the locked dependency versions.
+
+## v0.6.1
+
+### Fixed
+
 - Publish precompiled gems with versionless platforms (e.g. `arm64-darwin` instead of `arm64-darwin-23`) via rb-sys-dock cross-compilation, so binary gems install on any macOS / Linux version. Targets: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, `arm64-darwin` for Ruby 3.3 / 3.4 / 4.0.
 - Declare `rb_sys` as a dependency so the source gem builds without a preinstalled `rb_sys`.
 - Load Ruby-version-specific precompiled binaries (`lexer_kit_rust/<ruby minor>/`), falling back to the locally compiled extension.
