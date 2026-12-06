@@ -1,0 +1,127 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+
+# The boundary of the native extension (ext/lexer_kit_rust, on Nupur).
+RSpec.describe "Native extension boundary" do
+  before { skip "Native extension not available" unless LexerKit.native? }
+
+  let(:program) do
+    LexerKit.build do
+      token :WORD, /[a-z]+/
+      token :NUM, /[0-9]+/
+      token :SPACE, " ", skip: true
+    end.compile
+  end
+
+  # 64 KiB and more is lexed with the GVL released (GVL_RELEASE_MIN_BYTES).
+  describe "an input long enough to release the GVL" do
+    let(:input) { "abc 123 " * 20_000 } # 160,000 bytes, 40,000 tokens
+
+    it "gives the same tokens through lowlevel_each and a stream" do
+      expected = Array.new(20_000) { |i| [[:WORD, i * 8, 3], [:NUM, (i * 8) + 4, 3]] }.flatten(1)
+
+      each = []
+      program.lowlevel_each(input) { |id, start, len| each << [program.token_name(id), start, len] }
+      expect(each).to eq(expected)
+
+      stream = program.stream(input)
+      streamed = []
+      until stream.eof?
+        streamed << [stream.token_name, stream.start, stream.len]
+        stream.advance
+      end
+      expect(streamed).to eq(expected)
+    end
+
+    it "lets other threads lex at the same time" do
+      results = Array.new(4) { Thread.new { program.tokenize(input).size } }.map(&:value)
+      expect(results).to all(eq(40_000))
+    end
+
+    it "does not lock the caller's String" do
+      text = +input
+      count = 0
+      program.lowlevel_each(text) { count += 1 }
+      expect(count).to eq(40_000)
+      expect { text << "x" }.not_to raise_error
+    end
+  end
+
+  describe "lowlevel_each's block, run by the extension" do
+    it "receives three arguments, so a lambda works" do
+      seen = []
+      program.lowlevel_each("ab 12", &->(id, start, len) { seen << [program.token_name(id), start, len] })
+      expect(seen).to eq([[:WORD, 0, 2], [:NUM, 3, 2]])
+    end
+
+    it "passes break, throw and exceptions out as they left" do
+      expect(program.lowlevel_each("ab 12 cd") { |_, start, _| break start if start == 3 }).to eq(3)
+      expect(catch(:out) { program.lowlevel_each("ab 12") { throw :out, :thrown } }).to eq(:thrown)
+      expect { program.lowlevel_each("ab") { raise IOError, "from the block" } }.to raise_error(IOError, "from the block")
+    end
+
+    it "may lex again and reload the program inside the block" do
+      inner = []
+      program.lowlevel_each("ab 12") do |_, start, _|
+        program.load_rust_native(program.to_binary)
+        program.lowlevel_each("cd") { |id, *| inner << [start, program.token_name(id)] }
+      end
+      expect(inner).to eq([[0, :WORD], [3, :WORD]])
+    end
+
+    it "raises LocalJumpError without a block" do
+      expect { program.lowlevel_each("ab") }.to raise_error(LocalJumpError)
+    end
+  end
+
+  describe LexerKit::LexStream do
+    let(:stream) { program.stream("ab 12 cd").stream }
+
+    it "is made only by CompiledProgram#stream" do
+      expect { described_class.new }.to raise_error(TypeError, /allocator undefined/)
+      expect(described_class).not_to respond_to(:create)
+    end
+
+    it "keeps the input it was made from" do
+      input = +"ab 12"
+      expect(program.stream(input).stream.input).to equal(input)
+    end
+
+    it "peeks one token ahead by default" do
+      expect(stream.peek_token_id).to eq(stream.peek_token_id(1))
+      expect(program.token_name(stream.peek_token_id)).to eq(:NUM)
+      expect([stream.peek_start, stream.peek_len]).to eq([3, 2])
+    end
+
+    it "answers nil past the end" do
+      expect(stream.peek_token_id(3)).to be_nil
+      3.times { stream.advance }
+      expect([stream.eof?, stream.token_id, stream.start, stream.len]).to eq([true, nil, nil, nil])
+    end
+
+    it "rejects a negative lookahead and a wrong number of arguments" do
+      expect { stream.peek_token_id(-1) }.to raise_error(ArgumentError, /non-negative/)
+      expect { stream.peek_start(1, 2) }.to raise_error(ArgumentError)
+      expect { stream.peek_len("1") }.to raise_error(TypeError)
+    end
+  end
+
+  describe "the program handle" do
+    it "is loaded on first use" do
+      fresh = LexerKit::IR::CompiledProgram.from_binary(program.to_binary)
+      expect(fresh.rust_native_loaded?).to be(false)
+      fresh.tokenize("ab")
+      expect(fresh.rust_native_loaded?).to be(true)
+    end
+
+    it "takes only a String" do
+      expect { program.create_rust_stream(:abc) }.to raise_error(TypeError)
+      expect { program.lex_rust_native(nil) }.to raise_error(TypeError)
+    end
+  end
+
+  it "defines InternalError outside StandardError, for a panic in the extension" do
+    expect(LexerKit::InternalError.superclass).to eq(Exception)
+  end
+end

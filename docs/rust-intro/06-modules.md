@@ -252,38 +252,68 @@ mod customer {
 ## 6.3 LexerKitのモジュール構成
 
 ```
-ext/lexer_kit_rust/src/
-├── lib.rs           # エントリポイント
-├── deserializer.rs  # Ruby→Rust変換
-├── dfa.rs           # DFA実行
-├── fast_stream.rs   # LexStream実装
-├── opcodes.rs       # オペコード実装
-├── trie.rs          # Trie辞書検索
+crates/lexer_kit_core/src/   # Rubyに依存しない中核
+├── lib.rs           # モジュールの公開
 ├── types.rs         # データ構造定義
-└── vm.rs            # VM実行エンジン
+├── vm.rs            # VM実行エンジン
+├── opcodes.rs       # オペコード実装
+├── dfa.rs           # DFA実行エンジン
+├── trie.rs          # Trie辞書検索
+├── format.rs        # プログラムのバイナリの読み込み
+├── token_buffer.rs  # トークン列のバッファ
+└── safety_test.rs   # Miriで流す安全性のテスト
+
+ext/lexer_kit_rust/src/      # Ruby拡張（lexer_kit_coreを呼ぶ層）
+├── lib.rs           # エントリポイント
+└── fast_stream.rs   # LexStream実装
 ```
 
 ### lib.rs
 
+中核の `crates/lexer_kit_core/src/lib.rs` は、モジュールを宣言して公開します。
+
 ```rust
-// モジュール宣言
-mod deserializer;
-mod dfa;
-mod fast_stream;
-mod opcodes;
-mod trie;
-mod types;
-mod vm;
+pub mod dfa;
+pub mod format;
+pub mod opcodes;
+pub mod token_buffer;
+pub mod trie;
+pub mod types;
+pub mod vm;
 
-// 外部クレートからのインポート
-use magnus::{function, method, prelude::*, Error, Ruby};
-use std::cell::RefCell;
+#[cfg(test)]
+mod safety_test;
 
-// 内部モジュールからのインポート
-use types::CompiledProgram;
+pub use format::{decode_program, DecodeError};
+pub use token_buffer::TokenBuffer;
 ```
 
+拡張の `ext/lexer_kit_rust/src/lib.rs` は、別のcrateになった中核を `use` で取り込みます。
+
+```rust
+mod fast_stream;
+
+// 別のcrate（lexer_kit_core）からのインポート
+use lexer_kit_core::types::CompiledProgram;
+use lexer_kit_core::vm;
+// Rubyバインディング層（vendor/nupur）からのインポート
+use nupur::args::string_arg;
+use nupur::method;
+use nupur::rb::object::{ivar_get, ivar_set};
+use nupur::rb::{
+    prelude::*, Builtin, DataClass, Error, HiddenId, IntoValue, RArray, RString, RbConst, Ruby,
+    Value,
+};
+use nupur::typed::{Birth, Payload, Typed, TypedType};
+use std::sync::OnceLock;
+```
+
+`nupur` は、Rubyとやりとりするための層を `vendor/nupur` に置いたcrateです（第8章参照）。
+
 ### テスト時の公開制御
+
+中核を別のcrateに分ける前の拡張は、テストのときだけモジュールを公開していました。
+今の中核はモジュールを常に `pub` にしているので、この書き方は使っていません。
 
 ```rust
 // 通常は非公開
@@ -353,10 +383,10 @@ impl Breakfast {
 よく使う型を一括インポートするパターン:
 
 ```rust
-// magnus クレートの prelude
-use magnus::prelude::*;
+// nupur クレートの prelude（ext/lexer_kit_rust/src/lib.rs でも使っている）
+use nupur::rb::prelude::*;
 
-// これにより TryConvert, IntoValue などが使える
+// これにより Module, Object, ReprValue, TryConvert のトレイトのメソッドが使える
 ```
 
 自分で定義する場合:

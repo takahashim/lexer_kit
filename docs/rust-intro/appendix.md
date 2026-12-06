@@ -577,47 +577,45 @@ fn call_dangerous() {
 
 ## FFI (Foreign Function Interface) と Ruby拡張 (第8章参照)
 
-RustはC ABI互換のライブラリ (`cdylib`) を生成できるため、他の言語からRustのコードを呼び出すための強力なツールとなります。特にRubyとの連携では、`rb-sys` と `magnus` という二つのクレートが使われます。
+RustはC ABI互換のライブラリ (`cdylib`) を生成できるため、他の言語からRustのコードを呼び出すための強力なツールとなります。
+Rubyとの連携では、RubyのC APIを写した低レベルなバインディングの `rb-sys` の上に、安全なAPIを提供する層を重ねて使うのが一般的です。
+その層としてよく使われるのは `magnus` クレートです。
+LexerKitは、Makiriというプロジェクトから `vendor/nupur` に写した **Nupur** を使っています。
 
-### `magnus`: 安全な高レベルラッパー
+### `rb-sys`: 低レベルなC APIバインディング
 
-`magnus` はRubyのC APIをRustの型システムと連携させ、安全でRustらしいコードでRuby拡張を書くためのクレートです。GCとの連携も自動的に管理してくれます。
+`rb-sys` はRubyのC APIの関数宣言をそのままRustに写したクレートです。
+呼び出しはどれも `unsafe` で、`VALUE` の型の区別、GCに値を見せること、raise（`longjmp`）がRustのフレームを飛び越えることなどは、呼び出す側がすべて面倒を見なければなりません。
+LexerKitの拡張ライブラリは `rb-sys` を直接は使わず、Nupurの中の `nupur_sys` だけが `rb-sys` に依存しています。
+
+### Nupur: LexerKitが使うバインディング層
+
+Nupurでは、Rubyのメソッドは「GVLを持っている証拠のトークン `&Ruby` を受け取り、`Result` を返すRustの関数」として書きます。
+`method!` マクロがその関数をRubyから呼べる形（トランポリン）に包み、`Err` をRubyの例外に、panicを拡張ライブラリの内部エラーに変えます。
 
 ```rust
-use magnus::{function, method, prelude::*, Error, Ruby};
-
-#[magnus::wrap(class = "MyRubyClass")] // RubyのMyRubyClassとしてRustのstructを公開
-struct MyRustStruct { value: i32 }
-
-impl MyRustStruct {
-    fn new(value: i32) -> Self { Self { value } }
-    fn get_value(&self) -> i32 { self.value }
+// ext/lexer_kit_rust/src/fast_stream.rs より（抜粋）
+/// `#eof?`
+fn eof(_: &Ruby, this: Value) -> Result<bool, Error> {
+    Ok(stream(this)?.data().buffer.borrow().eof())
 }
 
-#[magnus::init] // Ruby gemのロード時に呼び出される初期化関数
-fn init(ruby: &Ruby) -> Result<(), Error> {
-    let class = ruby.define_class("MyRubyClass", ruby.class_object())?;
-    class.define_singleton_method("new", function!(MyRustStruct::new, 1))?;
-    class.define_method("value", method!(MyRustStruct::get_value, 0))?;
+pub(crate) fn init(ruby: &Ruby, lexer_kit: RModule) -> Result<(), Error> {
+    let class = lexer_kit.define_data_class(ruby, "LexStream", None)?;
+    STREAM_CLASS.set(class)?;
+    class.define_method("eof?", method!(eof, 0))?;
+    // ...
     Ok(())
 }
 ```
 
-### `rb-sys`: 低レベルなC APIバインディング
+Rustの構造体をRubyのオブジェクトに入れるときは、構造体に `Payload` トレイトを実装し、`TypedType` と `Birth` でオブジェクトを作ります。
+構造体自身はRubyの値を持たず、生かしておきたいRubyの値は固定個数のスロットに入れます。
+スロットはNupurがGCにマークするので、拡張ライブラリはマーク関数を書きません。
 
-`rb-sys` はRubyのC APIを直接Rustから呼び出すための低レベルなバインディングです。最高のパフォーマンスと柔軟性を提供しますが、その代償として型安全性はなく、ほとんどの操作が `unsafe` となります。GCとの連携も手動で管理する必要があります。
-
-```rust
-use rb_sys;
-
-unsafe { // `rb-sys` を使うコードの多くは `unsafe` ブロックが必要
-    // Rubyの配列オブジェクトを生成
-    let arr = rb_sys::rb_ary_new();
-    // 整数42をRubyのFixnumに変換し、配列に追加
-    rb_sys::rb_ary_push(arr, rb_sys::rb_int2inum(42));
-}
-```
-> **ポイント**: ほとんどのケースでは `magnus` を使い、パフォーマンスが極限までクリティカルな部分や `magnus` で対応できない低レベルな操作にのみ `rb-sys` を使うのが良いプラクティスです。
+> **ポイント**: `magnus` は引数の自動変換などがあって短く書ける汎用のバインディングです。
+> Nupurは扱うC関数を絞り、raise、GVL、GCの規則を型とlint（`rake nupur:lint`）で強制します。
+> 両者の比較は [vendor/nupur/README.ja.md](../../vendor/nupur/README.ja.md) の「Magnus との比較」にあります。
 
 ---
 

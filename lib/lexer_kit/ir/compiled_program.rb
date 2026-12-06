@@ -95,11 +95,10 @@ module LexerKit
       # @yield [Integer, Integer, Integer] token_id, start, length
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def lowlevel_each(bytes, &)
-        bytes = bytes.b
         raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
 
         ensure_rust_native!
-        lex_rust_native(bytes, &)
+        each_rust_native(bytes.b, &)
       end
 
       # Check if a token ID is an error token
@@ -161,16 +160,22 @@ module LexerKit
         bytes = input.b
         source = Core::Source.new(bytes, filename: filename)
 
+        # Straight from the flat Array: a yield per token would cost as much as making the Token.
+        flat = native_tokens(bytes)
         tokens = []
-        lowlevel_each(bytes) do |tok_id, start, len|
+        i = 0
+        n = flat.size
+        while i < n
+          tok_id = flat[i]
           tokens << Core::Token.new(
             id: tok_id,
             name: token_name(tok_id),
-            start: start,
-            len: len,
+            start: flat[i + 1],
+            len: flat[i + 2],
             source: source,
             meta: @token_meta[tok_id]
           )
+          i += 3
         end
         tokens
       end
@@ -180,21 +185,8 @@ module LexerKit
       def load_native!
         return self unless LexerKit.native?
 
-        load_rust_native(to_native_data)
+        load_rust_native(to_binary)
         self
-      end
-
-      # Convert to data format for Rust native loading
-      # @return [Hash] data for Rust extension
-      def to_native_data
-        {
-          instructions: @instructions.map(&:to_binary).join,
-          dfa_tables: @dfa_tables.map(&:to_native_format),
-          jump_tables: @jump_tables.map(&:to_native_format),
-          keyword_tables: @keyword_tables.map(&:to_native_format),
-          constant_pool: @constant_pool.entries,
-          modes: @mode_offsets.map { |name, offset| [name.to_s, offset] }
-        }
       end
 
       # Encode to binary
@@ -216,12 +208,22 @@ module LexerKit
 
       private
 
+      # The tokens of bytes as one flat Array, [id, start, len, id, start, len, ...]: for
+      # tokenize, which makes a Token of each and so needs no yield.
+      # @raise [NativeExtensionError] if Rust extension is not loaded
+      def native_tokens(bytes)
+        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+
+        ensure_rust_native!
+        lex_rust_native(bytes)
+      end
+
       # Ensure Rust native is loaded
       # @api private
       def ensure_rust_native!
         return if respond_to?(:rust_native_loaded?) && rust_native_loaded?
 
-        load_rust_native(to_native_data)
+        load_rust_native(to_binary)
       end
     end
   end

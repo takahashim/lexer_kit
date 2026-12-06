@@ -1,0 +1,17 @@
+[package]
+name = "lexer_kit_core"
+version = "0.1.0"
+edition = "2021"
+# `as_chunks` (format.rs) is stable since 1.88.
+rust-version = "1.88"
+authors = ["LexerKit Authors"]
+license = "MIT"
+publish = false
+description = "The LexerKit VM: runs compiled lexer programs. No dependency on Ruby."
+
+[dependencies]
+
+[lints.rust]
+# `kani` cfg is set only by the Kani model checker (cargo kani); declare it so
+# normal builds don't warn about the #[cfg(kani)] proof harnesses.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

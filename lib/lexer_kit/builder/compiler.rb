@@ -33,10 +33,16 @@ module LexerKit
         # Assign token IDs
         assign_token_ids
 
+        # Assign mode IDs in definition order, before any PUSH_MODE refers to one.
+        # The program lists mode offsets in compilation (definition) order, and the VM
+        # finds a mode by its position in that list, so the IDs must follow the same order.
+        @builder.mode_defs.each_key { |name| ensure_mode_id(name) }
+
         # Compile each mode
         @builder.mode_defs.each do |_name, mode_def|
           compile_mode(mode_def)
         end
+        check_modes_defined!
 
         # Add HALT at end
         emit(IR::Opcode::HALT)
@@ -113,7 +119,6 @@ module LexerKit
       end
 
       def compile_mode(mode_def)
-        ensure_mode_id(mode_def.name)
         @modes[mode_def.name] = current_offset
 
         if mode_def.delimited
@@ -201,8 +206,8 @@ module LexerKit
         escape = token_def.escape
         escape_bytes = escape.b
         bytes = [
-          close.bytesize,
-          escape_bytes.bytesize
+          check_operand!(close.bytesize, IR::Limits::U16_MAX, "length of the delimiter of :#{token_def.name}"),
+          check_operand!(escape_bytes.bytesize, IR::Limits::U16_MAX, "length of the escape of :#{token_def.name}")
         ].pack("S>S>") + close.b + escape_bytes
 
         @constant_pool.add(bytes)
@@ -430,7 +435,36 @@ module LexerKit
       end
 
       def emit(opcode, arg = 0)
+        check_operand!(arg, IR::Limits::U24_MAX, "operand of #{IR::Opcode.name(opcode)}")
         @instructions << IR::Instruction.new(opcode, arg)
+      end
+
+      # A PUSH_MODE to a mode that is never compiled would have no offset, and the mode
+      # list of the program would no longer be in mode ID order.
+      def check_modes_defined!
+        undefined = @mode_names - @modes.keys
+        return if undefined.empty?
+
+        raise LexerKit::CompileError, "undefined mode #{undefined.map { |m| ":#{m}" }.join(', ')}"
+      end
+
+      # Raise a CompileError if an operand does not fit its field of the instruction.
+      # Without this the encoding would silently drop the high bits and the program
+      # would emit wrong tokens or jump to the wrong place.
+      def check_operand!(value, max, what)
+        return value if value <= max
+
+        raise LexerKit::CompileError,
+              "#{what} is #{value}, but the program binary allows at most #{max} (docs/ir-spec.md §3)"
+      end
+
+      # (upper << 14) | lower, the packed argument of DFA_RUN_IF_MATCH, MATCH_LITERAL_OR_JUMP,
+      # EMIT_AND_JUMP, SET_MATCH and LITERAL_TRIE_COMMIT.
+      def packed_arg(upper, upper_what, lower)
+        check_operand!(upper, IR::Limits::PACKED_UPPER_MAX, upper_what)
+        check_operand!(lower, IR::Limits::PACKED_LOWER_MAX,
+                       "jump target (an instruction offset; the program has #{@instructions.size} instructions)")
+        (upper << IR::Limits::PACKED_LOWER_BITS) | lower
       end
 
       def emit_jump(opcode, label)
@@ -447,35 +481,35 @@ module LexerKit
       # Encoding: (dfa_id << 14) | fail_target (10+14 bits)
       def emit_dfa_run_if_match(dfa_id, fail_label)
         @pending_dfa_run_if_match << [@instructions.size, dfa_id, fail_label]
-        emit(IR::Opcode::DFA_RUN_IF_MATCH, dfa_id << 14) # Placeholder with dfa_id in upper bits
+        emit(IR::Opcode::DFA_RUN_IF_MATCH, 0) # Placeholder: packed in resolve_jumps
       end
 
       # Emit MATCH_LITERAL_OR_JUMP with embedded fail_target
       # Encoding: (const_id << 14) | fail_target (10+14 bits)
       def emit_match_literal_or_jump(const_id, fail_label)
         @pending_match_literal_or_jump << [@instructions.size, const_id, fail_label]
-        emit(IR::Opcode::MATCH_LITERAL_OR_JUMP, const_id << 14) # Placeholder with const_id in upper bits
+        emit(IR::Opcode::MATCH_LITERAL_OR_JUMP, 0) # Placeholder: packed in resolve_jumps
       end
 
       # Emit EMIT_AND_JUMP with embedded jump_target
       # Encoding: (token_id << 14) | jump_target (10+14 bits)
       def emit_emit_and_jump(token_id, jump_target)
         @pending_emit_and_jump << [@instructions.size, token_id, jump_target]
-        emit(IR::Opcode::EMIT_AND_JUMP, token_id << 14) # Placeholder with token_id in upper bits
+        emit(IR::Opcode::EMIT_AND_JUMP, 0) # Placeholder: packed in resolve_jumps
       end
 
       # Emit SET_MATCH with embedded order and action_label
       # Encoding: (order << 14) | action_ip (10+14 bits)
       def emit_set_match(order, action_label)
         @pending_set_match << [@instructions.size, order, action_label]
-        emit(IR::Opcode::SET_MATCH, order << 14) # Placeholder with order in upper bits
+        emit(IR::Opcode::SET_MATCH, 0) # Placeholder: packed in resolve_jumps
       end
 
       # Emit LITERAL_TRIE_COMMIT with embedded const_id and fail_target
       # Encoding: (const_id << 14) | fail_target (10+14 bits)
       def emit_literal_trie_commit(const_id, fail_label)
         @pending_literal_trie_commit << [@instructions.size, const_id, fail_label]
-        emit(IR::Opcode::LITERAL_TRIE_COMMIT, const_id << 14) # Placeholder with const_id in upper bits
+        emit(IR::Opcode::LITERAL_TRIE_COMMIT, 0) # Placeholder: packed in resolve_jumps
       end
 
       def add_literal_trie(literals, order_map, action_label_map)
@@ -540,6 +574,7 @@ module LexerKit
           raise LexerKit::CompileError, "unresolved label #{label}" unless offset
 
           instr = @instructions[instr_idx]
+          check_operand!(offset, IR::Limits::U24_MAX, "jump target of #{IR::Opcode.name(instr.opcode)}")
           @instructions[instr_idx] = IR::Instruction.new(instr.opcode, offset)
         end
 
@@ -549,7 +584,7 @@ module LexerKit
           fail_offset = @labels[fail_label]
           raise LexerKit::CompileError, "unresolved label #{fail_label}" unless fail_offset
 
-          arg = (dfa_id << 14) | fail_offset
+          arg = packed_arg(dfa_id, "DFA table ID", fail_offset)
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::DFA_RUN_IF_MATCH, arg)
         end
 
@@ -559,7 +594,7 @@ module LexerKit
           fail_offset = @labels[fail_label]
           raise LexerKit::CompileError, "unresolved label #{fail_label}" unless fail_offset
 
-          arg = (const_id << 14) | fail_offset
+          arg = packed_arg(const_id, "constant ID", fail_offset)
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::MATCH_LITERAL_OR_JUMP, arg)
         end
 
@@ -567,7 +602,7 @@ module LexerKit
         # Encoding: (token_id << 14) | jump_target (10+14 bits)
         # Note: jump_target is a direct offset (loop_start), not a label
         @pending_emit_and_jump.each do |instr_idx, token_id, jump_target|
-          arg = (token_id << 14) | jump_target
+          arg = packed_arg(token_id, "token ID of :#{@token_names[token_id]}", jump_target)
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::EMIT_AND_JUMP, arg)
         end
 
@@ -577,7 +612,7 @@ module LexerKit
           action_offset = @labels[action_label]
           raise LexerKit::CompileError, "unresolved label #{action_label}" unless action_offset
 
-          arg = (order << 14) | action_offset
+          arg = packed_arg(order, "position of a token in its mode", action_offset)
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::SET_MATCH, arg)
         end
 
@@ -587,7 +622,7 @@ module LexerKit
           fail_offset = @labels[fail_label]
           raise LexerKit::CompileError, "unresolved label #{fail_label}" unless fail_offset
 
-          arg = (const_id << 14) | fail_offset
+          arg = packed_arg(const_id, "constant ID", fail_offset)
           @instructions[instr_idx] = IR::Instruction.new(IR::Opcode::LITERAL_TRIE_COMMIT, arg)
         end
       end

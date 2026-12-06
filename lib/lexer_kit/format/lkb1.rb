@@ -62,7 +62,7 @@ module LexerKit
         decoded = Decoder.new(bytes).decode_container
         header = decoded[:header]
 
-        unless header[:format_version] == IR::Serializer::FORMAT_VERSION
+        unless IR::Serializer::READABLE_FORMAT_VERSIONS.include?(header[:format_version])
           raise LexerKit::IntegrityError, "Unsupported format version: #{header[:format_version]}"
         end
 

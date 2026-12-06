@@ -21,21 +21,23 @@
 
 LexerKitのようなプロジェクトのコードを読む際、どこから手をつけていいか迷うことがあります。以下の順序でファイルを読み進めることで、全体の構造から詳細へと効率的に理解を深めることができます。
 
-1.  **`lib.rs` (約50行)**:
-    - **目的**: クレートのエントリポイントであり、LexerKitの公開APIとモジュール構成全体を定義しています。
-    - **読むべき理由**: ここを読むことで、クレートがどのモジュールで構成されているか、そしてRubyに対してどのような機能を提供しているかの全体像を把握できます（第6章、第8章参照）。
+1.  **`lib.rs` (2つ。`crates/lexer_kit_core/src/lib.rs` が約20行、`ext/lexer_kit_rust/src/lib.rs` が約180行)**:
+    - **目的**: 前者は字句解析VMのクレート `lexer_kit_core` のエントリポイントで、モジュール構成を定義しています。
+      後者はRubyの拡張ライブラリのエントリポイントで、Rubyに公開するクラスとメソッドを定義しています。
+    - **読むべき理由**: クレートがどのモジュールで構成されているか、そしてRubyに対してどのような機能を提供しているかの全体像を把握できます（第6章、第8章参照）。
 2.  **`types.rs` (約320行)**:
     - **目的**: VMの状態 (`VmState`) や、コンパイルされた字句解析プログラムの構造 (`CompiledProgram`, `Instruction`) など、プロジェクト全体で使われる主要なデータ構造を定義しています。
     - **読むべき理由**: ロジックを理解する前に、そのロジックが操作するデータ構造を把握しておくことが重要です（第9章参照）。
 3.  **`vm.rs` (約270行)**:
     - **目的**: 字句解析VMの実行エンジンです。命令を解釈し、トークンを生成する主要なロジックが含まれています。
     - **読むべき理由**: `step()` や `collect_tokens()` の実装を通して、VMのメインループやトークン収集のフロー、および状態管理がどのように行われているかを理解できます（第9章参照）。
-4.  **`opcodes.rs` (約750行、主要部分のみ)**:
+4.  **`opcodes.rs` (約1060行、主要部分のみ)**:
     - **目的**: 各オペコード（VM命令）が具体的な処理としてどのように実装されているかを定義しています。
     - **読むべき理由**: `match` 式によるオペコードのディスパッチと、それぞれの命令がVMの状態にどのような影響を与えるかを詳細に学ぶことができます（第9章参照）。
-5.  **`fast_stream.rs` (約480行)**:
-    - **目的**: LexerKitがRubyに対して提供する、高速なストリーミングインターフェース (`LexStream`) の実装です。`rb-sys` を直接使った低レベルなFFI連携が含まれます。
-    - **読むべき理由**: LexerKitの性能の鍵となる部分であり、`rb-sys` とRubyのGCとの注意深い連携方法を学ぶ実践的な例となります（第8章参照）。
+5.  **`fast_stream.rs` (約130行)**:
+    - **目的**: LexerKitがRubyに対して提供する、先読み付きのストリーミングインターフェース (`LexStream`) の実装です。
+      Nupurを通して、Rustの構造体をRubyのオブジェクトとして公開しています。
+    - **読むべき理由**: Rubyオブジェクトの中にRustのデータを持たせる方法と、GCに見せたいRubyの値をスロットに入れる方法を学ぶ実践的な例となります（第8章参照）。
 
 ---
 
@@ -43,56 +45,92 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 ### ファイルの目的
 
-`lib.rs` はライブラリクレートの**エントリポイント**です。LexerKitが提供する公開APIを定義し、クレート内のモジュールツリーを構築します。つまり、Ruby側から見たLexerKitの「顔」となるファイルです。
+`lib.rs` はライブラリクレートの**エントリポイント**です。
+LexerKitには `lib.rs` が2つあります。
+`crates/lexer_kit_core/src/lib.rs` は字句解析VMのクレートのモジュールツリーを構築し、`ext/lexer_kit_rust/src/lib.rs` はRuby側から見たLexerKitの「顔」となるクラスとメソッドを定義します。
+`lexer_kit_core` はRubyに依存しないので、Rubyと関わるコードはすべて後者の拡張ライブラリの側にあります。
 
 ### 読むべきポイント
 
 1.  **モジュール宣言 (`mod ...;`)**:
 
     ```rust
-    // クレートに含まれる全てのサブモジュールをここで宣言している
-    mod deserializer; // RubyのデータをRustの型に変換
-    mod dfa;          // DFAロジック
-    mod fast_stream;  // LexStreamの実装
-    mod opcodes;      // オペコードの実装
-    mod trie;         // Trie検索ロジック
-    mod types;        // データ構造の定義
-    mod vm;           // VMの実行エンジン
+    // crates/lexer_kit_core/src/lib.rs より
+    pub mod dfa;
+    pub mod format;
+    pub mod opcodes;
+    pub mod token_buffer;
+    pub mod trie;
+    pub mod types;
+    pub mod vm;
+
+    #[cfg(test)]
+    mod safety_test;
+
+    pub use format::{decode_program, DecodeError};
+    pub use token_buffer::TokenBuffer;
     ```
 
     → ここで `mod` キーワードが使われている各ファイルが、クレートの論理的なモジュールツリーの枝葉になっていることが分かります（第6章参照）。
+    `format` はRuby側の `IR::Serializer` が作るバイナリを `CompiledProgram` に戻す `decode_program` を、`token_buffer` は `LexStream` が使う `TokenBuffer` を定義しています。
+    拡張ライブラリの `ext/lexer_kit_rust/src/lib.rs` で宣言しているモジュールは `mod fast_stream;` の1つだけです。
 
-2.  **`RustHandle` クラスの定義**:
+2.  **`RustHandle` の中身の定義**:
 
     ```rust
-    // #[magnus::wrap] マクロでRustのstructをRubyクラスとして公開
-    #[magnus::wrap(class = "LexerKit::IR::RustHandle", free_immediately, size)]
-    struct RustHandle {
-        prog: RefCell<CompiledProgram>, // コンパイル済みプログラムを保持
+    // ext/lexer_kit_rust/src/lib.rs より
+    /// A program decoded from its binary.
+    pub(crate) struct ProgramBox {
+        prog: CompiledProgram,
     }
+
+    impl Payload for ProgramBox {}
+
+    static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHandle");
+    static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
     ```
 
-    → `magnus` クレートの `#[wrap]` マクロを使って、Rustの構造体をRubyから直接扱えるようにしています（第8章参照）。`RefCell` を使っているのは、`CompiledProgram` の内容を内部で可変にしたいが、`RustHandle` 自体は不変参照でアクセスされる可能性があるためです。
+    → Nupurの `Payload` と `TypedType` を使って、Rustの構造体 `ProgramBox` を `LexerKit::IR::RustHandle` クラスのRubyオブジェクトに入れられるようにしています（第8章参照）。
+    `RustHandle` は `load_rust_native` で作られ、`CompiledProgram` の隠しインスタンス変数 `__lkt_rust__` に保持されます。
 
-3.  **`#[magnus::init]` 関数**:
+3.  **`init` 関数と `Init_lexer_kit_rust`**:
 
     ```rust
-    // `magnus` の初期化関数。Rubyのgemが読み込まれると自動的に実行される
-    #[magnus::init]
+    // ext/lexer_kit_rust/src/lib.rs より
     fn init(ruby: &Ruby) -> Result<(), Error> {
-        // Rubyのモジュール (`LexerKit`, `LexerKit::IR`) を定義
         let lexer_kit = ruby.define_module("LexerKit")?;
-        let ir = lexer_kit.define_module("IR")?;
+        let internal = lexer_kit.define_error("InternalError", ruby.exception_exception())?;
+        nupur::rb::error::INTERNAL_ERROR.set(internal)?;
 
-        // Rubyのクラス (`LexerKit::IR::RustHandle`) とそのメソッドを定義
-        let rust_handle = ir.define_class("RustHandle", ruby.class_object())?;
-        rust_handle.define_method("lex_native", method!(RustHandle::lex_native, 1))?;
-        // 他にも、LexStreamなどのクラスやメソッドがここでRubyに公開される
+        let ir = lexer_kit.define_module("IR")?;
+        let handle = ir.define_data_class(ruby, "RustHandle", None)?;
+        PROGRAM_CLASS.set(handle)?;
+
+        // Included into CompiledProgram, defined in Ruby before the extension is loaded.
+        let rust_native = ir.define_module("RustNative")?;
+        rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
+        rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
+        rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+        rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
+        rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
+        // ...（RustNative を CompiledProgram に include する）
+
+        fast_stream::init(ruby, lexer_kit)?;
         Ok(())
     }
+
+    #[no_mangle]
+    #[allow(non_snake_case)]
+    pub extern "C" fn Init_lexer_kit_rust() {
+        // SAFETY: Ruby calls `Init_lexer_kit_rust` on its thread, with the GVL held.
+        unsafe { nupur::rb::method::run_init(check, init) };
+    }
     ```
 
-    → ここがRubyとRustの連携の起点です。Ruby側で `require 'lexer_kit'` した際に、`magnus` がこの `init` 関数を呼び出し、Rustで定義された機能がRubyのクラスやメソッドとして利用可能になります（第8章参照）。
+    → ここがRubyとRustの連携の起点です。
+    Ruby側で `require 'lexer_kit'` して拡張ライブラリが読み込まれると、Rubyが `Init_lexer_kit_rust` を呼びます。
+    この関数は、実行中のRubyを確かめる `check` と、クラスやメソッドを定義する `init` を、Nupurの `run_init` に渡すだけです。
+    `init` は、panicの変換先になる `LexerKit::InternalError`、`RustHandle` クラス、`CompiledProgram` に include される `RustNative` モジュール、そして `fast_stream::init` で `LexStream` クラスを定義します（第8章参照）。
 
 ---
 
@@ -316,62 +354,71 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 ---
 
-## 10.6 `fast_stream.rs` を読んで高速ストリーミングの秘訣を探る
+## 10.6 `fast_stream.rs` を読んでストリーミングの仕組みを探る
 
 ### ファイルの目的
 
-`fast_stream.rs` は、LexerKitがRubyに対して提供する **`LexerKit::LexStream` クラスの実装**です。このファイルは、字句解析結果をRuby側へ効率的にストリーム配信するための高速なインターフェースを提供します。特に、`rb-sys` を直接使った低レベルなFFI連携の実践例として重要です。
+`ext/lexer_kit_rust/src/fast_stream.rs` は、LexerKitがRubyに対して提供する **`LexerKit::LexStream` クラスの実装**です。
+`LexStream` は1つの入力のトークンを先頭から順に、先読み付きで読み出すオブジェクトです。
+トークン名やテキスト、行と桁といった高水準の操作は、Ruby側の `LexerKit::Runner` が受け持ちます。
 
 ### 注目すべきポイント
 
-1. ** `rb-sys` による低レベル実装**
-
-    LexerKitのパフォーマンスクリティカルな部分であるため、`magnus` の高レベルな抽象化を避け、`rb-sys` を直接利用してRubyのC APIを呼び出しています。
+1. **Nupurによるクラスとメソッドの定義**
 
     ```rust
-    // クラス定義とメソッドのRubyへの公開
-    pub fn init_lex_stream() {
-        unsafe { // `rb-sys` のAPIは安全性がRustコンパイラによって検証できないため、`unsafe` ブロックが必要（第8章参照）
-            // Rubyのモジュール (`LexerKit`) を取得し、その下に `LexStream` クラスを定義
-            let class = rb_sys::rb_define_class_under(
-                rb_sys::rb_const_get(rb_sys::rb_cObject,
-                    rb_sys::rb_intern(c"LexerKit".as_ptr())),
-                c"LexStream".as_ptr(), // クラス名
-                rb_sys::rb_cObject,    // 親クラス (ここでは `Object`)
-            );
-
-            // `eof?` や `advance` といったRubyのインスタンスメソッドを定義
-            // それぞれ `lex_stream_eof` や `lex_stream_advance` といったRust関数に対応
-            rb_sys::rb_define_method(class, c"eof?".as_ptr(),
-                lex_stream_eof as _, 0);
-            rb_sys::rb_define_method(class, c"advance".as_ptr(),
-                lex_stream_advance as _, 0);
-            // 他のメソッドも同様に定義される
-        }
+    pub(crate) fn init(ruby: &Ruby, lexer_kit: RModule) -> Result<(), Error> {
+        let class = lexer_kit.define_data_class(ruby, "LexStream", None)?;
+        STREAM_CLASS.set(class)?;
+        class.define_method("eof?", method!(eof, 0))?;
+        class.define_method("advance", method!(advance, 0))?;
+        class.define_method("token_id", method!(token_id, 0))?;
+        // ...
+        class.define_method("peek_token_id", method!(peek_token_id, -1))?;
+        class.define_method("peek_start", method!(peek_start, -1))?;
+        class.define_method("peek_len", method!(peek_len, -1))?;
+        Ok(())
     }
     ```
 
-    → ここでは、Rubyの `Object` クラスの下に `LexerKit::LexStream` というクラスを定義し、Rustで実装された関数をRubyのメソッドとして公開しています。`unsafe` が多用されていることに注目してください。
+    → `LexerKit` モジュールの下に `LexStream` クラスを定義し、Rustの関数をRubyのメソッドとして公開しています。
+    `method!` の2つ目の引数は引数の個数で、`-1` は可変長（`peek_token_id(n = 1)` のように省略できる引数）を表します。
+    `unsafe` はどこにも出てきません（第8章参照）。
 
-2. **トークンバッファの構造**
-
-    `LexStream` と `FastTokenBuffer` 構造体は、字句解析されたトークンをRust側で効率的に管理するために使われます。
+2. **トークンバッファとスロット**
 
     ```rust
-    // LexStream はミニマルな構造で、FastTokenBuffer をラップしている
-    pub struct LexStream {
-        buffer: FastTokenBuffer,
+    pub(crate) struct StreamBox {
+        /// Borrowed only inside one method, which runs no Ruby code meanwhile.
+        buffer: RefCell<TokenBuffer>,
+        /// The buffer's heap bytes, fixed when it is made: what `memsize` reports, read in the GC.
+        heap_bytes: usize,
     }
 
-    // FastTokenBuffer はフラット配列でトークンデータを管理
-    pub(crate) struct FastTokenBuffer {
-        data: Vec<i32>,  // [token_id, start, len] × count の平坦な配列
-        count: usize,    // トークンの総数
-        index: usize,    // 現在の読み出し位置
+    /// Slot 0 is the input String.
+    static STREAM: TypedType<StreamBox, 1> = TypedType::base(c"LexerKit::LexStream");
+    ```
+
+    → `LexStream` のRubyオブジェクトの中には `StreamBox` が入っています。
+    `TokenBuffer` は `lexer_kit_core` の `token_buffer.rs` で定義されていて、Rubyには依存しません。
+
+    ```rust
+    // crates/lexer_kit_core/src/token_buffer.rs より
+    pub struct TokenBuffer {
+        /// Flat array: [token_id, start, len] * count
+        data: Vec<i32>,
+        /// Number of tokens (data.len() / 3)
+        count: usize,
+        /// Current position
+        index: usize,
     }
     ```
 
-    → 字句解析で得られたトークンは、Rubyに一つずつ渡すのではなく、一度この `FastTokenBuffer` に格納されます。トークンデータは `[token_id, start, len]` の3要素を1トークンとする平坦な配列として保持され、メモリアクセスの局所性を高めています。これにより、RubyとRustの間で頻繁にコンテキストスイッチが発生するのを防ぎ、パフォーマンスを最適化しています（第8章参照）。
+    → 字句解析で得られたトークンは、`LexStream` を作るときに一度にこの `TokenBuffer` に格納されます。
+    トークンデータは `[token_id, start, len]` の3要素を1トークンとする平坦な配列として保持され、メモリアクセスの局所性を高めています。
+
+    `StreamBox` はRubyの値を持ちません。
+    `LexStream#input` が返す入力文字列は、`TypedType<StreamBox, 1>` が用意する1個のスロットに入っていて、GCのマークはNupurが行います（第8章参照）。
 
 ---
 
@@ -389,18 +436,20 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
     stream = program.stream("hello")
     ```
 
-    → RubyからRustの機能が呼び出されます（FFIの開始）。
+    → `CompiledProgram#stream` は `ensure_rust_native!` でプログラムがRust側に読み込まれていることを確かめ、`create_rust_stream(input)` を呼びます。
+    まだ読み込まれていなければ、`load_rust_native(to_binary)` でプログラムのバイナリをRustに渡します。
 
-2.  **`lib.rs`**: `RustNative` 経由で `LexStream.create` が呼ばれる
+2.  **`lib.rs`**: `create_rust_stream` が実行される
 
-    - Ruby側の `CompiledProgram#stream` メソッドから、`RustNative` を経由して `LexStream.create` が呼び出されます。
-    - ここで `fast_stream.rs` の初期化処理へ処理が渡されます。
+    - `create_rust_stream` は `RustNative` モジュールのメソッドで、`CompiledProgram` に include されています。
+    - 引数が `String` であることを `string_arg` で確かめ、隠しインスタンス変数 `__lkt_rust__` から `RustHandle` を取り出します。
+    - デコード済みの `CompiledProgram` と入力文字列を `fast_stream::create` に渡します。
 
-3.  **`fast_stream.rs`**: `lex_stream_create` 関数が実行される
+3.  **`lib.rs`**: `lex` 関数が実行される
 
-    - この関数は `rb-sys` を使って実装されており、Rubyから渡された入力文字列をRust側で処理可能な形式に変換します。
-    - **入力文字列をRubyのインスタンス変数に保存**し、GCから保護します（第8章参照）。
-    - その後、`vm::collect_tokens` を呼び出して、入力文字列から**すべてのトークンを一括で収集**します（第9章参照）。
+    - `fast_stream::create` は、まず `crate::lex` で全トークンを収集します。
+    - `"hello"` は64 KiB未満なので、`RString::with_bytes` でStringのバイト列をその場で借りて、`vm::collect_tokens` を呼びます。
+      64 KiB以上の入力なら、バイト列をコピーし、`nupur::gvl::without_gvl` でGVLを手放して呼びます（第8章参照）。
 
 4.  **`vm.rs`**: `collect_tokens` 関数が実行される
 
@@ -412,19 +461,26 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
     - `step()` 関数から `opcodes::execute` が呼び出され、VMの現在の命令 (`opcode`) に応じた処理が行われます。
     - 例えば、以下のようなオペコードが実行されるでしょう。
         - `OP_MARK`: トークンの開始位置を記録します。
-       - `OP_DFA_RUN`: DFA（決定性有限オートマトン）が入力バイト列に対してマッチングを行います。
-       - `OP_EMIT`: トークンが識別されると、その情報 (`token_id`, `start`, `length`) が生成されます。
-      - `OP_JUMP_IF_FAIL`: マッチの成否に応じてVMの命令ポインタがジャンプします。
+        - `OP_DFA_RUN`: DFA（決定性有限オートマトン）が入力バイト列に対してマッチングを行います。
+        - `OP_EMIT`: トークンが識別されると、その情報 (`token_id`, `start`, `length`) が生成されます。
+        - `OP_JUMP_IF_FAIL`: マッチの成否に応じてVMの命令ポインタがジャンプします。
     - これらのオペコードは `VmState` を変更し、最終的に `VmResult::Emit` か `VmResult::Halt` を返します（第9章参照）。
 
-6.  **`fast_stream.rs`**: トークンをバッファに格納
+6.  **`fast_stream.rs`**: トークンをバッファに格納し、`LexStream` を作る
 
-    - `vm::collect_tokens` が全トークンを収集し終えると、その結果は `LexStream` 内部の `FastTokenBuffer` に格納されます（第9章参照）。
+    - `vm::collect_tokens` が返したトークンの `Vec` を `TokenBuffer::from_tokens` で `TokenBuffer` に変換します（第9章参照）。
+    - `TokenBuffer` を入れた `StreamBox` と、スロットに入れる入力文字列から、`LexStream` のRubyオブジェクトを作ります。
 
 7.  **Ruby側**: `stream.eof?` や `stream.advance` でアクセス
 
-    - Rubyのコードは `stream` オブジェクトに対して `eof?` や `advance` といったメソッドを呼び出すことで、バッファリングされたトークンを一つずつ取得できるようになります。
-    - この際、Ruby側から見るとまるでストリーミングされているかのように見えますが、実際にはRust側で一度に全トークンが生成され、バッファリングされているため、**Ruby-Rust間のFFI呼び出しは最小限**に抑えられています（第8章、第9章参照）。
+    - `program.stream` が返すのは、`LexStream` を包んだ `Runner` です。
+    - Rubyのコードは `eof?` や `advance` といったメソッドを呼び出すことで、バッファリングされたトークンを一つずつ取得できるようになります。
+    - Ruby側から見るとストリーミングされているように見えますが、実際にはRust側で一度に全トークンが生成され、バッファリングされています（第8章、第9章参照）。
+
+`lowlevel_each` の場合は、手順2で `create_rust_stream` の代わりに `each_rust_native` が呼ばれます。
+`each_rust_native` は全トークンを集め終えてから、1トークンずつブロックに `id, start, len` の3つの引数を渡します（Nupurの `yield_values`）。
+`tokenize` の場合は `lex_rust_native` が呼ばれ、全トークンを `[id, start, len, id, start, len, ...]` という1本のArrayにして返します。
+Ruby側の `while` ループが、それを3つずつ取り出して `Token` を作ります。
 
 ---
 
@@ -440,16 +496,15 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 - https://doc.rust-lang.org/rust-by-example/
 - 例題ベースで学べる
 
-#### magnus ドキュメント
-- https://docs.rs/magnus/
-- Ruby拡張の書き方
+#### Nupur の README
+- [vendor/nupur/README.ja.md](../../vendor/nupur/README.ja.md)
+- LexerKitの拡張ライブラリが使っているRubyバインディング層の説明
 
 ### 試してみること
 
 #### テストを実行
 ```bash
-cd ext/lexer_kit_rust
-cargo test
+cargo test -p lexer_kit_core
 ```
 
 #### コードを変更してみる
@@ -458,7 +513,7 @@ cargo test
 
 #### ベンチマークを実行
 ```bash
-bundle exec ruby benchmark/lex_stream_benchmark.rb
+bundle exec ruby benchmark/api_comparison.rb
 ```
 
 ---
@@ -470,7 +525,7 @@ bundle exec ruby benchmark/lex_stream_benchmark.rb
 - エントリポイントから始めて、呼び出し順に読む
 
 ✅ **各ファイルの役割**
-- lib.rs: Ruby連携の定義
+- lib.rs: モジュール構成（lexer_kit_core）とRuby連携の定義（ext/lexer_kit_rust）
 - types.rs: データ構造
 - vm.rs: 実行エンジン
 - opcodes.rs: 命令実装

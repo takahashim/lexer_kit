@@ -3,7 +3,7 @@
 LexerKit の VM 実行モデルの一部を [TLA+](https://lamport.azurewebsites.net/tla/tla.html)
 で形式化し、[TLC モデル検査器](https://github.com/tlaplus/tlaplus) で不変条件を
 網羅的に検証する。IR 仕様書 (`docs/ir-spec.ja.md`) と Rust 実装
-(`ext/lexer_kit_rust/`) の間のドリフトを、機械可読な仕様で防ぐことが目的。
+(`crates/lexer_kit_core/`) の間のドリフトを、機械可読な仕様で防ぐことが目的。
 
 ## 実行方法
 
@@ -24,8 +24,8 @@ rake formal              # 全仕様を検査
 `mode_sp` (スタックポインタ) の操作を形式化する。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_push_mode` / `op_pop_mode`
-- `ext/lexer_kit_rust/src/types.rs` の `VmState`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_push_mode` / `op_pop_mode`
+- `crates/lexer_kit_core/src/types.rs` の `VmState`
 - `docs/ir-spec.ja.md` §6.3
 
 検証する不変条件 (`Safety`):
@@ -40,8 +40,8 @@ rake formal              # 全仕様を検査
 `CLEAR_BEST` → `SET_MATCH`* → `COMMIT_BEST` による 1 トークン分の候補選択のモデル。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_set_match` / `op_clear_best` / `op_commit_best`
-- `ext/lexer_kit_rust/src/types.rs` の `VmState::update_best_if_better`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_set_match` / `op_clear_best` / `op_commit_best`
+- `crates/lexer_kit_core/src/types.rs` の `VmState::update_best_if_better`
 - `docs/ir-spec.ja.md` §6.2
 
 検証する不変条件 (`Correctness`):
@@ -54,10 +54,10 @@ rake formal              # 全仕様を検査
 `MARK` / `EMIT` / `EMIT_SKIP` による、発行トークンのバイト範囲 (span) のモデル。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_emit` / `op_emit_skip`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_emit` / `op_emit_skip`
   (`start = mark; length = pos - mark; mark = pos`)、`reset_pos_to_mark` /
   `op_commit_best` (`pos` は `mark` 以上にしか動かない)
-- `ext/lexer_kit_rust/src/vm.rs` の `collect_tokens` (`length > 0` フィルタ)
+- `crates/lexer_kit_core/src/vm.rs` の `collect_tokens` (`length > 0` フィルタ)
 - `docs/ir-spec.ja.md` §6.2
 
 検証する不変条件 (`Safety`):
@@ -73,9 +73,9 @@ rake formal              # 全仕様を検査
 `check_zero_progress` が防ぐことを、時相性質で検査する。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `check_zero_progress`
+- `crates/lexer_kit_core/src/opcodes.rs` の `check_zero_progress`
   (`pos == last_emit_pos` で `zero_progress_count++`、上限到達で HALT)
-- `ext/lexer_kit_rust/src/types.rs` の `MAX_ZERO_PROGRESS_TOKENS`
+- `crates/lexer_kit_core/src/types.rs` の `MAX_ZERO_PROGRESS_TOKENS`
 - `docs/ir-spec.ja.md` §6.2
 
 検証する性質:
@@ -88,7 +88,7 @@ rake formal              # 全仕様を検査
 `KEYWORD_LOOKUP` と後続 `EMIT` による pending token の解決・消費のモデル。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_keyword_lookup`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_keyword_lookup`
   (予約語表に一致すれば `entry.token_id`、無ければ `base_token_id`、先勝ち)、
   `op_emit` / `op_emit_and_jump` (`has_pending ? pending : arg`、発行で pending 消費)、
   `op_emit_skip` (pending を消費しない)
@@ -105,7 +105,7 @@ rake formal              # 全仕様を検査
 ような入れ子レキシングの健全性を検査する。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_push_mode` / `op_pop_mode` / `op_emit`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_push_mode` / `op_pop_mode` / `op_emit`
 - `docs/ir-spec.ja.md` §6.3
 
 検証する不変条件 (`Safety`):
@@ -121,7 +121,7 @@ rake formal              # 全仕様を検査
 検査対象は正規表現 `a|abc` の DFA (中間状態 "ab" は非受理)。
 
 対応実装:
-- `ext/lexer_kit_rust/src/dfa.rs` の `DfaTable::run`
+- `crates/lexer_kit_core/src/dfa.rs` の `DfaTable::run`
 - `docs/ir-spec.ja.md` §6.2 (DFA_RUN)
 
 検証する不変条件 (`Correctness`):
@@ -136,8 +136,8 @@ rake formal              # 全仕様を検査
 `scan_until` / `scan_until_escape` の逐次アルゴリズムのモデル。
 
 対応実装:
-- `ext/lexer_kit_rust/src/dfa.rs` の `scan_until` / `scan_until_escape`
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_scan_until` / `op_scan_until_escape`
+- `crates/lexer_kit_core/src/dfa.rs` の `scan_until` / `scan_until_escape`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_scan_until` / `op_scan_until_escape`
 - `docs/ir-spec.ja.md` §6.2
 
 検証する不変条件 (`Correctness`):
@@ -153,8 +153,8 @@ rake formal              # 全仕様を検査
 (中間 `ab` は非終端)。
 
 対応実装:
-- `ext/lexer_kit_rust/src/trie.rs` の `trie::run`
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_literal_trie_run` / `op_literal_trie_commit`
+- `crates/lexer_kit_core/src/trie.rs` の `trie::run`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_literal_trie_run` / `op_literal_trie_commit`
 - `docs/ir-spec.ja.md` §6.2 (LITERAL_TRIE_RUN)
 
 検証する不変条件 (`Correctness`):
@@ -168,7 +168,7 @@ rake formal              # 全仕様を検査
 複数バイト close (例 `{[`) のモデル。`ScanUntil.tla` の Case 2・単バイト close を補完する。
 
 対応実装:
-- `ext/lexer_kit_rust/src/dfa.rs` の `scan_until_escape` (Case 1 分岐)
+- `crates/lexer_kit_core/src/dfa.rs` の `scan_until_escape` (Case 1 分岐)
 - `docs/ir-spec.ja.md` §6.2
 
 検証する不変条件 (`Correctness`):
@@ -182,8 +182,8 @@ rake formal              # 全仕様を検査
 任意オフセットを含みうる (表中 byte 2 を範囲外 99 として模す)。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_switch_byte` / `validate_jump`
-- `ext/lexer_kit_rust/src/types.rs` の `JumpTable`
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_switch_byte` / `validate_jump`
+- `crates/lexer_kit_core/src/types.rs` の `JumpTable`
 - `docs/ir-spec.ja.md` §6.2 (SWITCH_BYTE)
 
 検証する不変条件 (`Safety`):
@@ -196,7 +196,7 @@ rake formal              # 全仕様を検査
 `LongestMatch.tla` (候補選択の抽象化) の一段実装寄りの版で、pos 確定とジャンプ検証を含む。
 
 対応実装:
-- `ext/lexer_kit_rust/src/opcodes.rs` の `op_clear_best` / `op_set_match` /
+- `crates/lexer_kit_core/src/opcodes.rs` の `op_clear_best` / `op_set_match` /
   `op_commit_best`、`VmState::update_best_if_better`
 - `docs/ir-spec.ja.md` §6.2
 
@@ -224,7 +224,7 @@ rake formal              # 全仕様を検査
 - **literal と run の衝突 (trie 相当)**: literal "aa" と WORD [ab]+ が同じ長さ 2 で衝突し、
   一般の最長一致 (同長なら定義順 order 最小) で `aa`→LIT に解決されることを検査。
 
-対応実装: `ext/lexer_kit_rust/` 全体 (VM 実行ループ + モード + 最長一致 +
+対応実装: `crates/lexer_kit_core/` 全体 (VM 実行ループ + モード + 最長一致 +
 LITERAL_TRIE_RUN + KEYWORD_LOOKUP + EMIT/EMIT_SKIP + PUSH/POP_MODE)、`docs/ir-spec.ja.md`
 
 構成 (2 面から検証):
@@ -261,7 +261,7 @@ gap)。実装を変更したのに仕様を更新しないと、仕様が緑の�
 | 層 | 何を検証するか | ドリフト gap |
 |----|----------------|--------------|
 | **TLA+ / TLC** (`formal/tla/`) | 抽象モデルの論理的正しさ (多ステップ・時相・統合) | あり — 手動同期が必要 |
-| **Kani** (`#[cfg(kani)]` in `ext/`) | **実コード**の関数単位の正しさ・メモリ安全性 | **なし** — コードを変えれば自動で再検証 |
+| **Kani** (`#[cfg(kani)]` in `crates/lexer_kit_core/`) | **実コード**の関数単位の正しさ・メモリ安全性 | **なし** — コードを変えれば自動で再検証 |
 | **コンフォーマンステスト** (`spec/formal_conformance_spec.rb`) | 仕様の具体例を**実パイプライン**で再現 | 実行時に検出 |
 
 Kani が届く関数はドリフト gap がない (実コードを直接検証)。TLA+ のみの仕様
@@ -269,7 +269,7 @@ Kani が届く関数はドリフト gap がない (実コードを直接検証)�
 
 ### 実装 → 見直すべき仕様の対応表
 
-| 実装 (`ext/lexer_kit_rust/src/`) | TLA+ 仕様 | Kani ハーネス |
+| 実装 (`crates/lexer_kit_core/src/`) | TLA+ 仕様 | Kani ハーネス |
 |----------------------------------|-----------|---------------|
 | `opcodes.rs` `op_push_mode`/`op_pop_mode` | `ModeStack`, `ModeEmit`, `EndToEnd` | `push_mode_*`/`pop_mode_*` |
 | `types.rs` `update_best_if_better`, `opcodes.rs` `op_commit_best`/`op_set_match` | `LongestMatch`, `CommitBest` | `update_best_*`, `commit_best_*` |
@@ -318,6 +318,6 @@ Kani が届く関数はドリフト gap がない (実コードを直接検証)�
 ## 今後の拡張候補
 
 - シリアライズ round-trip (compile→serialize→deserialize=id。proptest 側が適切な場合あり)。
-- `deserializer.rs` の不正データに対する頑健性 (Kani/miri など Rust 側の手法が適切)。
+- `format.rs` (`decode_program`) の不正データに対する頑健性の証明 (今は単体テストで切り詰めと 1 バイトの破損だけを試している。Kani や fuzzing が適切)。
 - `EndToEnd` の拡充: ネストした文字列モード (STR 内での再 push)、trie マッチ経路、
   複数バイト literal との衝突など、より多くの機構を 1 つの字句解析器に統合する。

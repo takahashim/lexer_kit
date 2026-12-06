@@ -48,7 +48,7 @@ RSpec.describe LexerKit::IR::KeywordTable do
 
     describe "input validation" do
       it "rejects non-Hash keywords" do
-        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: [])  }.to raise_error(ArgumentError, /must be a Hash/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: []) }.to raise_error(ArgumentError, /must be a Hash/)
       end
 
       it "rejects empty string keywords" do
@@ -64,7 +64,7 @@ RSpec.describe LexerKit::IR::KeywordTable do
       end
 
       it "rejects base_token_id > 65535" do
-        expect {  LexerKit::IR::KeywordTable.new(base_token_id: 65536, keywords: {})  }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 65536, keywords: {}) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects non-Integer base_token_id" do
@@ -197,102 +197,6 @@ RSpec.describe LexerKit::IR::KeywordTable do
           expect(decoded.keywords).to eq(original.keywords)
         end
       end
-    end
-  end
-
-  describe "#to_native_format" do
-    it "returns hash with required C extension fields" do
-      table = build_keyword_table(
-        base_token_id: 5,
-        keywords: { "if" => 10, "else" => 11 }
-      )
-
-      native = table.to_native_format
-
-      expect(native).to be_a(Hash)
-      expect(native).to have_key(:base_token_id)
-      expect(native).to have_key(:keywords)
-    end
-
-    it "includes base_token_id as Integer" do
-      table = build_keyword_table(base_token_id: 42, keywords: {})
-
-      native = table.to_native_format
-
-      expect(native[:base_token_id]).to eq(42)
-      expect(native[:base_token_id]).to be_a(Integer)
-    end
-
-    it "converts keywords to array of [bytestring, token_id] tuples" do
-      table = build_keyword_table(
-        base_token_id: 1,
-        keywords: { "if" => 10, "else" => 11 }
-      )
-
-      native = table.to_native_format
-
-      expect(native[:keywords]).to be_a(Array)
-      expect(native[:keywords].size).to eq(2)
-
-      # Check that all elements are [String, Integer] tuples
-      native[:keywords].each do |entry|
-        expect(entry).to be_a(Array)
-        expect(entry.size).to eq(2)
-        expect(entry[0]).to be_a(String)
-        expect(entry[1]).to be_a(Integer)
-      end
-    end
-
-    it "converts keyword strings to binary encoding (.b)" do
-      table = build_keyword_table(
-        base_token_id: 1,
-        keywords: { "test" => 5 }
-      )
-
-      native = table.to_native_format
-      keyword_entry = native[:keywords].first
-
-      expect(keyword_entry[0]).to eq("test".b)
-      expect(keyword_entry[0].encoding).to eq(Encoding::ASCII_8BIT)
-    end
-
-    it "handles empty keywords table" do
-      table = build_keyword_table(base_token_id: 1, keywords: {})
-
-      native = table.to_native_format
-
-      expect(native[:base_token_id]).to eq(1)
-      expect(native[:keywords]).to eq([])
-    end
-
-    it "handles Unicode keywords with binary conversion" do
-      table = build_keyword_table(
-        base_token_id: 1,
-        keywords: { "もし" => 10, "なら" => 11 }
-      )
-
-      native = table.to_native_format
-
-      # Unicode strings should be converted to binary
-      native[:keywords].each do |keyword_str, _token_id|
-        expect(keyword_str.encoding).to eq(Encoding::ASCII_8BIT)
-      end
-
-      # Check content preservation
-      keyword_map = native[:keywords].to_h
-      expect(keyword_map["もし".b]).to eq(10)
-      expect(keyword_map["なら".b]).to eq(11)
-    end
-
-    it "handles large keyword tables (1000 entries)" do
-      keywords = (1..1000).to_h { |i| ["keyword#{i}", i + 100] }
-      table = build_keyword_table(base_token_id: 1, keywords: keywords)
-
-      native = table.to_native_format
-
-      expect(native[:keywords].size).to eq(1000)
-      expect(native[:keywords][499][0]).to eq("keyword500".b)
-      expect(native[:keywords][499][1]).to eq(600)
     end
   end
 

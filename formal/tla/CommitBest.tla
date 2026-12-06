@@ -12,7 +12,7 @@
 (*   - ジャンプ先が validate_jump で検査され、有効か HALT のいずれか          *)
 (*                                                                           *)
 (* 対応する実装:                                                             *)
-(*   ext/lexer_kit_rust/src/opcodes.rs  op_clear_best / op_set_match /       *)
+(*   crates/lexer_kit_core/src/opcodes.rs  op_clear_best / op_set_match /    *)
 (*       op_commit_best, VmState::update_best_if_better                      *)
 (*   docs/ir-spec.ja.md §6.2 (CLEAR_BEST / SET_MATCH / COMMIT_BEST)          *)
 (*****************************************************************************)

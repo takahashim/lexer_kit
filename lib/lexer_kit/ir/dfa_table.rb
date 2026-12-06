@@ -46,19 +46,25 @@ module LexerKit
         parts = []
 
         # Header: state_count (u16), class_count (u16)
+        Limits.check!(@state_count, Limits::U16_MAX, "number of DFA states")
+        Limits.check!(@class_count, Limits::U16_MAX, "number of DFA byte classes")
         parts << [@state_count, @class_count].pack("S>S>")
 
         # Byte class table (256 bytes)
         parts << @byte_class.pack("C256")
 
         # Transitions (state_count × class_count × u16)
+        max_target = @transitions.max
+        Limits.check!(max_target, Limits::U16_MAX, "DFA transition target") if max_target
         parts << @transitions.pack("S>*")
 
         # Accept states count (u16)
-        parts << [@accept_states.size].pack("S>")
+        parts << [Limits.check!(@accept_states.size, Limits::U16_MAX, "number of DFA accept states")].pack("S>")
 
         # Accept states: [state (u16), token_id (u16)] pairs
         @accept_states.each do |state, token_id|
+          Limits.check!(state, Limits::U16_MAX, "DFA accept state")
+          Limits.check!(token_id, Limits::U16_MAX, "token ID of a DFA accept state")
           parts << [state, token_id].pack("S>S>")
         end
 
@@ -103,22 +109,6 @@ module LexerKit
 
       def inspect
         "#<DFATable states=#{@state_count} classes=#{@class_count} accepts=#{@accept_states.size}>"
-      end
-
-      # Convert to format suitable for C native loading
-      # Returns dense accept_tokens array for O(1) lookup
-      # @return [Hash] data for C extension
-      def to_native_format
-        # Build dense array: accept_tokens[state] = token_id
-        accept_tokens = Array.new(@state_count, NO_ACCEPT)
-        @accept_states.each { |state, token_id| accept_tokens[state] = token_id }
-        {
-          state_count: @state_count,
-          class_count: @class_count,
-          byte_class: @byte_class.pack("C*"),
-          transitions: @transitions.pack("S>*"),
-          accept_tokens: accept_tokens.pack("S>*")
-        }
       end
     end
   end

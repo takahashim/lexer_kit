@@ -13,8 +13,8 @@ RSpec.describe "Native extension safety" do
 
   let(:valid_binary) { valid_program.to_binary }
 
-  describe "load_from_ruby handling" do
-    it "loads valid native data successfully" do
+  describe "loading the program binary" do
+    it "loads a valid program successfully" do
       program = LexerKit.build do
         token :X, "x"
       end.compile
@@ -26,7 +26,16 @@ RSpec.describe "Native extension safety" do
       program = LexerKit.build do
         token :X, "x"
       end.compile
-      expect { program.load_rust_native("not a hash") }.to raise_error(TypeError)
+      expect { program.load_rust_native(42) }.to raise_error(TypeError)
+    end
+
+    it "rejects a malformed binary" do
+      program = LexerKit.build do
+        token :X, "x"
+      end.compile
+      expect { program.load_rust_native("not a program") }.to raise_error(ArgumentError, /invalid program binary/)
+      expect { program.load_rust_native(program.to_binary.byteslice(0, 20)) }.to raise_error(ArgumentError)
+      expect { program.load_rust_native("#{program.to_binary}x") }.to raise_error(ArgumentError, /trailing/)
     end
   end
 

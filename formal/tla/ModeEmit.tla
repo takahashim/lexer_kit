@@ -9,8 +9,8 @@
 (* ことを検証する。文字列モードのような入れ子レキシングの健全性の核。        *)
 (*                                                                           *)
 (* 対応する実装:                                                             *)
-(*   ext/lexer_kit_rust/src/opcodes.rs  op_push_mode / op_pop_mode / op_emit *)
-(*   ext/lexer_kit_rust/src/types.rs    VmState.mode / mode_sp / mode_stack  *)
+(*   crates/lexer_kit_core/src/opcodes.rs  op_push_mode / op_pop_mode / op_emit *)
+(*   crates/lexer_kit_core/src/types.rs    VmState.mode / mode_sp / mode_stack  *)
 (*   docs/ir-spec.ja.md §6.3                                                 *)
 (*****************************************************************************)
 EXTENDS Naturals, Sequences

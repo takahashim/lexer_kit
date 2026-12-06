@@ -19,18 +19,26 @@ Gem::Specification.new do |spec|
   spec.metadata["changelog_uri"] = "#{spec.homepage}/blob/main/CHANGELOG.md"
   spec.metadata["rubygems_mfa_required"] = "true"
 
+  # The Cargo workspace is built as a whole: its root manifest (with the release profile) and lockfile,
+  # the core crate, the extension, and the copy of Nupur with its manifest and licenses.
   spec.files = Dir.glob(%w[
     lib/**/*.rb
     ext/**/*.{rb,rs,toml}
+    crates/**/*.{rs,toml}
+    vendor/nupur/**/*
+    vendor/nupur.sha256
+    Cargo.toml
+    Cargo.lock
     exe/*
     LICENSE.txt
     README.md
-  ])
+  ]).select { |path| File.file?(path) }
   spec.bindir = "exe"
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ["lib"]
   spec.extensions = ["ext/lexer_kit_rust/extconf.rb"]
 
   spec.add_dependency "base64"
-  spec.add_dependency "rb_sys"
+  # 0.9.130+: earlier versions clear the install name of the bundle, which dyld of recent Xcode rejects
+  spec.add_dependency "rb_sys", "~> 0.9", ">= 0.9.130"
 end

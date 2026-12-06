@@ -61,15 +61,6 @@ module LexerKit
         parts.join
       end
 
-      # Convert to format suitable for C native loading
-      # @return [Hash] data for C extension
-      def to_native_format
-        {
-          base_token_id: @base_token_id,
-          keywords: @keywords.map { |key, token_id| [key.b, token_id] }
-        }
-      end
-
       # Decode from binary
       # @param bytes [String]
       # @return [Array(KeywordTable, Integer)] table and consumed bytes

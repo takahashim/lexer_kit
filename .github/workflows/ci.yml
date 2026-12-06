@@ -47,6 +47,66 @@ jobs:
       - name: Run RuboCop
         run: bundle exec rubocop
 
+      # The copy of Nupur matches vendor/nupur.sha256 (rakelib/nupur.rake). No Makiri checkout needed.
+      - name: Check the copy of Nupur
+        run: bundle exec rake nupur:check
+
+  # rustfmt and clippy over our own crates (not the copy of Nupur). The extension's build script
+  # reads Ruby's headers through rb-sys, so Ruby is set up too.
+  rust-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Run rustfmt and clippy
+        run: bundle exec rake rust:lint
+
+  # The copy of Nupur against Makiri's pinned commit, and Makiri's nupur_lints over the extension
+  # (rules the types cannot express: no Ruby while the GVL is released, no Ruby value on the heap).
+  nupur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Check out Makiri at the pinned commit
+        run: |
+          commit=$(ruby -e 'puts File.read("rakelib/nupur.rake")[/^NUPUR_COMMIT = "(\h+)"/, 1]')
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/makiri "$RUNNER_TEMP/makiri"
+          git -C "$RUNNER_TEMP/makiri" checkout --quiet "$commit"
+          echo "MAKIRI=$RUNNER_TEMP/makiri" >> "$GITHUB_ENV"
+          # The nightly nupur_lints pins, with the components a rustc plugin needs.
+          (cd "$RUNNER_TEMP/makiri/ext/makiri/rust/lints" && rustup toolchain install)
+
+      - name: Install cargo-dylint
+        run: cargo install --locked cargo-dylint dylint-link
+
+      - name: Check the copy of Nupur against Makiri
+        run: bundle exec rake nupur:upstream
+
+      - name: Run nupur_lints
+        run: bundle exec rake nupur:lint
+
   # TLA+ formal specifications (logical correctness of the lexer VM).
   # Fast (<1s per spec, Java only); guards the specs against bit-rot.
   # Note: this verifies the specs themselves, not the Rust implementation
@@ -72,36 +132,29 @@ jobs:
         run: ./formal/tla/check.sh
 
   # Miri: memory-safety (UB) verification of the Rust native extension.
-  # Runs the existing safety_test.rs suite under the Miri interpreter. Miri
-  # covers the pure-Rust core (VM / DFA / trie / buffer indexing and bounds);
-  # it cannot execute the magnus/FFI unsafe boundary (that needs a real Ruby, so
-  # it is exercised by rspec instead). Ruby is set up only so rb-sys can probe
-  # libruby at build time; Miri neither links nor executes Ruby.
+  # Runs the safety_test.rs suite of lexer_kit_core under the Miri interpreter.
+  # Miri covers the pure-Rust core (VM / DFA / trie / buffer indexing and
+  # bounds); it cannot execute the extension's boundary with Ruby (Nupur, which
+  # needs a real Ruby, so it is exercised by rspec and nupur_lints instead). The core does
+  # not depend on Ruby, so no Ruby is set up here.
   miri:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.4'
 
       - name: Set up Rust nightly with Miri
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
 
-      # Cache the cargo registry and target dir so the heavy dependency tree
-      # (magnus, bindgen, clang-sys, ...) is not rebuilt every run.
+      # Cache the cargo registry and target dir.
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ext/lexer_kit_rust
+          workspaces: .
 
       - name: Run Miri safety tests
-        run: cargo +nightly miri test
-        working-directory: ext/lexer_kit_rust
+        run: cargo +nightly miri test -p lexer_kit_core
 
   # Drift tripwire: warn (not fail) when the VM core changes without touching
   # the formal specs / Kani harnesses. A heuristic reminder to re-check the
@@ -119,7 +172,7 @@ jobs:
         run: |
           BASE="${{ github.event.pull_request.base.sha }}"
           changed="$(git diff --name-only "$BASE" HEAD)"
-          core='ext/lexer_kit_rust/src/(opcodes|dfa|trie|vm|types)\.rs'
+          core='crates/lexer_kit_core/src/(opcodes|dfa|trie|vm|types)\.rs'
           if echo "$changed" | grep -qE "$core"; then
             if echo "$changed" | grep -qE '^formal/|kani_proofs|spec/formal_conformance_spec\.rb'; then
               echo "VM core and formal specs both changed - looks maintained."

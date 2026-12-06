@@ -11,7 +11,7 @@
 (* 全体を飛ばして継続する。                                                  *)
 (*                                                                           *)
 (* 対応する実装:                                                             *)
-(*   ext/lexer_kit_rust/src/dfa.rs  scan_until_escape (Case 1):             *)
+(*   crates/lexer_kit_core/src/dfa.rs  scan_until_escape (Case 1):          *)
 (*       if escape.starts_with(close)                                        *)
 (*          && hit + escape.len() <= bytes.len()                             *)
 (*          && bytes[hit..hit+escape.len()] == escape                        *)

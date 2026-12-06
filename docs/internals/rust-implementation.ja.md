@@ -15,7 +15,7 @@
 - Ruby-Rust連携の実装パターンを学びたい開発者
 
 対象範囲:
-- `ext/lexer_kit_rust/` 配下のRustコード
+- `crates/lexer_kit_core/`（Rubyに依存しない中核）と `ext/lexer_kit_rust/`（Ruby拡張）配下のRustコード
 - `lib/lexer_kit/runner.rb` および `lib/lexer_kit/ir/compiled_program.rb` のRust連携部分
 
 ### 0.2 本書のゴール
@@ -36,8 +36,9 @@
 | **VM** | バイトコードを解釈実行する仮想マシン |
 | **LexStream** | Rust側で実装された低レベルトークンストリーム |
 | **Runner** | Ruby側でLexStreamをラップする高レベルAPI |
-| **RustHandle** | CompiledProgramのRust側ラッパー（magnus管理） |
-| **FastTokenBuffer** | トークンを連続メモリに格納するバッファ |
+| **RustHandle** | 本体（`IR::Serializer` のバイト列）からRust側で読み込んだCompiledProgramを包むRubyオブジェクト |
+| **TokenBuffer** | トークンを連続メモリに格納するバッファ（`lexer_kit_core`） |
+| **Nupur** | Ruby拡張のバインディング層。Makiriの一部を `vendor/nupur` に写して使う |
 
 ---
 
@@ -57,7 +58,7 @@
 │           │    Rust 拡張層     │                             │
 │  ┌────────▼────────┐  ┌────────▼────────┐                   │
 │  │   RustHandle    │  │   LexStream     │                   │
-│  │  (magnus管理)   │  │  (rb-sys管理)   │                   │
+│  │ (Nupur TypedData)│  │(Nupur TypedData)│                   │
 │  └────────┬────────┘  └────────┬────────┘                   │
 │           │                    │                             │
 ├───────────┼────────────────────┼─────────────────────────────┤
@@ -76,8 +77,8 @@
 | レイヤ | 責務 |
 |--------|------|
 | Ruby層 | ユーザーAPI、Token生成、line/col計算、エラー診断 |
-| Rust拡張層 | Rubyオブジェクト管理、Ruby-Rust境界処理 |
-| VM内部 | バイトコード実行、DFA/Trie実行、トークン収集 |
+| Rust拡張層（`ext/lexer_kit_rust`） | Rubyオブジェクト管理、Ruby-Rust境界処理。Rubyとのやりとりはすべて Nupur を通す |
+| VM内部（`crates/lexer_kit_core`） | 本体の読み込み、バイトコード実行、DFA/Trie実行、トークン収集。Rubyに依存しない |
 
 ### 1.2 データフロー
 
@@ -93,7 +94,7 @@ sequenceDiagram
     User->>CP: stream(input)
     CP->>RH: create_rust_stream(input)
     RH->>VM: collect_tokens(prog, bytes)
-    VM-->>LS: FastTokenBuffer
+    VM-->>LS: TokenBuffer
     LS-->>R: LexStream
     R-->>User: Runner
 
@@ -106,17 +107,26 @@ sequenceDiagram
 
 ### 1.3 主要モジュール一覧と責務
 
+`crates/lexer_kit_core/src/`（Rubyに依存しない中核）:
+
 | ファイル | モジュール | 責務 |
 |----------|-----------|------|
-| `lib.rs` | - | Rubyエントリポイント、RustHandle/RustNative定義 |
+| `lib.rs` | - | 公開するモジュールと `decode_program`、`TokenBuffer` の再公開 |
+| `format.rs` | `format` | 本体（`IR::Serializer` のバイト列）の読み込みと検査 |
 | `types.rs` | `types` | データ構造（VmState, DfaTable, Instruction等） |
 | `opcodes.rs` | `opcodes` | オペコード定義とハンドラ（32個） |
 | `vm.rs` | `vm` | VM実行ループ、トークン収集 |
 | `dfa.rs` | `dfa` | DFA実行、scan_until、リテラルマッチ |
 | `trie.rs` | `trie` | リテラルトライ探索 |
-| `fast_stream.rs` | `fast_stream` | LexStreamクラス（rb-sys直接利用） |
-| `deserializer.rs` | `deserializer` | RubyデータからRust構造体への変換 |
+| `token_buffer.rs` | `token_buffer` | トークンの平坦な配列と先読み |
 | `safety_test.rs` | `safety_test` | Miri検証用テスト |
+
+`ext/lexer_kit_rust/src/`（Ruby拡張）:
+
+| ファイル | モジュール | 責務 |
+|----------|-----------|------|
+| `lib.rs` | - | `Init_lexer_kit_rust`、RustHandle と RustNative の定義、入力の字句解析 |
+| `fast_stream.rs` | `fast_stream` | LexStreamクラス |
 
 ---
 
@@ -124,32 +134,44 @@ sequenceDiagram
 
 ### 2.1 RustHandle と RustNative モジュール
 
-**RustHandle** は `CompiledProgram` のRust側ラッパーです:
+**RustHandle** は、本体から読み込んだ `CompiledProgram` を包むRubyオブジェクトです。
+Nupur の `TypedType` で、Rustの構造体（ペイロード）をRubyのTypedDataとして包みます:
 
 ```rust
-#[magnus::wrap(class = "LexerKit::IR::RustHandle", free_immediately, size)]
-struct RustHandle {
-    prog: RefCell<CompiledProgram>,
+/// A program decoded from its binary.
+pub(crate) struct ProgramBox {
+    prog: CompiledProgram,
 }
+
+impl Payload for ProgramBox {}
+
+static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHandle");
+static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
 ```
 
-- `magnus::wrap` でRubyのTypedDataとして管理
-- `free_immediately`: GC時に即座に解放
-- `size`: メモリサイズをRubyに報告
+- ペイロードはRubyの値を持ちません。GCのマーク、解放、メモリサイズの報告は Nupur のコールバックが行います。
+- `TypedType` は、データ型、構造体、スロットの数を一つの値にまとめます。別の構造体として読み出すコードはコンパイルできません。
+- クラスは `define_data_class` で作り、アロケータを持ちません（`RustHandle.new` はできません）。
 
 **RustNative** は `CompiledProgram` にincludeされるモジュールです:
 
 ```rust
-// lib.rs での初期化
+// Included into CompiledProgram, defined in Ruby before the extension is loaded.
 let rust_native = ir.define_module("RustNative")?;
-rust_native.define_method("load_rust_native", ...)?;
-rust_native.define_method("rust_native_loaded?", ...)?;
-rust_native.define_method("lex_rust_native", ...)?;
-rust_native.define_method("create_rust_stream", ...)?;
-
-// CompiledProgramにinclude
-rb_sys::rb_include_module(cp, rust_native);
+rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
+rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
+rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
+rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
+if ir.const_defined(ruby, "CompiledProgram")? {
+    if let Some(program) = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?) {
+        program.include_module(rust_native)?;
+    }
+}
 ```
+
+`load_rust_native` は、本体を `lexer_kit_core::decode_program` で読み込み、RustHandle を `CompiledProgram` の隠れたインスタンス変数に格納します。
+`method!` が作るトランポリンは、Rustの `Result` の `Err` をRubyの例外にし、panic を `LexerKit::InternalError` にします。
 
 ### 2.2 Runner と LexStream の役割分離
 
@@ -189,20 +211,36 @@ end
 
 ```ruby
 program.lowlevel_each(input) do |token_id, start, len|
-  # 最高速、Tokenオブジェクト生成なし
+  # Tokenオブジェクト生成なし
 end
 ```
 
-内部実装:
+拡張の `each_rust_native` が、トークンを集め終えてからブロックを呼びます:
+
 ```rust
-fn lex_native_block(&self, rb_bytes: RString) -> Result<Value, Error> {
-    let tokens = vm::collect_tokens(&prog, bytes)?;
-    for (token_id, start, length) in tokens {
-        ruby.yield_values((token_id, start, length))?;
-    }
-    Ok(ruby.qnil())
+let tokens = lex(ruby, &handle.data().prog, bytes)?;
+drop(handle);
+for (token_id, start, length) in tokens {
+    let vals = [
+        u32::from(token_id).into_value(ruby)?,
+        start.into_value(ruby)?,
+        length.into_value(ruby)?,
+    ];
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(runs_callers_ruby, reason = "lowlevel_each's block, called for each token")
+    )]
+    nupur::rb::method::yield_values(ruby, vals)?;
 }
 ```
+
+- Nupur の `yield_values`（`rb_yield_values2`）は、値を別々の引数として渡します。3つの引数を持つ lambda も受け付けます。
+- ブロックの中の例外、`break`、`throw` は `Err` として返り、Rustの値を解放してから送出されます。`longjmp` が Rust のフレームを飛び越えることはありません。
+- ブロックを呼ぶ間、拡張は文字列のバイト列も RustHandle のデータも借りていません。ブロックの中で字句解析し直しても、`load_rust_native` で読み込み直してもかまいません。
+- 拡張がブロック以外のRubyのコードを実行することはありません。ブロックを呼ぶ箇所は lint の `runs_callers_ruby` の `allow` として明示します。
+
+`tokenize` はブロックを使いません。
+`lex_rust_native` がトークンを一つの平坦な配列 `[token_id, start, len, token_id, start, len, ...]` で返し、Ruby側がそこから直接 Token を作ります。
 
 #### stream（ストリーミング方式）
 
@@ -216,12 +254,16 @@ end
 
 内部実装:
 ```rust
-fn create_rust_stream(rb_self: Value, rb_bytes: RString) -> Result<Value, Error> {
-    fast_stream::set_current_program(&*prog);
-    // LexStream.create(program, input) を呼び出し
-    rb_funcall(klass, "create", program, input)
+/// `CompiledProgram#create_rust_stream(input)`: a `LexStream` over the tokens of `input`.
+fn create_rust_stream(ruby: &Ruby, this: Value, input: Value) -> Result<Value, Error> {
+    let input = string_arg(input)?;
+    let handle = program_handle(ruby, this)?;
+    fast_stream::create(ruby, &handle.data().prog, input)
 }
 ```
+
+プログラムは引数で `fast_stream::create` に渡します。
+LexStream はトークンを作るときに集め終えるので、作った後はプログラムを参照しません。
 
 ### 2.4 Rubyから見たライフサイクルと注意点
 
@@ -231,25 +273,23 @@ fn create_rust_stream(rb_self: Value, rb_bytes: RString) -> Result<Value, Error>
 
 2. stream() 呼び出し
    ├─ create_rust_stream() で LexStream 生成
-   │   └─ thread_local で CompiledProgram 参照を渡す
+   │   └─ RustHandle のプログラムを引数で渡す
    └─ Runner でラップして返却
 
 3. トークン処理
-   └─ Runner → LexStream → FastTokenBuffer
+   └─ Runner → LexStream → TokenBuffer
 
 4. GC
    ├─ Runner が解放 → @stream (LexStream) 参照消失
-   ├─ LexStream が解放 → FastTokenBuffer (Vec) 解放
+   ├─ LexStream が解放 → TokenBuffer (Vec) 解放、入力文字列のスロットも外れる
    └─ CompiledProgram が解放 → RustHandle 解放
 ```
 
 **注意点:**
 
-1. **スレッドローカル**: `set_current_program()` はスレッドローカルを使用。マルチスレッドでの同時呼び出しは各スレッドで独立。
-
-2. **VALUE型**: VSCodeでは `u64` と表示されるが、これは `VALUE` の型エイリアス展開。64-bit環境では同じサイズ。
-
-3. **インスタンス変数**: RustHandleは `__lkt_rust__`（非@名）で格納され、Rubyからは直接アクセス不可。
+1. **インスタンス変数**: RustHandleは `__lkt_rust__`（`@` で始まらない名前）で格納され、Rubyからは直接アクセスできません。
+2. **入力文字列**: LexStream は入力文字列をスロットに持ち、GCから守ります。作った後に入力文字列を変更すると、トークンの位置は変更前の内容を指したままになります。
+3. **GVL**: 64 KiB 以上の入力は、コピーしてから GVL を解放して字句解析します（10.4節）。
 
 ---
 
@@ -775,30 +815,47 @@ pub fn run(trie: &[u8], input: &[u8]) -> Option<TrieMatch> {
 ### 7.1 LexStream の設計方針
 
 **設計原則:**
-1. **Rubyオブジェクト生成ゼロ**: トークン情報はプリミティブで返却
-2. **境界越え最小化**: バッチ収集後にRuby側でイテレート
-3. **RefCellオーバーヘッド回避**: rb-sys直接使用
+1. **Rubyオブジェクト生成ゼロ**: トークン情報は整数か nil で返す
+2. **境界越え最小化**: トークンは作成時にまとめて集め、各メソッドはバッファを読むだけにする
+3. **Rubyの値を持たないペイロード**: Rubyの値は Nupur のスロットに置き、GCのマークを書かない
 
-**rb-sys直接使用の理由:**
+LexStream は、スロットを1つ持つ Nupur の `TypedType` です:
+
 ```rust
-// magnusのTypedDataはRefCellを使用
-#[magnus::wrap(...)]
-struct MyStruct {
-    data: RefCell<Data>,  // borrow()/borrow_mut() のオーバーヘッド
+pub(crate) struct StreamBox {
+    /// Borrowed only inside one method, which runs no Ruby code meanwhile.
+    buffer: RefCell<TokenBuffer>,
+    /// The buffer's heap bytes, fixed when it is made: what `memsize` reports, read in the GC.
+    heap_bytes: usize,
 }
 
-// rb-sysは生のRuby APIを呼び出し
-unsafe extern "C" fn lex_stream_eof(slf: VALUE) -> VALUE {
-    let stream = RTYPEDDATA_GET_DATA(slf) as *mut LexStream;
-    if (*stream).buffer.eof() { Qtrue } else { Qfalse }
+/// Slot 0 is the input String.
+static STREAM: TypedType<StreamBox, 1> = TypedType::base(c"LexerKit::LexStream");
+```
+
+- スロット0は入力文字列です。`#input` はスロットから返し、GCはスロットをマークします。
+- Nupur はペイロードを共有参照（`&StreamBox`）でしか貸さないので、`advance` が動かす位置は `RefCell` の中に置きます。借用は一つのメソッドの中で終わり、その間にRubyのコードは走らないので、借用が重なることはありません。
+- `memsize` はGCの中で呼ばれるので、作成時に記録した `heap_bytes` を返し、`RefCell` を借りません。
+
+各メソッドは、受け取った値が LexStream であることを `STREAM.check` で確かめてからバッファを読みます:
+
+```rust
+/// `#token_id`: the current token's ID, or nil at the end.
+fn token_id(_: &Ruby, this: Value) -> Result<Option<i32>, Error> {
+    Ok(position(stream(this)?.data().buffer.borrow().token_id()))
 }
 ```
 
-### 7.2 FastTokenBuffer（Vecベース）
+以前の実装は、型の確認をせずに rb-sys で TypedData のポインタを直接読んでいました。
+今の実装は、メソッドごとに型を確かめる費用を払う代わりに、別のクラスのオブジェクトを渡されても未定義動作になりません。
+
+### 7.2 TokenBuffer（Vecベース）
+
+`TokenBuffer` は `lexer_kit_core`（`crates/lexer_kit_core/src/token_buffer.rs`）にあり、Rubyに依存しません。
 
 ```rust
-pub struct FastTokenBuffer {
-    /// Flat array: [token_id, start, len] × count
+pub struct TokenBuffer {
+    /// Flat array: [token_id, start, len] * count
     data: Vec<i32>,
     /// Number of tokens (data.len() / 3)
     count: usize,
@@ -806,24 +863,26 @@ pub struct FastTokenBuffer {
     index: usize,
 }
 
-const STRIDE: usize = 3;
-
-impl FastTokenBuffer {
+impl TokenBuffer {
+    /// Create from collected tokens
     pub fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
         let count = tokens.len();
         let mut data = Vec::with_capacity(count * STRIDE);
 
         for (token_id, start, length) in tokens {
-            // i32範囲チェック（2GB制限）
             if start > i32::MAX as usize || length > i32::MAX as usize {
-                return Err("token position exceeds maximum value");
+                return Err("token position exceeds maximum value (input too large)");
             }
             data.push(token_id as i32);
             data.push(start as i32);
             data.push(length as i32);
         }
 
-        Ok(Self { data, count, index: 0 })
+        Ok(Self {
+            data,
+            count,
+            index: 0,
+        })
     }
 
     #[inline(always)]
@@ -834,55 +893,38 @@ impl FastTokenBuffer {
             self.data[self.index * STRIDE]
         }
     }
-
-    #[inline(always)]
-    pub fn advance(&mut self) {
-        if self.index < self.count {
-            self.index += 1;
-        }
-    }
+    // ...
 }
 ```
 
-メモリ管理はVecに委譲されますが、走査時にはチェックのオーバーヘッドを減らすためunsafeな関数を使用します。
+メモリ管理はVecに任せ、unsafe なコードはありません。
+範囲の外を読むと `-1` を返し、拡張はそれを nil にします。
 
-### 7.3 thread_local でのプログラム参照
+### 7.3 プログラムの受け渡し
 
-magnusとrb-sys間でプログラム参照を渡す際、引数経由では型変換が複雑になるため、thread_localを使用します:
+LexStream の作成は `CompiledProgram#create_rust_stream` だけが行い、プログラムは引数で渡します:
 
 ```rust
-thread_local! {
-    static CURRENT_PROGRAM: RefCell<*const CompiledProgram> =
-        const { RefCell::new(ptr::null()) };
-}
-
-pub fn set_current_program(prog: *const CompiledProgram) {
-    CURRENT_PROGRAM.with(|p| {
-        *p.borrow_mut() = prog;
-    });
-}
-
-fn take_current_program() -> *const CompiledProgram {
-    CURRENT_PROGRAM.with(|p| {
-        let ptr = *p.borrow();
-        *p.borrow_mut() = ptr::null();  // 取得後クリア
-        ptr
-    })
+/// A stream over the tokens `prog` finds in `input`.
+pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<Value, Error> {
+    let tokens = crate::lex(ruby, prog, input)?;
+    let buffer =
+        TokenBuffer::from_tokens(tokens).map_err(|e| Error::new(Builtin::RuntimeError, e))?;
+    let birth = Birth {
+        klass: STREAM_CLASS.defined(ruby)?,
+        data: StreamBox {
+            heap_bytes: buffer.heap_bytes(),
+            buffer: RefCell::new(buffer),
+        },
+        roots: [input],
+    };
+    Ok(STREAM.wrap(ruby, birth)?.value())
 }
 ```
 
-**使用フロー:**
-```rust
-// RustNative::create_rust_stream (magnus側)
-fast_stream::set_current_program(&*prog);
-rb_funcall(LexStream, "create", ...);
-
-// LexStream.create (rb-sys側)
-let prog_ptr = take_current_program();
-if prog_ptr.is_null() {
-    rb_raise("LexStream.create must be called via CompiledProgram#stream");
-}
-```
+以前は、magnus で書いた部分と rb-sys で書いた部分のあいだでプログラムをスレッドローカル変数で受け渡し、`LexStream.create` を Ruby のメソッドとして呼んでいました。
+両方を Nupur で書いたので、この受け渡しはなくなりました。
+`LexStream.create` もなくなり、LexStream はアロケータを持たないので `LexStream.new` もできません。
 
 ### 7.4 Runner が提供する高レベルAPI
 
@@ -948,37 +990,47 @@ fn op_push_mode(vm: &mut VmState, arg: u32) -> VmResult {
 
 ### 8.2 ロード時検証とエラー分類
 
-deserializer.rsでのロード時検証:
+本体は `lexer_kit_core::decode_program`（`format.rs`）で読み込みます。
+読み込みは構造を検査し、誤りを `DecodeError`（見つけた位置と理由）で返します:
+
+- 各セクションの長さが入力に収まり、セクションをちょうど読み切ること
+- 入力が本体の終わりで終わること（末尾の余分なバイトは誤り）
+- `modes` の名前が `mode_names` と同じ順序で並ぶこと（モードの番号の食い違いは誤り）
+- 版が 4 であること（版 3 の成果物は Ruby 側で読み、版 4 にしてから拡張に渡す）
+
+命令の引数（ジャンプ先、表の番号）は読み込みの時点では検査しません。
+VM が実行時に検査します。
+
+拡張は `DecodeError` を `ArgumentError` にします:
 
 ```rust
-fn parse_ruby_data(rb_data: RHash) -> Result<CompiledProgram, Error> {
-    // 必須フィールドの検証
-    let instructions = rb_data.get("instructions")
-        .ok_or_else(|| Error::new(...))?;
-
-    // DFAテーブルの検証
-    for dfa in dfa_tables {
-        if dfa.transitions.len() != dfa.state_count * dfa.class_count {
-            return Err(Error::new(...));
-        }
-    }
-
-    // ...
-}
+let binary = string_arg(binary)?;
+// A closure, not the function: nupur_lints checks what a body lent the bytes calls.
+#[allow(clippy::redundant_closure)]
+let prog = binary
+    .with_bytes(|bytes| lexer_kit_core::decode_program(bytes))
+    .map_err(|e| Error::new(Builtin::ArgumentError, format_args!("{e}")))?;
 ```
 
 ### 8.3 Ruby側への例外伝播
 
+拡張の関数は `Result<_, nupur::rb::Error>` を返します。
+`method!` が作るトランポリンが `Err` をRubyの例外として送出します:
+
 ```rust
 // Result<T, &'static str> → Ruby例外
-let tokens = vm::collect_tokens(&prog, bytes)
-    .map_err(|e| Error::new(ruby.exception_runtime_error(), e))?;
-
-// magnus::Error → Ruby例外（自動伝播）
-fn lex_native(&self, rb_bytes: RString) -> Result<RArray, Error> {
-    // ...?  で自動的にRuby例外に変換
-}
+tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
 ```
+
+| 状況 | Rubyの例外 |
+|------|-----------|
+| VM実行エラー（モードスタックオーバーフローなど） | `RuntimeError` |
+| 本体の読み込みの誤り | `ArgumentError`（`invalid program binary at byte N: ...`） |
+| String 以外の引数 | `TypeError`（`to_str` による変換はしない） |
+| 拡張の中の panic | `LexerKit::InternalError`（`Exception` の子） |
+
+`LexerKit::InternalError` は `StandardError` の子ではないので、`rescue => e` では捕まりません。
+panic は拡張の不具合なので、通常の誤りとして処理されないようにしています。
 
 Ruby側での捕捉:
 ```ruby
@@ -1045,7 +1097,7 @@ pub const MAX_STEPS_PER_TOKEN: u32 = 10_000;
 ### 9.3 入力サイズ制限とi32境界
 
 ```rust
-impl FastTokenBuffer {
+impl TokenBuffer {
     pub fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
         for (token_id, start, length) in tokens {
             if start > i32::MAX as usize || length > i32::MAX as usize {
@@ -1087,6 +1139,10 @@ for token in tokens {
 }
 ```
 
+`tokenize` には、拡張がトークンを一つの平坦な配列で返します。
+Rubyの整数は即値（Fixnum）なので、配列を作る費用は配列一つ分の確保と、値の書き込みだけです。
+拡張は値を64トークン分ずつ `ary_cat` で配列に足します。
+
 ### 10.2 バッチ収集 vs ストリーム
 
 | 方式 | API | 用途 |
@@ -1104,6 +1160,25 @@ for token in tokens {
 | 分岐予測ミス | SWITCH_BYTEでO(1)ジャンプ |
 | キャッシュミス | 連続メモリレイアウト |
 | GCプレッシャー | Tokenオブジェクト遅延生成 |
+
+### 10.4 GVLの解放
+
+64 KiB 以上の入力は、コピーしてから GVL を解放して字句解析します。
+その間、ほかのRubyのスレッドが動けます:
+
+```rust
+let tokens = if input.len() < GVL_RELEASE_MIN_BYTES {
+    input.with_bytes(|bytes| vm::collect_tokens(prog, bytes))
+} else {
+    // A copy, not a loan: with the GVL released, another thread could change the String.
+    let bytes = nupur::string::read_bytes(input)?;
+    nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
+};
+```
+
+- 短い入力は、コピーせずに `with_bytes` で読みます。GVL を手放して取り戻す費用が、字句解析の費用を上回るからです。
+- 長い入力をコピーするのは、GVL を解放している間に、ほかのスレッドが文字列を変更できるからです。文字列をロックする方法（`with_locked_bytes`）もありますが、呼び出し側の文字列への変更が `RuntimeError` になるので採っていません。
+- `with_bytes` と `without_gvl` に渡すクロージャは `Send` でなければなりません。Rubyの値も GVL のトークン（`&Ruby`）も `Send` ではないので、クロージャの中ではRubyのコードを実行できません。型で表せない残りの規則は、Makiri の `nupur_lints`（`rake nupur:lint`）が検査します。
 
 ---
 
@@ -1127,7 +1202,7 @@ Miriは以下を検出:
 
 | カテゴリ | テスト数 | 検証内容 |
 |----------|----------|----------|
-| FastTokenBuffer | 10 | 配列アクセス、境界チェック、メモリ解放 |
+| TokenBuffer | 10 | 配列アクセス、境界チェック、メモリ解放 |
 | DFA | 4 | 空DFA、空入力、マッチ/非マッチ |
 | scan_until/match_literal | 6 | エスケープ処理、デリミタ検索 |
 | Trie | 5 | 不正データ、空入力、最長一致 |
@@ -1138,7 +1213,7 @@ Miriは以下を検出:
 
 1. **バイナリ互換性**: 旧バージョンの.lkb1ファイルが正しくロードできるか
 2. **エッジケース**: 空入力、巨大入力、不正なバイトコード
-3. **並行実行**: thread_localの正しさ
+3. **並行実行**: GVL を解放した字句解析を複数のスレッドで同時に行う（`spec/native_boundary_spec.rb`）
 
 ---
 
@@ -1176,12 +1251,13 @@ Miriは以下を検出:
 
 | ファイル | 行数目安 | 責務 |
 |----------|---------|------|
-| `lib.rs` | 250 | Rubyエントリポイント |
-| `types.rs` | 320 | データ構造定義 |
-| `opcodes.rs` | 750 | オペコードハンドラ |
-| `vm.rs` | 270 | VM実行ループ |
-| `dfa.rs` | 220 | DFA/scan_until実装 |
-| `trie.rs` | 210 | Trie実装 |
-| `fast_stream.rs` | 480 | LexStreamクラス |
-| `deserializer.rs` | 300 | Rubyデータ変換 |
-| `safety_test.rs` | 500 | Miriテスト |
+| `ext/lexer_kit_rust/src/lib.rs` | 180 | Rubyエントリポイント、RustHandle、RustNative |
+| `ext/lexer_kit_rust/src/fast_stream.rs` | 130 | LexStreamクラス |
+| `crates/lexer_kit_core/src/format.rs` | 500 | 本体の読み込み |
+| `crates/lexer_kit_core/src/types.rs` | 320 | データ構造定義 |
+| `crates/lexer_kit_core/src/opcodes.rs` | 1060 | オペコードハンドラ |
+| `crates/lexer_kit_core/src/vm.rs` | 260 | VM実行ループ |
+| `crates/lexer_kit_core/src/dfa.rs` | 440 | DFA/scan_until実装 |
+| `crates/lexer_kit_core/src/trie.rs` | 240 | Trie実装 |
+| `crates/lexer_kit_core/src/token_buffer.rs` | 130 | トークンバッファ |
+| `crates/lexer_kit_core/src/safety_test.rs` | 500 | Miriテスト |

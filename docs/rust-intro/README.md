@@ -51,20 +51,27 @@
 ### LexerKitのRustソースファイル
 
 ```
-ext/lexer_kit_rust/src/
-├── lib.rs           # エントリポイント
+crates/lexer_kit_core/src/   # Rubyに依存しない中核
+├── lib.rs           # モジュールの公開
 ├── types.rs         # データ構造定義
 ├── vm.rs            # VM実行エンジン
 ├── opcodes.rs       # オペコード実装
 ├── dfa.rs           # DFA実行エンジン
 ├── trie.rs          # Trie辞書検索
-├── fast_stream.rs   # LexStream実装
-└── deserializer.rs  # Ruby→Rust変換
+├── format.rs        # プログラムのバイナリの読み込み
+├── token_buffer.rs  # トークン列のバッファ
+└── safety_test.rs   # Miriで流す安全性のテスト
+
+ext/lexer_kit_rust/src/      # Ruby拡張（lexer_kit_coreを呼ぶ層）
+├── lib.rs           # エントリポイント（Nupurを通してRubyにクラスとメソッドを定義）
+└── fast_stream.rs   # LexStream実装
+
+vendor/nupur/                # Rubyバインディング層（Makiriからのコピー、rb-sysの上に構築）
 ```
 
 ### 外部リソース
 
 - [The Rust Programming Language](https://doc.rust-lang.org/book/) - 公式チュートリアル
 - [Rust by Example](https://doc.rust-lang.org/rust-by-example/) - 例題ベースの学習
-- [magnus ドキュメント](https://docs.rs/magnus/) - Ruby拡張ライブラリ
-- [rb-sys ドキュメント](https://docs.rs/rb-sys/) - Ruby C API バインディング
+- [Nupur の README](../../vendor/nupur/README.ja.md) - 拡張ライブラリが使うRubyバインディング層
+- [rb-sys ドキュメント](https://docs.rs/rb-sys/) - Nupurの下にあるRuby C API バインディング
