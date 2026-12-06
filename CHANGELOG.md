@@ -1,6 +1,17 @@
 # Changelog
 
-## v0.6.1
+## Unreleased
+
+### Changed
+
+- The program binary (`CompiledProgram#to_binary`, the payload of `.lkb1` and `.lkt1`) is now format version 4: constant lengths are u32 instead of u16. Version 3 artifacts made by lexer_kit 0.6 and earlier still load. lexer_kit 0.6 and earlier cannot load version 4 artifacts.
+- The VM core is a separate crate, `lexer_kit_core`, with no dependency on Ruby. The native extension receives the program binary and decodes it in Rust instead of building the tables from a Ruby Hash.
+
+### Fixed
+
+- Lexers with a constant longer than 65,535 bytes (for example, the trie of a few hundred literals sharing a first byte) were corrupted when saved: the length was truncated to 16 bits.
+- Pushing a mode that is referenced before an earlier-defined mode entered the wrong mode. Mode IDs now follow definition order. A saved program whose mode list is out of mode ID order fails to load instead of entering the wrong mode; recompile such artifacts.
+- Definitions over the limits of the instruction encoding emitted wrong tokens instead of failing: more than 1,016 tokens besides keywords, more than 1,024 distinct regular expressions or tokens in one mode, or jump targets beyond instruction 16,383. They now raise `LexerKit::CompileError`. Values that do not fit a field of the program binary raise `ArgumentError` when encoding.
 
 ### Fixed
 

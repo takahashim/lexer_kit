@@ -1,15 +1,15 @@
 //! Reading a compiled program from its binary form.
 //!
 //! The binary form is the one `LexerKit::IR::Serializer` writes (magic `LKT1`,
-//! format version 3) and the payload of an LKB1 container. All integers are
-//! big-endian.
+//! format version 4) and the payload of an LKB1 container. All integers are
+//! big-endian. The magic `LKT1` is unrelated to the LKT1 JSON container.
 //!
 //! ```text
 //! magic "LKT1"  format_version u16  user_version u32
 //! token_names   u16 count, (u16 len, bytes)*
-//! mode_names    u16 count, (u16 len, bytes)*
-//! modes         u16 count, (u16 len, name, u32 offset)*
-//! constant_pool u32 len, then: u16 count, (u16 len, bytes)*
+//! mode_names    u16 count, (u16 len, bytes)*              in mode ID order
+//! modes         u16 count, (u16 len, name, u32 offset)*   same names, same order
+//! constant_pool u32 len, then: u16 count, (u32 len, bytes)*
 //! dfa_tables    u16 count, (u32 len, table)*      see `read_dfa_table`
 //! jump_tables   u16 count, (u32 len, table)*      see `read_jump_table`
 //! keyword_tables u16 count, (u32 len, table)*     see `read_keyword_table`
@@ -18,10 +18,19 @@
 //! ```
 //!
 //! Decoding checks the structure: every length stays inside its section, every
-//! section is consumed exactly, and the input ends where the program ends. It
-//! keeps the constant pool by position (no interning), so constant ids in the
+//! section is consumed exactly, the input ends where the program ends, and
+//! `modes` lists the names of `mode_names` in the same order. The last check
+//! matters because `PUSH_MODE` operands are mode IDs (positions in
+//! `mode_names`) while the VM finds a mode's offset by its position in `modes`;
+//! a program whose two lists disagree would enter the wrong mode.
+//!
+//! It keeps the constant pool by position (no interning), so constant ids in the
 //! instructions keep their meaning. It does not check the instructions' operands
 //! (jump targets, table ids); the VM checks those when it runs them.
+//!
+//! Only format version 4 is read. Version 3 wrote constant lengths as u16 and
+//! truncated longer constants; the Ruby side still reads version 3 artifacts
+//! and hands the extension a version 4 binary.
 
 use std::fmt;
 
@@ -33,7 +42,7 @@ use crate::types::{
 /// The magic of the program binary.
 pub const PROGRAM_MAGIC: &[u8; 4] = b"LKT1";
 /// The format version this crate reads.
-pub const PROGRAM_FORMAT_VERSION: u16 = 3;
+pub const PROGRAM_FORMAT_VERSION: u16 = 4;
 
 /// Why a program binary was rejected, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,11 +78,22 @@ pub fn decode_program(bytes: &[u8]) -> Result<CompiledProgram, DecodeError> {
     let mut prog = CompiledProgram::new();
 
     skip_names(&mut r, "token names")?;
-    skip_names(&mut r, "mode names")?;
+    let mut mode_names = Vec::new();
+    for _ in 0..r.u16("mode name count")? {
+        mode_names.push(r.short_bytes("mode name")?);
+    }
 
+    let at = r.pos;
     let mode_count = r.u16("mode count")?;
-    for _ in 0..mode_count {
+    if mode_count as usize != mode_names.len() {
+        return Err(r.error_at(at, "mode list does not match the mode names"));
+    }
+    for expected in &mode_names {
+        let at = r.pos;
         let name = r.short_bytes("mode name")?;
+        if name != *expected {
+            return Err(r.error_at(at, "mode list is not in mode ID order"));
+        }
         let offset = r.u32("mode offset")?;
         prog.modes.push(Mode {
             start_offset: offset,
@@ -86,7 +106,8 @@ pub fn decode_program(bytes: &[u8]) -> Result<CompiledProgram, DecodeError> {
     let mut pool = r.section_u32("constant pool")?;
     let count = pool.u16("constant count")?;
     for _ in 0..count {
-        let data = pool.short_bytes("constant")?.to_vec();
+        let len = pool.u32("constant length")? as usize;
+        let data = pool.take(len, "constant")?.to_vec();
         prog.constant_pool.entries.push(ConstantEntry { data });
     }
     pool.finish("trailing bytes after the constant pool")?;
@@ -296,9 +317,18 @@ mod tests {
 
     /// A program binary built by hand, in the layout `IR::Serializer` writes.
     fn sample() -> Vec<u8> {
+        program(
+            &[b"ab".to_vec(), b"ab".to_vec()],
+            &[(b"default", 0), (b"str", 5)],
+        )
+    }
+
+    /// The sample program with the given constant pool and mode list. The mode
+    /// names are always `["default", "str"]`.
+    fn program(constants: &[Vec<u8>], modes: &[(&[u8], u32)]) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"LKT1");
-        b.extend_from_slice(&3u16.to_be_bytes());
+        b.extend_from_slice(&4u16.to_be_bytes());
         b.extend_from_slice(&7u32.to_be_bytes());
         // token names: ["A"]
         b.extend_from_slice(&1u16.to_be_bytes());
@@ -310,19 +340,19 @@ mod tests {
             b.extend_from_slice(&(name.len() as u16).to_be_bytes());
             b.extend_from_slice(name);
         }
-        // modes: default -> 0, str -> 5
-        b.extend_from_slice(&2u16.to_be_bytes());
-        for (name, offset) in [(&b"default"[..], 0u32), (b"str", 5)] {
+        // modes
+        b.extend_from_slice(&(modes.len() as u16).to_be_bytes());
+        for (name, offset) in modes {
             b.extend_from_slice(&(name.len() as u16).to_be_bytes());
             b.extend_from_slice(name);
             b.extend_from_slice(&offset.to_be_bytes());
         }
-        // constant pool: ["ab", "ab"] (a duplicate keeps its own id)
+        // constant pool (the sample's duplicate "ab" keeps its own id)
         let mut pool = Vec::new();
-        pool.extend_from_slice(&2u16.to_be_bytes());
-        for _ in 0..2 {
-            pool.extend_from_slice(&2u16.to_be_bytes());
-            pool.extend_from_slice(b"ab");
+        pool.extend_from_slice(&(constants.len() as u16).to_be_bytes());
+        for c in constants {
+            pool.extend_from_slice(&(c.len() as u32).to_be_bytes());
+            pool.extend_from_slice(c);
         }
         b.extend_from_slice(&(pool.len() as u32).to_be_bytes());
         b.extend_from_slice(&pool);
@@ -434,8 +464,34 @@ mod tests {
         let mut bytes = sample();
         bytes[0] = b'X';
         assert_eq!(decode_program(&bytes).unwrap_err().offset, 0);
-        let mut bytes = sample();
-        bytes[5] = 2;
-        assert_eq!(decode_program(&bytes).unwrap_err().offset, 4);
+        // Version 3 (u16 constant lengths) is read by the Ruby side only.
+        for version in [2, 3, 5] {
+            let mut bytes = sample();
+            bytes[5] = version;
+            let err = decode_program(&bytes).unwrap_err();
+            assert_eq!((err.offset, err.reason), (4, "unsupported format version"));
+        }
+    }
+
+    #[test]
+    fn reads_a_constant_longer_than_u16() {
+        let big = vec![0xAB; 65_536];
+        let bytes = program(std::slice::from_ref(&big), &[(b"default", 0), (b"str", 5)]);
+        let prog = decode_program(&bytes).unwrap();
+        assert_eq!(prog.constant_pool.get(0), Some(&big[..]));
+    }
+
+    #[test]
+    fn rejects_a_mode_list_out_of_mode_id_order() {
+        let bytes = program(&[], &[(b"str", 5), (b"default", 0)]);
+        assert_eq!(
+            decode_program(&bytes).unwrap_err().reason,
+            "mode list is not in mode ID order"
+        );
+        let bytes = program(&[], &[(b"default", 0)]);
+        assert_eq!(
+            decode_program(&bytes).unwrap_err().reason,
+            "mode list does not match the mode names"
+        );
     }
 }

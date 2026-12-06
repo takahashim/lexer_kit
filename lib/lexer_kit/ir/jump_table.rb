@@ -24,6 +24,7 @@ module LexerKit
       # Encode to binary
       # @return [String]
       def to_binary
+        Limits.check!(@default_offset, Limits::U24_MAX, "jump table default offset")
         parts = []
 
         # Default offset (u24)
@@ -38,6 +39,8 @@ module LexerKit
 
         # Entries: [byte (u8), offset (u24)] pairs
         @entries.each do |byte, offset|
+          Limits.check!(byte, Limits::U8_MAX, "jump table byte")
+          Limits.check!(offset, Limits::U24_MAX, "jump table offset")
           parts << [
             byte,
             (offset >> 16) & 0xFF,

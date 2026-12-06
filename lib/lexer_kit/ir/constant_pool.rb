@@ -60,43 +60,65 @@ module LexerKit
         @entries.size
       end
 
-      # Encode to binary
+      # Encode to binary (format version 4: entry lengths are u32)
       # @return [String]
+      # @raise [ArgumentError] if the count or an entry length does not fit its field
       def to_binary
         parts = []
 
         # Count (u16)
-        parts << [@entries.size].pack("S>")
+        parts << [Limits.check!(@entries.size, Limits::U16_MAX, "number of constants")].pack("S>")
 
-        # Entries: [length (u16), bytes...]
+        # Entries: [length (u32), bytes...]
         @entries.each do |entry|
-          parts << [entry.bytesize].pack("S>")
+          parts << [Limits.check!(entry.bytesize, Limits::U32_MAX, "length of a constant")].pack("L>")
           parts << entry
         end
 
         parts.join
       end
 
-      # Decode from binary
+      # Decode from binary.
+      #
+      # Entries keep their positions: constant IDs in the instructions refer to them, so
+      # duplicates are kept as separate entries (as `add_uninterned` and `replace` make them).
       # @param bytes [String]
+      # @param format_version [Integer] 3 (u16 entry lengths) or 4 (u32 entry lengths)
       # @return [Array(ConstantPool, Integer)] [pool, bytes_consumed]
-      def self.from_binary(bytes)
+      # @raise [ArgumentError] if the data is truncated
+      def self.from_binary(bytes, format_version: Serializer::FORMAT_VERSION)
+        length_format, length_size = format_version >= 4 ? ["L>", 4] : ["S>", 2]
         pos = 0
 
-        count = bytes.byteslice(pos, 2).unpack1("S>")
+        count = read(bytes, pos, 2).unpack1("S>")
         pos += 2
 
         pool = new
         count.times do
-          len = bytes.byteslice(pos, 2).unpack1("S>")
-          pos += 2
+          len = read(bytes, pos, length_size).unpack1(length_format)
+          pos += length_size
 
-          value = bytes.byteslice(pos, len)
-          pool.add(value)
+          pool.append_decoded(read(bytes, pos, len))
           pos += len
         end
 
         [pool, pos]
+      end
+
+      def self.read(bytes, pos, len)
+        data = bytes.byteslice(pos, len)
+        raise ArgumentError, "constant pool is truncated" if data.nil? || data.bytesize != len
+
+        data
+      end
+      private_class_method :read
+
+      # Append a decoded entry at the next position (no interning).
+      # @api private
+      def append_decoded(value)
+        value = value.b.freeze
+        @index[value] = @entries.size unless @index.key?(value)
+        @entries << value
       end
 
       def inspect

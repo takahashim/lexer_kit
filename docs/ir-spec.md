@@ -90,6 +90,17 @@ Some opcodes split the 24-bit argument into two unsigned fields:
 - 8+8 split: upper 8 bits (min byte), lower 8 bits (max byte).
   Used by: `MATCH_RANGE` (`arg = (min << 8) | max`).
 
+The compiler raises `LexerKit::CompileError` when a value does not fit its field (it never drops the high bits and produces a different program).
+The 10+14 fields put these limits on a lexer definition:
+
+| Field | Maximum | Effect on definitions |
+|-------|---------|-----------------------|
+| Token ID of `EMIT_AND_JUMP` (upper 10 bits) | 1023 | User token IDs start at 8 in definition order, so at most 1016 tokens besides keywords |
+| DFA table ID of `DFA_RUN_IF_MATCH` (upper 10 bits) | 1023 | At most 1024 distinct regular expressions |
+| Constant ID of `MATCH_LITERAL_OR_JUMP`, `LITERAL_TRIE_COMMIT` (upper 10 bits) | 1023 | At most 1024 constants |
+| Definition order of `SET_MATCH` (upper 10 bits) | 1023 | At most 1024 tokens in one mode |
+| Jump target (lower 14 bits) | 16383 | About 16,000 instructions |
+
 ### 3.2 Opcode Reference
 
 #### DFA Operations
@@ -309,7 +320,7 @@ Nodes reference their outgoing edges by `[edge_start, edge_count)`. Edges are st
 ### 4.8 Loading into the Native Extension
 
 The native extension takes the CompiledProgram binary of §5.1 (`CompiledProgram#to_binary`) as is and reads it with `decode_program` of `lexer_kit_core`.
-Reading checks that every section length stays in range and that each section, and the whole binary, is consumed exactly.
+Reading checks that the format version is 4, that every section length stays in range, that each section and the whole binary are consumed exactly, and that `modes` is in the order of `mode_names` (Section 7.1).
 The constant pool keeps its entries by position (equal constants are not merged).
 Instruction operands (jump targets, table ids) are checked by the VM when it runs them.
 
@@ -343,7 +354,7 @@ CompiledProgram Binary Format:
 +----------------------------------------------+
 | Magic: "LKT1" (4 bytes)                      |
 +----------------------------------------------+
-| Format Version: u16 (current: 3)             |
+| Format Version: u16 (current: 4)             |
 +----------------------------------------------+
 | User Version: u32                            |
 +----------------------------------------------+
@@ -444,9 +455,12 @@ ConstantPool Binary Format:
 +----------------------------------------------+
 | count: u16                                   |
 | for each:                                    |
-|   len: u16, data: bytes                      |
+|   len: u32, data: bytes                      |
 +----------------------------------------------+
 ```
+
+Format version 3 wrote `len` as u16.
+A constant longer than 65,535 bytes (such as the trie of many literals) kept only the low 16 bits of its length and was corrupted when read back.
 
 ---
 
@@ -745,7 +759,7 @@ All integers are big-endian. The compiled binary is laid out as:
 
 ```
 magic[4]            = "LKT1"
-format_version      u16  (current: 3)
+format_version      u16  (current: 4)
 user_version        u32
 
 token_names:
@@ -785,7 +799,16 @@ instructions:
   entries           [4 bytes per instruction] * count
 ```
 
-`token_meta` stores JSON objects per token ID. The current reader requires format version 3.
+`token_meta` stores JSON objects per token ID.
+
+`modes` must list the names of `mode_names` in the same order.
+`PUSH_MODE` operands are mode IDs (positions in `mode_names`), and the VM finds a mode's start offset by its position in `modes`.
+A binary whose two lists disagree is rejected by both the Ruby `IR::Serializer` and the Rust `decode_program`.
+
+Only format version 4 is written.
+The Ruby reader reads versions 3 and 4 (version 3 has u16 constant lengths).
+The Rust `decode_program` reads version 4 only; the native extension receives the version 4 binary that Ruby re-encodes.
+A value that does not fit its field raises `ArgumentError` when encoding.
 
 ### 7.2 LKB1 Binary Container Format
 
@@ -798,7 +821,7 @@ header_version      u16  (current: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgram format version, current: 3)
+format_version      u16  (CompiledProgram format version, current: 4; 3 and 4 are read)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -971,10 +994,11 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | Limit | Recommended Value |
 |-------|-------------------|
 | Mode stack depth | 64 |
-| Token name length | 65535 bytes |
-| Constant string length | 65535 bytes |
+| Token name and mode name length | 65535 bytes |
+| Constant string length | 4294967295 bytes (65535 bytes in format version 3) |
 | DFA states | 65535 |
-| Instructions | 16777215 (24-bit) |
+| Instructions | 16777215 (24-bit); jump targets in the lower 14 bits limit it to about 16,000 in practice (Section 3.1.1) |
+| Tokens besides keywords | 1016 (Section 3.1.1) |
 
 ---
 
@@ -986,3 +1010,4 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | 1.1 | 2026-01 | Added `DFA_RUN_IF_MATCH` opcode with embedded fail target |
 | 1.2 | 2026-01 | Documented bytecode optimizations and new combined opcodes |
 | 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |
+| 1.4 | 2026-12 | Format version 4 (u32 constant lengths), the order of `modes` and `mode_names`, limits of split arguments |

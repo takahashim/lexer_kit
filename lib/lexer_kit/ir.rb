@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "ir/limits"
 require_relative "ir/opcode"
 require_relative "ir/instruction"
 require_relative "ir/dfa_table"

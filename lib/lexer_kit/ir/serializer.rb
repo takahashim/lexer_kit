@@ -6,7 +6,12 @@ module LexerKit
     # Extracted from CompiledProgram to separate serialization concerns.
     class Serializer
       MAGIC = "LKT1"
-      FORMAT_VERSION = 3 # v3: added token_meta
+      # v3: added token_meta
+      # v4: constant lengths are u32 (v3 wrote u16 and truncated longer constants)
+      FORMAT_VERSION = 4
+      # Versions decode reads. Version 3 is read so that artifacts made by lexer_kit 0.6
+      # and earlier keep working; encode writes FORMAT_VERSION only.
+      READABLE_FORMAT_VERSIONS = [3, 4].freeze
 
       # Encode a CompiledProgram to binary format.
       # @param program [CompiledProgram]
@@ -35,44 +40,45 @@ module LexerKit
         parts << [FORMAT_VERSION].pack("S>")
 
         # User version (u32)
-        parts << [program.version].pack("L>")
+        parts << [Limits.check!(program.version, Limits::U32_MAX, "user version")].pack("L>")
 
         # Token names
-        encode_string_array(parts, program.token_names)
+        encode_string_array(parts, program.token_names, "token name")
 
         # Mode names
-        encode_string_array(parts, program.mode_names)
+        encode_string_array(parts, program.mode_names, "mode name")
 
-        # Modes (name → offset mapping)
+        # Modes (name → offset), in mode ID order: PUSH_MODE operands index this list
         modes = program.mode_offsets
-        parts << [modes.size].pack("S>")
+        check_mode_order!(program.mode_names, modes.keys)
+        parts << [Limits.check!(modes.size, Limits::U16_MAX, "number of modes")].pack("S>")
         modes.each do |name, offset|
-          name_bytes = name.to_s.b
+          name_bytes = Limits.u16_string!(name, "a mode name")
           parts << [name_bytes.bytesize].pack("S>")
           parts << name_bytes
-          parts << [offset].pack("L>")
+          parts << [Limits.check!(offset, Limits::U32_MAX, "offset of mode #{name}")].pack("L>")
         end
 
         # Constant pool
         pool_binary = program.constant_pool.to_binary
-        parts << [pool_binary.bytesize].pack("L>")
+        parts << [Limits.check!(pool_binary.bytesize, Limits::U32_MAX, "size of the constant pool")].pack("L>")
         parts << pool_binary
 
         # DFA tables
-        encode_table_array(parts, program.dfa_tables)
+        encode_table_array(parts, program.dfa_tables, "DFA table")
 
         # Jump tables
-        encode_table_array(parts, program.jump_tables)
+        encode_table_array(parts, program.jump_tables, "jump table")
 
         # Keyword tables
-        encode_table_array(parts, program.keyword_tables)
+        encode_table_array(parts, program.keyword_tables, "keyword table")
 
         # Token metadata
         encode_token_meta(parts, program.token_meta)
 
         # Instructions
         instructions = program.instructions
-        parts << [instructions.size].pack("L>")
+        parts << [Limits.check!(instructions.size, Limits::U32_MAX, "number of instructions")].pack("L>")
         instructions.each do |instr|
           parts << instr.to_binary
         end
@@ -93,7 +99,9 @@ module LexerKit
 
         # Format version
         format_version = read_uint16
-        raise ArgumentError, "unsupported format version: #{format_version}" unless format_version == FORMAT_VERSION
+        unless READABLE_FORMAT_VERSIONS.include?(format_version)
+          raise ArgumentError, "unsupported format version: #{format_version}"
+        end
 
         # User version
         version = read_uint32
@@ -113,9 +121,13 @@ module LexerKit
           modes[name] = offset
         end
 
+        check_mode_order!(mode_names, modes.keys)
+
         # Constant pool
         pool_len = read_uint32
-        constant_pool, = ConstantPool.from_binary(read_bytes(pool_len))
+        pool_bytes = read_bytes(pool_len)
+        constant_pool, consumed = ConstantPool.from_binary(pool_bytes, format_version: format_version)
+        raise ArgumentError, "trailing bytes after the constant pool" unless consumed == pool_bytes.bytesize
 
         # DFA tables
         dfa_tables = decode_table_array(DFATable)
@@ -127,7 +139,7 @@ module LexerKit
         keyword_tables = decode_table_array(KeywordTable)
 
         # Token metadata
-        token_meta = format_version >= 3 ? decode_token_meta : {}
+        token_meta = decode_token_meta
 
         # Instructions
         instr_count = read_uint32
@@ -135,6 +147,7 @@ module LexerKit
         instr_count.times do
           instructions << Instruction.from_binary(read_bytes(4))
         end
+        raise ArgumentError, "trailing bytes after the program" unless @pos == @bytes.bytesize
 
         CompiledProgram.new(
           instructions: instructions,
@@ -152,22 +165,33 @@ module LexerKit
 
       private
 
+      # The mode list (name → offset) must be in mode ID order, the order of mode_names:
+      # PUSH_MODE operands are mode IDs, and the VM finds a mode's offset by its position in
+      # the mode list. A program whose two lists disagree would enter the wrong mode, so it is
+      # rejected rather than reordered.
+      def check_mode_order!(mode_names, mode_list_names)
+        return if mode_names.map(&:to_sym) == mode_list_names.map(&:to_sym)
+
+        raise ArgumentError,
+              "mode list #{mode_list_names.inspect} is not in mode ID order #{mode_names.inspect}"
+      end
+
       # Encode an array of symbol names as length-prefixed strings.
-      def encode_string_array(parts, names)
-        parts << [names.size].pack("S>")
+      def encode_string_array(parts, names, what)
+        parts << [Limits.check!(names.size, Limits::U16_MAX, "number of #{what}s")].pack("S>")
         names.each do |name|
-          name_bytes = name.to_s.b
+          name_bytes = Limits.u16_string!(name, "a #{what}")
           parts << [name_bytes.bytesize].pack("S>")
           parts << name_bytes
         end
       end
 
       # Encode an array of tables (DFA, Jump, Keyword).
-      def encode_table_array(parts, tables)
-        parts << [tables.size].pack("S>")
+      def encode_table_array(parts, tables, what)
+        parts << [Limits.check!(tables.size, Limits::U16_MAX, "number of #{what}s")].pack("S>")
         tables.each do |table|
           table_binary = table.to_binary
-          parts << [table_binary.bytesize].pack("L>")
+          parts << [Limits.check!(table_binary.bytesize, Limits::U32_MAX, "size of a #{what}")].pack("L>")
           parts << table_binary
         end
       end
@@ -197,6 +221,8 @@ module LexerKit
       # Read raw bytes.
       def read_bytes(len)
         data = @bytes.byteslice(@pos, len)
+        raise ArgumentError, "program binary is truncated at byte #{@pos}" if data.nil? || data.bytesize != len
+
         @pos += len
         data
       end
@@ -221,11 +247,10 @@ module LexerKit
       # Format: [count: u16] [token_id: u16, json_len: u16, json: bytes]×n
       def encode_token_meta(parts, token_meta)
         require "json"
-        parts << [token_meta.size].pack("S>")
+        parts << [Limits.check!(token_meta.size, Limits::U16_MAX, "number of token metadata entries")].pack("S>")
         token_meta.each do |token_id, meta|
-          json = JSON.generate(meta)
-          json_bytes = json.b
-          parts << [token_id, json_bytes.bytesize].pack("S>S>")
+          json_bytes = Limits.u16_string!(JSON.generate(meta), "token metadata")
+          parts << [Limits.check!(token_id, Limits::U16_MAX, "token ID of token metadata"), json_bytes.bytesize].pack("S>S>")
           parts << json_bytes
         end
       end
