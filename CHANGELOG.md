@@ -31,6 +31,7 @@
 - A keyword lookup made for a skipped token gave its keyword ID to the next emitted token.
 - The VM no longer returns the tokens so far when it stops abnormally. Mode stack overflow, the step and zero-progress limits, an unknown opcode and a jump outside the program raise `LexerKit::VMError` (mode stack overflow raised `RuntimeError` before).
 - The native extension rejects program binaries that the VM would misread instead of failing: mode 0 other than `default`, a mode name listed twice, a mode starting outside the instructions, a `PUSH_MODE` of a mode that does not exist, and DFA byte classes or transitions out of range.
+- A malformed program could commit a match that ends past the input, after which the VM panicked or emitted tokens without end. It now stops with `LexerKit::VMError`.
 - Two regular expressions with the same source but different options (for example `/fo+/` and `/fo+/i`) shared one DFA.
 - `\d`, `\w` and `\s` inside a character class matched the letters `d`, `w` and `s`; `[\d.]+` did not match digits. An escaped non-ASCII character (`\あ`) became one wrong byte.
 - `check_conflicts` (and `lexer_kit compile --dry-run` / `--verbose`) failed on a mode with a `delimited` token, or on a literal beside a `utf8_range` token. It no longer reports a literal that a regex matches only in part, and finds overlaps with multibyte characters.

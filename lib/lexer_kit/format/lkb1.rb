@@ -66,8 +66,8 @@ module LexerKit
           raise LexerKit::IntegrityError, "Unsupported format version: #{header[:format_version]}"
         end
 
+        # from_binary loads the native program too
         program = IR::CompiledProgram.from_binary(decoded[:payload])
-        program.load_native! if LexerKit.native?
         new(program, meta: decoded[:meta])
       rescue ArgumentError, LexerKit::InvalidBinaryError => e
         raise LexerKit::IntegrityError, e.message

@@ -660,9 +660,25 @@ fn op_clear_best(vm: &mut VmState) {
     vm.ip += 1;
 }
 
+/// Whether the best match ends inside the input. A malformed program can commit a stale best
+/// match after `mark` has moved; `pos` must never pass the end of the input.
+#[inline]
+fn commit_fits(vm: &mut VmState) -> bool {
+    match vm.mark.checked_add(vm.best_match_len) {
+        Some(end) if end <= vm.bytes.len() => true,
+        _ => {
+            vm.error = Some("invalid program: a match ends past the input");
+            false
+        }
+    }
+}
+
 /// OP_COMMIT_BEST: Jump to best match action or default
 fn op_commit_best(vm: &mut VmState, arg: u32) -> VmResult {
     if vm.best_match_len > 0 {
+        if !commit_fits(vm) {
+            return VmResult::Halt;
+        }
         vm.pos = vm.mark + vm.best_match_len;
         if validate_jump(vm.best_match_ip, vm.prog) == VmResult::Halt {
             return VmResult::Halt;
@@ -711,6 +727,9 @@ fn op_literal_trie_commit(vm: &mut VmState, arg: u32) -> VmResult {
 
     // COMMIT_BEST
     if vm.best_match_len > 0 {
+        if !commit_fits(vm) {
+            return VmResult::Halt;
+        }
         vm.pos = vm.mark + vm.best_match_len;
         if validate_jump(vm.best_match_ip, vm.prog) == VmResult::Halt {
             return VmResult::Halt;
@@ -798,7 +817,8 @@ mod kani_proofs {
     }
 
     /// COMMIT_BEST commits the best match correctly on the real VM:
-    ///   - best_match_len > 0  => pos = mark + best_match_len, ip = best_match_ip
+    ///   - best_match_len > 0  => pos = mark + best_match_len, ip = best_match_ip,
+    ///     if that end is inside the input; otherwise it halts with an error
     ///   - best_match_len == 0 => ip = arg (default), pos unchanged
     ///   - in both cases a Continue result leaves ip pointing at a valid
     ///     instruction (validate_jump rejects out-of-bounds action ips).
@@ -810,16 +830,15 @@ mod kani_proofs {
         const N: usize = 4; // instruction count; valid ip is 0..N
 
         let prog = prog_with_instructions(N);
-        let bytes: [u8; 0] = [];
+        let bytes: [u8; 4] = kani::any();
         let mut vm = VmState::new(&prog, &bytes);
 
-        // Symbolic best match. mark / best_match_len are bounded so that
-        // `mark + best_match_len` does not overflow (in the VM they are bounded
-        // by the input length); best_match_ip / arg are unconstrained to model
+        // Symbolic best match. mark and best_match_len are unconstrained, so a
+        // malformed program's commit past the input (or an overflowing end) is
+        // covered; best_match_ip / arg are unconstrained to model
         // arbitrary/malformed action offsets.
         let mark: usize = kani::any();
         let best_len: usize = kani::any();
-        kani::assume(mark <= 1_000_000 && best_len <= 1_000_000);
         let best_ip: u32 = kani::any();
         let arg: u32 = kani::any();
 
@@ -833,13 +852,22 @@ mod kani_proofs {
             // JumpValid: committed ip is always in bounds.
             assert!((vm.ip as usize) < prog.instructions.len());
             if best_len > 0 {
-                // CommitCorrect: pos advanced to mark+best_len, jumped to best_ip.
+                // CommitCorrect: pos advanced to mark+best_len, inside the input,
+                // jumped to best_ip.
+                assert!(mark + best_len <= bytes.len());
                 assert!(vm.pos == mark + best_len);
                 assert!(vm.ip == best_ip);
             } else {
                 // NoMatchCommit: jumped to the default arg.
                 assert!(vm.ip == arg);
             }
+        } else if best_len > 0
+            && mark
+                .checked_add(best_len)
+                .is_none_or(|end| end > bytes.len())
+        {
+            // A commit past the input stops with an error.
+            assert!(vm.error.is_some());
         }
     }
 

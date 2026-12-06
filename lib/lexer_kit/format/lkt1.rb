@@ -71,8 +71,8 @@ module LexerKit
           raise LexerKit::IntegrityError, "Length mismatch: expected #{container[:uncompressed_len]}, got #{binary.bytesize}"
         end
 
+        # from_binary loads the native program too
         program = IR::CompiledProgram.from_binary(binary)
-        program.load_native! if LexerKit.native?
         new(program)
       rescue JSON::ParserError => e
         raise LexerKit::IntegrityError, "Invalid JSON: #{e.message}"

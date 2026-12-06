@@ -38,13 +38,7 @@ module LexerKit
       # @param name [Symbol] keyword token name
       # @param value [String] keyword string
       def keyword(name, value)
-        location = caller_locations(1, 1).first
-        name = dsl_name(name, location)
-        if name == :INVALID
-          raise LexerKit::BuildError.from_location(location, ":INVALID is reserved for error tokens")
-        end
-
-        @keywords[value.freeze] = name
+        add_keyword(name, value, caller_locations(1, 1).first)
       end
 
       # Define multiple keywords at once
@@ -56,10 +50,11 @@ module LexerKit
       #   # keyword :ELSE, "else"
       #   # keyword :WHILE, "while"
       def define_keywords(*names)
+        location = caller_locations(1, 1).first
         names.each do |name|
           token_name = name.to_s.upcase.to_sym
           value = name.to_s.downcase
-          keyword(token_name, value)
+          add_keyword(token_name, value, location)
         end
       end
 
@@ -103,6 +98,7 @@ module LexerKit
           raise LexerKit::BuildError.from_location(location, message)
         end
         location = caller_locations(1, 1).first
+        name = dsl_name(name, location)
 
         token_def = add_delimited_token(
           name: name,
@@ -222,6 +218,16 @@ module LexerKit
       return name.to_sym if name.is_a?(String) && !name.empty?
 
       raise LexerKit::BuildError.from_location(location, "a name must be a Symbol or String, got #{name.inspect}")
+    end
+
+    # Define a keyword, reporting errors at location (the user's call, not this file).
+    def add_keyword(name, value, location)
+      name = dsl_name(name, location)
+      if name == :INVALID
+        raise LexerKit::BuildError.from_location(location, ":INVALID is reserved for error tokens")
+      end
+
+      @keywords[value.freeze] = name
     end
 
     # Generate unique internal mode name for scan_until etc.

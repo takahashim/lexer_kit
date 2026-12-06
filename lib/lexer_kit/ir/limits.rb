@@ -33,8 +33,13 @@ module LexerKit
 
       # UTF-8 bytes of a string whose length is written as u16.
       # @return [String] binary string
+      # @raise [ArgumentError] if the string is too long or cannot be converted to UTF-8
       def u16_string!(string, what)
-        bytes = string.to_s.encode(Encoding::UTF_8).b
+        bytes = begin
+          string.to_s.encode(Encoding::UTF_8).b
+        rescue EncodingError => e
+          raise ArgumentError, "#{what} (#{string.inspect}) cannot be written as UTF-8: #{e.message}"
+        end
         check!(bytes.bytesize, U16_MAX, "length of #{what}")
         bytes
       end

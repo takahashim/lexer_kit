@@ -119,5 +119,21 @@ RSpec.describe LexerKit::Builder::Validator do
       expect(program.token_names).to include(:OPEN, :CLOSE)
       expect(program.mode_id(:inner)).not_to be_nil
     end
+
+    it "takes a String delimited name as a Symbol, and rejects INVALID there too" do
+      program = LexerKit.build do
+        delimited "TEXT", delimiter: "{[" do
+          token :CLOSE, "]}", pop: true
+        end
+      end.compile
+      expect(program.token_names).to include(:TEXT)
+      expect { LexerKit.build { delimited "INVALID", delimiter: "{[" }.compile }
+        .to raise_error(LexerKit::BuildError, /reserved/)
+    end
+
+    it "reports a name that is not UTF-8 as CompileError" do
+      name = "\xFF".b.to_sym
+      expect { LexerKit.build { token name, "a" }.compile }.to raise_error(LexerKit::CompileError, /UTF-8/)
+    end
   end
 end

@@ -73,7 +73,10 @@ pub fn step(vm: &mut VmState) -> StepResult {
                 return StepResult::Halt;
             }
             VmResult::Continue => {
-                if vm.mark != mark {
+                // Only a mark that moved forward inside the input starts a new budget: a
+                // malformed program can move it past the end (COMMIT_BEST of a stale best
+                // match) without reading input, and must not loop forever.
+                if vm.mark > mark && vm.mark <= vm.bytes.len() {
                     step_count = 0;
                 }
             }
@@ -370,6 +373,40 @@ mod tests {
         prog.instructions = vec![ins(0xEE, 0)];
         prog.modes.push(Mode { start_offset: 0 });
         assert!(collect_tokens(&prog, b"x").is_err());
+    }
+
+    /// A stale best match committed again and again moves `mark` past the input without
+    /// reading it: the step budget must still end the loop.
+    #[test]
+    fn test_commit_past_the_input_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.dfa_tables.push(dfa_byte(b'a', false));
+        prog.instructions = vec![
+            ins(opcodes::OP_MARK, 0),                 // 0
+            ins(opcodes::OP_DFA_RUN, 0),              // 1
+            ins(opcodes::OP_SET_MATCH, packed(0, 3)), // 2
+            ins(opcodes::OP_MARK, 0),                 // 3
+            ins(opcodes::OP_COMMIT_BEST, 3),          // 4
+        ];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"a").is_err());
+    }
+
+    /// A commit of a best match that ends past the input stops instead of moving `pos` there.
+    #[test]
+    fn test_commit_beyond_the_input_is_an_error() {
+        let mut prog = CompiledProgram::new();
+        prog.dfa_tables.push(dfa_byte(b'a', false));
+        prog.instructions = vec![
+            ins(opcodes::OP_MARK, 0),                 // 0
+            ins(opcodes::OP_DFA_RUN, 0),              // 1
+            ins(opcodes::OP_SET_MATCH, packed(0, 4)), // 2
+            ins(opcodes::OP_COMMIT_BEST, 4),          // 3
+            ins(opcodes::OP_EMIT, 8),                 // 4
+            ins(opcodes::OP_JUMP, 3),                 // 5
+        ];
+        prog.modes.push(Mode { start_offset: 0 });
+        assert!(collect_tokens(&prog, b"a").is_err());
     }
 
     #[test]
