@@ -256,8 +256,8 @@ function dfa_run(table, input, pos):
 
 ```
 JumpTable {
-    entries:        Map<u8, u32>   # バイト → 命令オフセット
-    default_offset: u32            # マッチしないバイトのオフセット
+    entries:        Map<u8, u24>   # バイト → 命令オフセット
+    default_offset: u24            # マッチしないバイトのオフセット
 }
 ```
 
@@ -437,10 +437,10 @@ DFATable バイナリフォーマット:
 ```
 JumpTable バイナリフォーマット:
 +----------------------------------------------+
-| default_offset: u32                          |
+| default_offset: u24                          |
 +----------------------------------------------+
 | entry_count: u16                             |
-| 各要素: byte: u8, offset: u32                |
+| 各要素: byte: u8, offset: u24                |
 +----------------------------------------------+
 ```
 
@@ -898,6 +898,55 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 `.lkb1` は `magic` / `header_version` / `format_version` と payload の `sha256` を検証してから payload をパースする。
 生バイナリは `magic` と `format_version` を検証してから直接パースする。
 
+### 7.5 CLI での使い方
+
+```bash
+# DSL を .lkt1（JSON コンテナ）にコンパイルする
+lexer_kit compile json_lexer.rb
+# => json_lexer.lkt1
+
+# DSL を .lkb1（バイナリコンテナ）にコンパイルする
+lexer_kit compile json_lexer.rb -o json_lexer.lkb1
+
+# 出力先を指定してコンパイルする
+lexer_kit compile json_lexer.rb -o output.lkt1
+```
+
+### 7.6 読み込み
+
+```ruby
+# カレントディレクトリから読み込む
+program = LexerKit.load_lexer("json_lexer.lkt1")
+program = LexerKit.load_lexer("json_lexer.lkb1")
+
+# 基準を明示したパスで読み込む
+program = LexerKit.load_lexer(File.expand_path("lexers/json_lexer.lkt1", __dir__))
+program = LexerKit.load_lexer(File.expand_path("lexers/json_lexer.lkb1", __dir__))
+
+# 低レベルのバイナリ API
+binary = compiled_program.to_binary
+program = LexerKit::IR::CompiledProgram.from_binary(binary)
+```
+
+### 7.7 パスの解決
+
+`LexerKit.load_lexer` は引数 `path` を1つだけ受け取る。
+相対パスは、カレントディレクトリ（`Dir.pwd`）から解決する。
+ライブラリのコードでは、`File.expand_path(..., __dir__)` で絶対パスを作る。
+
+```ruby
+# lib/my_gem/parser.rb の中で
+
+# lib/my_gem/json.lkt1 を読み込む
+LexerKit.load_lexer(File.expand_path("json.lkt1", __dir__))
+
+# lib/my_gem/lexers/json.lkb1 を読み込む
+LexerKit.load_lexer(File.expand_path("lexers/json.lkb1", __dir__))
+
+# data/lexers/json.lkt1 を読み込む（lib/my_gem/ から見たパス）
+LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
+```
+
 ---
 
 ## 付録A: オペコード一覧
@@ -964,8 +1013,9 @@ lkt1フォーマットはコンパイル済みバイナリを圧縮付きJSONコ
 
 | バージョン | 日付 | 変更内容 |
 |-----------|------|---------|
-| 1.4 | 2026-12 | フォーマットバージョン4（定数長を u32 に）、`modes` と `mode_names` の順序の条件、分割引数の上限を追加 |
-| 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
-| 1.2 | 2026-01 | バイトコード最適化と統合オペコードを反映 |
-| 1.1 | 2026-01 | `DFA_RUN_IF_MATCH`オペコード（失敗時ジャンプ先埋め込み）を追加 |
 | 1.0 | 2026-01 | 初版 |
+| 1.1 | 2026-01 | `DFA_RUN_IF_MATCH`オペコード（失敗時ジャンプ先埋め込み）を追加 |
+| 1.2 | 2026-01 | バイトコード最適化と統合オペコードを反映 |
+| 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
+| 1.4 | 2026-12 | フォーマットバージョン4（定数長を u32 に）、`modes` と `mode_names` の順序の条件、分割引数の上限を追加 |
+| 1.5 | 2026-12 | 実行時エラーによる停止（6.2節）、読み込み時の検査（4.7節）を追加。ジャンプテーブルの幅を u24 に訂正 |

@@ -337,14 +337,14 @@ LexerKitには `lib.rs` が2つあります。
 
     → VMがトークンを識別した際に呼び出され、`EmitResult` 構造体に必要な情報をまとめて返します。
 
-4.  **`OP_JUMP_IF_FAIL`**: 条件分岐（失敗時ジャンプ）
+4.  **`OP_JUMP_IF_EOF`**: 条件分岐（入力の終わりならジャンプ）
 
     ```rust
-    OP_JUMP_IF_FAIL => {
-        if vm.failed { // 直前のオペコードがマッチに失敗していれば
+    OP_JUMP_IF_EOF => {
+        if vm.is_eof() { // 入力を読み終えていれば
             vm.ip = arg;  // `arg` で指定された命令アドレスへジャンプ
         } else {
-            vm.ip += 1;   // 成功していれば次の命令へ進む
+            vm.ip += 1;   // そうでなければ次の命令へ進む
         }
         (VmResult::Continue, None)
     }
@@ -463,7 +463,7 @@ LexerKitには `lib.rs` が2つあります。
         - `OP_MARK`: トークンの開始位置を記録します。
         - `OP_DFA_RUN`: DFA（決定性有限オートマトン）が入力バイト列に対してマッチングを行います。
         - `OP_EMIT`: トークンが識別されると、その情報 (`token_id`, `start`, `length`) が生成されます。
-        - `OP_JUMP_IF_FAIL`: マッチの成否に応じてVMの命令ポインタがジャンプします。
+        - `OP_DFA_RUN_IF_MATCH`: DFA でマッチし、失敗したら引数の命令位置へジャンプします。
     - これらのオペコードは `VmState` を変更し、最終的に `VmResult::Emit` か `VmResult::Halt` を返します（第9章参照）。
 
 6.  **`fast_stream.rs`**: トークンをバッファに格納し、`LexStream` を作る

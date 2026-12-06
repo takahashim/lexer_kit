@@ -251,8 +251,8 @@ Jump tables map bytes to instruction offsets for first-byte dispatch.
 
 ```
 JumpTable {
-    entries:        Map<u8, u32>   # Byte → instruction offset
-    default_offset: u32            # Offset for unmatched bytes
+    entries:        Map<u8, u24>   # Byte → instruction offset
+    default_offset: u24            # Offset for unmatched bytes
 }
 ```
 
@@ -432,10 +432,10 @@ DFATable Binary Format:
 ```
 JumpTable Binary Format:
 +----------------------------------------------+
-| default_offset: u32                          |
+| default_offset: u24                          |
 +----------------------------------------------+
 | entry_count: u16                             |
-| for each: byte: u8, offset: u32              |
+| for each: byte: u8, offset: u24              |
 +----------------------------------------------+
 ```
 
@@ -1020,3 +1020,4 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | 1.2 | 2026-01 | Documented bytecode optimizations and new combined opcodes |
 | 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |
 | 1.4 | 2026-12 | Format version 4 (u32 constant lengths), the order of `modes` and `mode_names`, limits of split arguments |
+| 1.5 | 2026-12 | Runtime errors that stop the VM (Section 6.2), checks made when loading (Section 4.7); jump table offsets corrected to u24 |

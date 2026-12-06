@@ -8,12 +8,12 @@ module LexerKit
   # Supports LKT1 (JSON-based) and LKB1 (binary) formats.
   #
   # @example Loading a lexer
-  #   program = LexerKit::Format::LKT1.load("lexer.lkt1")
-  #   program = LexerKit::Format::LKB1.load("lexer.lkb1")
+  #   program = LexerKit::Format::LKT1.load("lexer.lkt1").program
+  #   program = LexerKit::Format::LKB1.load("lexer.lkb1").program
   #
   # @example Saving a lexer
-  #   LexerKit::Format::LKT1.save(program, "lexer.lkt1")
-  #   LexerKit::Format::LKB1.save(program, "lexer.lkb1")
+  #   LexerKit::Format::LKT1.save(program, path: "lexer.lkt1")
+  #   LexerKit::Format::LKB1.save(program, path: "lexer.lkb1")
   module Format
   end
 end

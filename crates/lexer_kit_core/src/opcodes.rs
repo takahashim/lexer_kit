@@ -1,7 +1,7 @@
 //! Opcode definitions and handlers
 //!
 //! This module defines all opcodes and their execution handlers.
-//! Must match lib/lexer_kit/ir/opcode.rb and ext/lexer_kit/lexer_kit_ext.h
+//! The opcode values must match lib/lexer_kit/ir/opcode.rb.
 
 use crate::dfa::{match_literal, scan_until, scan_until_escape};
 use crate::trie;

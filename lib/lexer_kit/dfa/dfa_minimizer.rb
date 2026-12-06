@@ -2,7 +2,7 @@
 
 module LexerKit
   module DFA
-    # DFAMinimizer reduces DFA state count using Hopcroft's algorithm.
+    # DFAMinimizer reduces DFA state count by partition refinement (Moore's algorithm).
     # Merges equivalent states while preserving language recognition.
     class DFAMinimizer
       # @param state_count [Integer] number of states (including dead state 0)
@@ -24,7 +24,7 @@ module LexerKit
         # 1. Initial partition: group by acceptance status and token_id
         partitions = build_initial_partitions
 
-        # 2. Refine partitions using Hopcroft's algorithm
+        # 2. Split partitions until no state's transitions tell its partition apart
         partitions = refine_partitions(partitions)
 
         # 3. Build minimized DFA

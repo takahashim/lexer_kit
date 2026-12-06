@@ -11,9 +11,9 @@ pub struct DfaMatch {
 }
 
 impl DfaTable {
-    /// Run DFA on input bytes, returning the match length and token ID.
+    /// Run DFA on input bytes, returning the length of the longest match.
     ///
-    /// Returns None if no match, Some((length, token_id)) on match.
+    /// Returns None if no state accepts. The accept token value only marks a state as accepting.
     /// Supports zero-length matches (e.g., "a*" matching empty string).
     pub fn run(&self, bytes: &[u8]) -> Option<DfaMatch> {
         // Safety check: verify DFA has valid dimensions

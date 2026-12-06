@@ -1,6 +1,6 @@
 //! Core data structures for the LexerKit Rust VM
 //!
-//! These structures mirror the C implementation for binary compatibility.
+//! The tables are the in-memory forms of what `format::decode_program` reads (docs/ir-spec.md 4.7).
 
 /// DFA special values
 pub const DFA_DEAD_STATE: u16 = 0;

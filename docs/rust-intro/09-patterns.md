@@ -341,11 +341,11 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
             vm.ip = arg; // 命令ポインタを `arg` で指定されたアドレスに設定
             (VmResult::Continue, None)
         }
-        OP_JUMP_IF_FAIL => {
-            if vm.failed {
-                vm.ip = arg; // マッチ失敗していればジャンプ
+        OP_JUMP_IF_EOF => {
+            if vm.is_eof() {
+                vm.ip = arg; // 入力の終わりならジャンプ
             } else {
-                vm.ip += 1; // 成功していれば次の命令へ
+                vm.ip += 1; // そうでなければ次の命令へ
             }
             (VmResult::Continue, None)
         }

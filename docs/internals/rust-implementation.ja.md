@@ -114,7 +114,7 @@ sequenceDiagram
 | `lib.rs` | - | 公開するモジュールと `decode_program`、`TokenBuffer` の再公開 |
 | `format.rs` | `format` | 本体（`IR::Serializer` のバイト列）の読み込みと検査 |
 | `types.rs` | `types` | データ構造（VmState, DfaTable, Instruction等） |
-| `opcodes.rs` | `opcodes` | オペコード定義とハンドラ（32個） |
+| `opcodes.rs` | `opcodes` | オペコード定義とハンドラ（25個） |
 | `vm.rs` | `vm` | VM実行ループ、トークン収集 |
 | `dfa.rs` | `dfa` | DFA実行、scan_until、リテラルマッチ |
 | `trie.rs` | `trie` | リテラルトライ探索 |
@@ -484,17 +484,19 @@ pub fn step(vm: &mut VmState) -> StepResult {
         let instr = &vm.prog.instructions[vm.ip as usize];
         step_count += 1;
 
-        // 無限ループ検出
+        // 無限ループ検出（入力を消費しないまま実行した命令の数）
         if step_count > MAX_STEPS_PER_TOKEN {
+            vm.error = Some("step limit exceeded: ...");
             return StepResult::Halt;
         }
 
-        // HALT命令
+        // HALT命令（正常な終了）
         if instr.opcode == OP_HALT {
             return StepResult::Halt;
         }
 
         // オペコード実行
+        let mark = vm.mark;
         let (result, emit) = opcodes::execute(vm, instr.opcode, instr.arg());
 
         match result {
@@ -503,14 +505,28 @@ pub fn step(vm: &mut VmState) -> StepResult {
                     return StepResult::Emit(emit_result);
                 }
             }
-            VmResult::Halt => return StepResult::Halt,
-            VmResult::Continue => {}
+            // HALT 以外の停止はすべて誤り
+            VmResult::Halt => {
+                if vm.error.is_none() {
+                    vm.error = Some("invalid program: ...");
+                }
+                return StepResult::Halt;
+            }
+            // 読み飛ばしで入力を消費したら、数え直す
+            VmResult::Continue => {
+                if vm.mark != mark {
+                    step_count = 0;
+                }
+            }
         }
     }
 
     StepResult::Halt
 }
 ```
+
+`collect_tokens` は `vm.error` が入っていれば `Err` を返し、それまでに集めたトークンは捨てます。
+拡張はこれを `LexerKit::VMError` にします。
 
 ### 4.2 emit / skip / jump の流れ
 
@@ -533,7 +549,7 @@ pub fn step(vm: &mut VmState) -> StepResult {
 │   EMIT token_id                 │                           │
 │     │  yield(token_id,          │                           │
 │     │        mark,              ▼                           │
-│     │        pos - mark)   JUMP_IF_FAIL                     │
+│     │        pos - mark)   失敗時のジャンプ先               │
 │     │  mark = pos               │                           │
 │     ▼                           ▼                           │
 │   JUMP loop_start          エラー処理                        │
@@ -629,7 +645,7 @@ fn check_zero_progress(vm: &mut VmState) -> VmResult {
 
 ## 5. オペコード体系
 
-### 5.1 オペコード一覧（32個）
+### 5.1 オペコード一覧（25個）
 
 | カテゴリ | オペコード | 値 | 説明 |
 |----------|-----------|-----|------|
@@ -642,7 +658,6 @@ fn check_zero_progress(vm: &mut VmState) -> VmResult {
 | | `OP_MATCH_LITERAL_OR_JUMP` | 0x16 | リテラルマッチ（失敗時ジャンプ） |
 | **分岐** | `OP_SWITCH_BYTE` | 0x20 | バイトでジャンプテーブル参照 |
 | | `OP_JUMP` | 0x21 | 無条件ジャンプ |
-| | `OP_JUMP_IF_FAIL` | 0x23 | 失敗時ジャンプ |
 | | `OP_JUMP_IF_EOF` | 0x24 | EOF時ジャンプ |
 | **モード** | `OP_PUSH_MODE` | 0x30 | モードプッシュ |
 | | `OP_POP_MODE` | 0x31 | モードポップ |
@@ -653,11 +668,7 @@ fn check_zero_progress(vm: &mut VmState) -> VmResult {
 | | `OP_EMIT_AND_JUMP` | 0x44 | 出力+ジャンプ |
 | | `OP_KEYWORD_LOOKUP` | 0x45 | キーワード検索 |
 | | `OP_LITERAL_TRIE_RUN` | 0x46 | Trie実行 |
-| | `OP_SET_MATCH_ORDER` | 0x47 | マッチ順序設定 |
-| | `OP_SET_MATCH_IP` | 0x48 | マッチIP設定 |
 | | `OP_CLEAR_BEST` | 0x49 | 最良マッチクリア |
-| | `OP_UPDATE_BEST` | 0x4A | 最良マッチ更新 |
-| | `OP_RESET_POS` | 0x4B | 位置リセット |
 | | `OP_COMMIT_BEST` | 0x4C | 最良マッチ確定 |
 | | `OP_SET_MATCH` | 0x4D | SET_ORDER + SET_IP |
 | | `OP_LITERAL_TRIE_COMMIT` | 0x4E | CLEAR + TRIE + COMMIT |
@@ -670,11 +681,11 @@ fn check_zero_progress(vm: &mut VmState) -> VmResult {
 
 | 統合オペコード | 等価な命令列 |
 |---------------|-------------|
-| `DFA_RUN_IF_MATCH` | `DFA_RUN` + `JUMP_IF_FAIL` |
+| `DFA_RUN_IF_MATCH` | `DFA_RUN` + 失敗時のジャンプ |
 | `EMIT_AND_JUMP` | `EMIT` + `JUMP` |
 | `EMIT_SKIP_AND_JUMP` | `EMIT_SKIP` + `JUMP` |
-| `MATCH_LITERAL_OR_JUMP` | `MATCH_LITERAL` + `JUMP_IF_FAIL` |
-| `SET_MATCH` | `SET_MATCH_ORDER` + `SET_MATCH_IP` |
+| `MATCH_LITERAL_OR_JUMP` | `MATCH_LITERAL` + 失敗時のジャンプ |
+| `SET_MATCH` | マッチの順序とアクションの命令位置の設定 |
 | `LITERAL_TRIE_COMMIT` | `CLEAR_BEST` + `LITERAL_TRIE_RUN` + `COMMIT_BEST` |
 
 **PackedArg形式:**
@@ -685,14 +696,10 @@ let dfa_id = packed.upper as usize;
 let fail_target = packed.lower;
 ```
 
-### 5.3 旧互換オペコードの扱い
+### 5.3 削除したオペコード
 
-以下のオペコードは旧バージョンとの互換性のために残されています:
-
-- `OP_SET_MATCH_ORDER` / `OP_SET_MATCH_IP`: 現在は `OP_SET_MATCH` に統合
-- `OP_CLEAR_BEST` / `OP_UPDATE_BEST` / `OP_RESET_POS`: `LITERAL_TRIE_COMMIT` で代替可能
-
-新規コンパイルでは統合オペコードが優先されますが、旧バージョンのバイナリファイルをロードするために個別オペコードも引き続きサポートされます。
+`JUMP_IF_FAIL`（0x23）、`SET_MATCH_ORDER`（0x47）、`SET_MATCH_IP`（0x48）、`UPDATE_BEST`（0x4A）、`RESET_POS`（0x4B）は、統合オペコードに置き換えて削除しました。
+これらの値を持つ命令は未知のオペコードとして扱い、VM はエラーで停止します。
 
 ---
 
@@ -1251,12 +1258,12 @@ Miriは以下を検出:
 
 | ファイル | 行数目安 | 責務 |
 |----------|---------|------|
-| `ext/lexer_kit_rust/src/lib.rs` | 180 | Rubyエントリポイント、RustHandle、RustNative |
+| `ext/lexer_kit_rust/src/lib.rs` | 230 | Rubyエントリポイント、RustHandle、RustNative |
 | `ext/lexer_kit_rust/src/fast_stream.rs` | 130 | LexStreamクラス |
-| `crates/lexer_kit_core/src/format.rs` | 500 | 本体の読み込み |
+| `crates/lexer_kit_core/src/format.rs` | 600 | 本体の読み込み |
 | `crates/lexer_kit_core/src/types.rs` | 320 | データ構造定義 |
 | `crates/lexer_kit_core/src/opcodes.rs` | 1060 | オペコードハンドラ |
-| `crates/lexer_kit_core/src/vm.rs` | 260 | VM実行ループ |
+| `crates/lexer_kit_core/src/vm.rs` | 380 | VM実行ループ |
 | `crates/lexer_kit_core/src/dfa.rs` | 440 | DFA/scan_until実装 |
 | `crates/lexer_kit_core/src/trie.rs` | 240 | Trie実装 |
 | `crates/lexer_kit_core/src/token_buffer.rs` | 130 | トークンバッファ |

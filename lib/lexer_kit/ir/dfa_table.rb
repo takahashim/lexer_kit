@@ -5,9 +5,9 @@ module LexerKit
     # DFATable represents a compiled DFA for pattern matching.
     # Uses byte class compression to reduce table size.
     class DFATable
-      # State 0 indicates no valid transition (must match C DFA_DEAD_STATE)
+      # State 0 indicates no valid transition (must match DFA_DEAD_STATE in crates/lexer_kit_core/src/types.rs)
       DEAD_STATE = 0
-      # Token ID indicating non-accepting state (must match C DFA_NO_ACCEPT)
+      # Token ID indicating non-accepting state (must match DFA_NO_ACCEPT in crates/lexer_kit_core/src/types.rs)
       NO_ACCEPT = 0xFFFF
 
       attr_reader :state_count, :class_count, :byte_class, :transitions, :accept_states
