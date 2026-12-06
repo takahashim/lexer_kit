@@ -250,8 +250,7 @@ mod kani_proofs {
         let mut i = 0;
         while i + close.len() <= bytes.len() {
             if &bytes[i..i + close.len()] == close {
-                let escaped =
-                    i >= prefix_len && &bytes[i - prefix_len..i + close.len()] == escape;
+                let escaped = i >= prefix_len && &bytes[i - prefix_len..i + close.len()] == escape;
                 if !escaped {
                     return (true, i);
                 }

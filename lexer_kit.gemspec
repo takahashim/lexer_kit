@@ -22,6 +22,7 @@ Gem::Specification.new do |spec|
   spec.files = Dir.glob(%w[
     lib/**/*.rb
     ext/**/*.{rb,rs,toml}
+    crates/**/*.{rs,toml}
     exe/*
     LICENSE.txt
     README.md

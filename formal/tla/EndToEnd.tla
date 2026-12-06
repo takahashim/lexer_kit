@@ -30,8 +30,9 @@
 (*   (2) トークン列の統合不変条件 (被覆・モード整合・キーワード解決・         *)
 (*       最長一致・衝突解決)。規則エンジンの意味の正しさを独立に保証。        *)
 (*                                                                           *)
-(* 対応する実装: ext/lexer_kit_rust/ 全体 (VM 実行ループ + モード + 最長一致  *)
-(* + LITERAL_TRIE_RUN + KEYWORD_LOOKUP + EMIT/EMIT_SKIP + PUSH/POP_MODE)。    *)
+(* 対応する実装: crates/lexer_kit_core/ 全体                                 *)
+(* (VM 実行ループ + モード + 最長一致 + LITERAL_TRIE_RUN + KEYWORD_LOOKUP    *)
+(* + EMIT/EMIT_SKIP + PUSH/POP_MODE)。                                       *)
 (*****************************************************************************)
 EXTENDS Naturals, Sequences, Integers
 

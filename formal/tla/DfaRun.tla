@@ -8,7 +8,7 @@
 (* な「最長受理接頭辞」と全入力で一致することを検査する。                    *)
 (*                                                                           *)
 (* 対応する実装:                                                             *)
-(*   ext/lexer_kit_rust/src/dfa.rs  DfaTable::run:                           *)
+(*   crates/lexer_kit_core/src/dfa.rs  DfaTable::run:                        *)
 (*       state=1 開始 (0=dead), 受理で last_accept 更新, dead で break,       *)
 (*       開始状態が受理なら長さ0マッチ, 返り値は last_accept (=最長受理)      *)
 (*   docs/ir-spec.ja.md §6.2 (DFA_RUN)                                       *)

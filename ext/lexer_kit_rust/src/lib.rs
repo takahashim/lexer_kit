@@ -3,33 +3,9 @@
 //! High-performance VM for executing compiled lexer programs.
 
 mod deserializer;
-#[cfg(not(test))]
-mod dfa;
-#[cfg(test)]
-pub mod dfa; // テスト時は公開
-#[cfg(not(test))]
 mod fast_stream;
-#[cfg(test)]
-pub mod fast_stream; // テスト時は公開
-#[cfg(not(test))]
-mod opcodes;
-#[cfg(test)]
-pub mod opcodes; // テスト時は公開
-#[cfg(not(test))]
-mod trie;
-#[cfg(test)]
-pub mod trie; // テスト時は公開
-#[cfg(not(test))]
-mod types;
-#[cfg(test)]
-pub mod types; // テスト時は公開
-#[cfg(not(test))]
-mod vm;
-#[cfg(test)]
-pub mod vm; // テスト時は公開
 
-#[cfg(test)]
-mod safety_test;
+use lexer_kit_core::{types, vm};
 
 use magnus::{
     function, method, prelude::*, Error, IntoValue, RArray, RHash, RString, Ruby, TryConvert, Value,
@@ -94,7 +70,6 @@ impl RustHandle {
 
         Ok(ruby.qnil().as_value())
     }
-
 }
 
 /// Internal variable name for Rust handle (non-@ name, inaccessible from Ruby)
@@ -113,8 +88,13 @@ impl RustNative {
         // Store handle as internal variable (non-@ name)
         unsafe {
             let ivar_id = rb_sys::rb_intern(RUST_HANDLE_IVAR.as_ptr());
-            let handle_value: rb_sys::VALUE = std::mem::transmute::<Value, rb_sys::VALUE>(handle.into_value_with(&ruby));
-            rb_sys::rb_ivar_set(std::mem::transmute::<Value, rb_sys::VALUE>(rb_self), ivar_id, handle_value);
+            let handle_value: rb_sys::VALUE =
+                std::mem::transmute::<Value, rb_sys::VALUE>(handle.into_value_with(&ruby));
+            rb_sys::rb_ivar_set(
+                std::mem::transmute::<Value, rb_sys::VALUE>(rb_self),
+                ivar_id,
+                handle_value,
+            );
         }
 
         Ok(rb_self)
@@ -124,7 +104,10 @@ impl RustNative {
     fn rust_native_loaded(rb_self: Value) -> bool {
         let handle = unsafe {
             let ivar_id = rb_sys::rb_intern(RUST_HANDLE_IVAR.as_ptr());
-            rb_sys::rb_ivar_get(std::mem::transmute::<Value, rb_sys::VALUE>(rb_self), ivar_id)
+            rb_sys::rb_ivar_get(
+                std::mem::transmute::<Value, rb_sys::VALUE>(rb_self),
+                ivar_id,
+            )
         };
         handle != rb_sys::Qnil as rb_sys::VALUE
     }
@@ -148,10 +131,7 @@ impl RustNative {
         // Create LexStream directly using rb-sys
         let result = unsafe {
             let klass = rb_sys::rb_const_get(
-                rb_sys::rb_const_get(
-                    rb_sys::rb_cObject,
-                    rb_sys::rb_intern(c"LexerKit".as_ptr()),
-                ),
+                rb_sys::rb_const_get(rb_sys::rb_cObject, rb_sys::rb_intern(c"LexerKit".as_ptr())),
                 rb_sys::rb_intern(c"LexStream".as_ptr()),
             );
             let program_value: rb_sys::VALUE = std::mem::transmute(rb_self);
@@ -181,7 +161,10 @@ impl RustNative {
         let ruby = Ruby::get().unwrap();
         let handle_value = unsafe {
             let ivar_id = rb_sys::rb_intern(RUST_HANDLE_IVAR.as_ptr());
-            rb_sys::rb_ivar_get(std::mem::transmute::<Value, rb_sys::VALUE>(rb_self), ivar_id)
+            rb_sys::rb_ivar_get(
+                std::mem::transmute::<Value, rb_sys::VALUE>(rb_self),
+                ivar_id,
+            )
         };
 
         if handle_value == rb_sys::Qnil as rb_sys::VALUE {

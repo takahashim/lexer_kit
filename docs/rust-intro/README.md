@@ -51,13 +51,17 @@
 ### LexerKitのRustソースファイル
 
 ```
-ext/lexer_kit_rust/src/
-├── lib.rs           # エントリポイント
+crates/lexer_kit_core/src/   # Rubyに依存しない中核
+├── lib.rs           # モジュールの公開
 ├── types.rs         # データ構造定義
 ├── vm.rs            # VM実行エンジン
 ├── opcodes.rs       # オペコード実装
 ├── dfa.rs           # DFA実行エンジン
 ├── trie.rs          # Trie辞書検索
+└── token_buffer.rs  # トークン列のバッファ
+
+ext/lexer_kit_rust/src/      # Ruby拡張（lexer_kit_coreを呼ぶ層）
+├── lib.rs           # エントリポイント
 ├── fast_stream.rs   # LexStream実装
 └── deserializer.rs  # Ruby→Rust変換
 ```

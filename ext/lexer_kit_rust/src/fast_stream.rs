@@ -3,8 +3,9 @@
 //! This module implements the performance-critical parts of LexStream in Rust.
 //! Higher-level operations like token_name, text, and line_col are implemented in Ruby.
 
-use crate::types::CompiledProgram;
-use crate::vm;
+use lexer_kit_core::types::CompiledProgram;
+use lexer_kit_core::vm;
+use lexer_kit_core::TokenBuffer;
 use rb_sys::*;
 use std::ptr;
 
@@ -38,122 +39,6 @@ macro_rules! define_ruby_method_vararg {
     };
 }
 
-const STRIDE: usize = 3;
-
-/// Token buffer using Vec for safe memory management
-///
-/// Memory allocation and deallocation is handled safely by Vec.
-pub(crate) struct FastTokenBuffer {
-    /// Flat array: [token_id, start, len] * count
-    data: Vec<i32>,
-    /// Number of tokens (data.len() / 3)
-    count: usize,
-    /// Current position
-    index: usize,
-}
-
-impl FastTokenBuffer {
-    /// Create from collected tokens
-    pub(crate) fn from_tokens(tokens: Vec<(u16, usize, usize)>) -> Result<Self, &'static str> {
-        let count = tokens.len();
-        let mut data = Vec::with_capacity(count * STRIDE);
-
-        for (token_id, start, length) in tokens {
-            if start > i32::MAX as usize || length > i32::MAX as usize {
-                return Err("token position exceeds maximum value (input too large)");
-            }
-            data.push(token_id as i32);
-            data.push(start as i32);
-            data.push(length as i32);
-        }
-
-        Ok(Self { data, count, index: 0 })
-    }
-
-    #[inline(always)]
-    pub(crate) fn eof(&self) -> bool {
-        self.index >= self.count
-    }
-
-    #[inline(always)]
-    pub(crate) fn token_id(&self) -> i32 {
-        if self.index >= self.count {
-            -1
-        } else {
-            self.data[self.index * STRIDE]
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn start(&self) -> i32 {
-        if self.index >= self.count {
-            -1
-        } else {
-            self.data[self.index * STRIDE + 1]
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn len(&self) -> i32 {
-        if self.index >= self.count {
-            -1
-        } else {
-            self.data[self.index * STRIDE + 2]
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn peek_token_id(&self, n: usize) -> i32 {
-        let i = self.index + n;
-        if i >= self.count {
-            -1
-        } else {
-            self.data[i * STRIDE]
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn peek_start(&self, n: usize) -> i32 {
-        let i = self.index + n;
-        if i >= self.count {
-            -1
-        } else {
-            self.data[i * STRIDE + 1]
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn peek_len(&self, n: usize) -> i32 {
-        let i = self.index + n;
-        if i >= self.count {
-            -1
-        } else {
-            self.data[i * STRIDE + 2]
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn advance(&mut self) {
-        if self.index < self.count {
-            self.index += 1;
-        }
-    }
-
-    /// Get total number of tokens (for testing)
-    #[cfg(test)]
-    pub(crate) fn count(&self) -> usize {
-        self.count
-    }
-
-    /// Get current index (for testing)
-    #[cfg(test)]
-    pub(crate) fn index(&self) -> usize {
-        self.index
-    }
-}
-
-// No manual Drop needed - Vec handles memory deallocation automatically
-
 // ============================================================================
 // LexStream - Minimal Rust structure for fast VM execution
 // ============================================================================
@@ -161,7 +46,7 @@ impl FastTokenBuffer {
 /// LexStream holds token buffer. Higher-level state is managed in Ruby.
 #[repr(C)]
 pub struct LexStream {
-    buffer: FastTokenBuffer,
+    buffer: TokenBuffer,
 }
 
 // ============================================================================
@@ -184,8 +69,7 @@ unsafe extern "C" fn lex_stream_size(ptr: *const libc::c_void) -> size_t {
         0
     } else {
         let stream = &*(ptr as *const LexStream);
-        (std::mem::size_of::<LexStream>()
-            + stream.buffer.data.capacity() * std::mem::size_of::<i32>()) as size_t
+        (std::mem::size_of::<LexStream>() + stream.buffer.heap_bytes()) as size_t
     }
 }
 
@@ -225,11 +109,7 @@ fn take_current_program() -> *const CompiledProgram {
 /// SAFETY: This method requires CURRENT_PROGRAM to be set via set_current_program()
 /// before calling. It is intended to be called only from CompiledProgram#stream.
 /// Direct calls will fail with an error.
-unsafe extern "C" fn lex_stream_create(
-    _klass: VALUE,
-    program: VALUE,
-    input: VALUE,
-) -> VALUE {
+unsafe extern "C" fn lex_stream_create(_klass: VALUE, program: VALUE, input: VALUE) -> VALUE {
     // Take the compiled program from thread-local (clears it to prevent reuse)
     let prog_ptr = take_current_program();
     if prog_ptr.is_null() {
@@ -257,7 +137,7 @@ unsafe extern "C" fn lex_stream_create(
     };
 
     // Create buffer
-    let buffer = match FastTokenBuffer::from_tokens(tokens) {
+    let buffer = match TokenBuffer::from_tokens(tokens) {
         Ok(b) => b,
         Err(_msg) => {
             rb_raise(rb_eRuntimeError, c"Lexer execution failed".as_ptr());
@@ -341,7 +221,11 @@ unsafe extern "C" fn lex_stream_len(slf: VALUE) -> VALUE {
 }
 
 /// peek_token_id(n = 1) -> Integer or nil
-unsafe extern "C" fn lex_stream_peek_token_id(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
+unsafe extern "C" fn lex_stream_peek_token_id(
+    argc: libc::c_int,
+    argv: *const VALUE,
+    slf: VALUE,
+) -> VALUE {
     let n = if argc == 0 {
         1
     } else {
@@ -363,7 +247,11 @@ unsafe extern "C" fn lex_stream_peek_token_id(argc: libc::c_int, argv: *const VA
 }
 
 /// peek_start(n = 1) -> Integer or nil
-unsafe extern "C" fn lex_stream_peek_start(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
+unsafe extern "C" fn lex_stream_peek_start(
+    argc: libc::c_int,
+    argv: *const VALUE,
+    slf: VALUE,
+) -> VALUE {
     let n = if argc == 0 {
         1
     } else {
@@ -385,7 +273,11 @@ unsafe extern "C" fn lex_stream_peek_start(argc: libc::c_int, argv: *const VALUE
 }
 
 /// peek_len(n = 1) -> Integer or nil
-unsafe extern "C" fn lex_stream_peek_len(argc: libc::c_int, argv: *const VALUE, slf: VALUE) -> VALUE {
+unsafe extern "C" fn lex_stream_peek_len(
+    argc: libc::c_int,
+    argv: *const VALUE,
+    slf: VALUE,
+) -> VALUE {
     let n = if argc == 0 {
         1
     } else {
@@ -434,11 +326,7 @@ pub fn init_lex_stream() {
             rb_define_module(c"LexerKit".as_ptr())
         };
 
-        LEX_STREAM_CLASS = rb_define_class_under(
-            lexer_kit,
-            c"LexStream".as_ptr(),
-            rb_cObject,
-        );
+        LEX_STREAM_CLASS = rb_define_class_under(lexer_kit, c"LexStream".as_ptr(), rb_cObject);
 
         rb_undef_alloc_func(LEX_STREAM_CLASS);
 

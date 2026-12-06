@@ -3,14 +3,14 @@
 //! Run with: cargo +nightly miri test
 //!
 //! These tests verify memory safety for:
-//! - FastTokenBuffer (Vec-based token buffer)
+//! - TokenBuffer (Vec-based token buffer)
 //! - DFA execution (boundary conditions)
 //! - Trie execution (malformed data handling)
 //! - VM execution (infinite loop detection, stack overflow)
 //!
 //! Scope: Miri covers the pure-Rust core reachable from these tests. It does
 //! NOT execute the magnus/FFI unsafe boundary (e.g. `rstring_as_bytes` in
-//! deserializer.rs), which requires a real Ruby runtime and is exercised by
+//! the extension's deserializer.rs), which requires a real Ruby runtime and is exercised by
 //! the rspec suite instead. The Kani harnesses (`cargo kani`) additionally
 //! prove bounds/overflow safety over symbolic inputs for the scan/DFA/trie
 //! and opcode functions.
@@ -18,7 +18,7 @@
 #[cfg(test)]
 mod tests {
     use crate::dfa::{match_literal, scan_until, scan_until_escape};
-    use crate::fast_stream::FastTokenBuffer;
+    use crate::token_buffer::TokenBuffer;
     use crate::trie;
     use crate::types::{
         CompiledProgram, DfaTable as DfaTableType, Instruction, KeywordEntry, KeywordTable, Mode,
@@ -27,7 +27,7 @@ mod tests {
     use crate::vm;
 
     // =========================================================================
-    // FastTokenBuffer tests
+    // TokenBuffer tests
     // =========================================================================
 
     #[test]
@@ -37,7 +37,7 @@ mod tests {
             (2u16, 5usize, 3usize),
             (3u16, 8usize, 2usize),
         ];
-        let mut buffer = FastTokenBuffer::from_tokens(tokens).unwrap();
+        let mut buffer = TokenBuffer::from_tokens(tokens).unwrap();
 
         assert!(!buffer.eof());
         assert_eq!(buffer.token_id(), 1);
@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn test_empty_buffer() {
-        let buffer = FastTokenBuffer::from_tokens(vec![]).unwrap();
+        let buffer = TokenBuffer::from_tokens(vec![]).unwrap();
         assert!(buffer.eof());
         assert_eq!(buffer.token_id(), -1);
         assert_eq!(buffer.start(), -1);
@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn test_peek() {
         let tokens = vec![(1u16, 0usize, 5usize), (2u16, 5usize, 3usize)];
-        let buffer = FastTokenBuffer::from_tokens(tokens).unwrap();
+        let buffer = TokenBuffer::from_tokens(tokens).unwrap();
 
         assert_eq!(buffer.peek_token_id(0), 1);
         assert_eq!(buffer.peek_token_id(1), 2);
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn test_single_token() {
         let tokens = vec![(42u16, 100usize, 50usize)];
-        let mut buffer = FastTokenBuffer::from_tokens(tokens).unwrap();
+        let mut buffer = TokenBuffer::from_tokens(tokens).unwrap();
 
         assert_eq!(buffer.count(), 1);
         assert_eq!(buffer.index(), 0);
@@ -98,10 +98,8 @@ mod tests {
 
     #[test]
     fn test_many_tokens() {
-        let tokens: Vec<_> = (0..1000)
-            .map(|i| (i as u16, i * 10, 10usize))
-            .collect();
-        let mut buffer = FastTokenBuffer::from_tokens(tokens).unwrap();
+        let tokens: Vec<_> = (0..1000).map(|i| (i as u16, i * 10, 10usize)).collect();
+        let mut buffer = TokenBuffer::from_tokens(tokens).unwrap();
 
         assert_eq!(buffer.count(), 1000);
 
@@ -117,7 +115,7 @@ mod tests {
     #[test]
     fn test_advance_past_end() {
         let tokens = vec![(1u16, 0usize, 1usize)];
-        let mut buffer = FastTokenBuffer::from_tokens(tokens).unwrap();
+        let mut buffer = TokenBuffer::from_tokens(tokens).unwrap();
 
         buffer.advance();
         assert!(buffer.eof());
@@ -492,7 +490,7 @@ mod tests {
 
         let tokens: Vec<_> = (0..count).map(|i| (i as u16, i, 1usize)).collect();
 
-        let mut buffer = FastTokenBuffer::from_tokens(tokens).unwrap();
+        let mut buffer = TokenBuffer::from_tokens(tokens).unwrap();
 
         for i in 0..count {
             assert_eq!(buffer.token_id(), i as i32);
@@ -501,5 +499,4 @@ mod tests {
 
         assert!(buffer.eof());
     }
-
 }

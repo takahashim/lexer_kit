@@ -448,8 +448,7 @@ LexerKitのようなプロジェクトのコードを読む際、どこから手
 
 #### テストを実行
 ```bash
-cd ext/lexer_kit_rust
-cargo test
+cargo test -p lexer_kit_core
 ```
 
 #### コードを変更してみる

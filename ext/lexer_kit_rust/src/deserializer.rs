@@ -5,7 +5,7 @@
 
 use magnus::{Error, RArray, RHash, RString, Ruby};
 
-use crate::types::{
+use lexer_kit_core::types::{
     CompiledProgram, ConstantEntry, DfaTable, Instruction, JumpTable, KeywordEntry, KeywordTable,
     Mode,
 };

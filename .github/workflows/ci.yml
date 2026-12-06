@@ -72,36 +72,29 @@ jobs:
         run: ./formal/tla/check.sh
 
   # Miri: memory-safety (UB) verification of the Rust native extension.
-  # Runs the existing safety_test.rs suite under the Miri interpreter. Miri
-  # covers the pure-Rust core (VM / DFA / trie / buffer indexing and bounds);
-  # it cannot execute the magnus/FFI unsafe boundary (that needs a real Ruby, so
-  # it is exercised by rspec instead). Ruby is set up only so rb-sys can probe
-  # libruby at build time; Miri neither links nor executes Ruby.
+  # Runs the safety_test.rs suite of lexer_kit_core under the Miri interpreter.
+  # Miri covers the pure-Rust core (VM / DFA / trie / buffer indexing and
+  # bounds); it cannot execute the magnus/FFI unsafe boundary of the extension
+  # (that needs a real Ruby, so it is exercised by rspec instead). The core does
+  # not depend on Ruby, so no Ruby is set up here.
   miri:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.4'
 
       - name: Set up Rust nightly with Miri
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri
 
-      # Cache the cargo registry and target dir so the heavy dependency tree
-      # (magnus, bindgen, clang-sys, ...) is not rebuilt every run.
+      # Cache the cargo registry and target dir.
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ext/lexer_kit_rust
+          workspaces: .
 
       - name: Run Miri safety tests
-        run: cargo +nightly miri test
-        working-directory: ext/lexer_kit_rust
+        run: cargo +nightly miri test -p lexer_kit_core
 
   # Drift tripwire: warn (not fail) when the VM core changes without touching
   # the formal specs / Kani harnesses. A heuristic reminder to re-check the
@@ -119,7 +112,7 @@ jobs:
         run: |
           BASE="${{ github.event.pull_request.base.sha }}"
           changed="$(git diff --name-only "$BASE" HEAD)"
-          core='ext/lexer_kit_rust/src/(opcodes|dfa|trie|vm|types)\.rs'
+          core='crates/lexer_kit_core/src/(opcodes|dfa|trie|vm|types)\.rs'
           if echo "$changed" | grep -qE "$core"; then
             if echo "$changed" | grep -qE '^formal/|kani_proofs|spec/formal_conformance_spec\.rb'; then
               echo "VM core and formal specs both changed - looks maintained."

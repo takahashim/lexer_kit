@@ -15,7 +15,7 @@
 - Ruby-Rust連携の実装パターンを学びたい開発者
 
 対象範囲:
-- `ext/lexer_kit_rust/` 配下のRustコード
+- `crates/lexer_kit_core/`（Rubyに依存しない中核）と `ext/lexer_kit_rust/`（Ruby拡張）配下のRustコード
 - `lib/lexer_kit/runner.rb` および `lib/lexer_kit/ir/compiled_program.rb` のRust連携部分
 
 ### 0.2 本書のゴール
