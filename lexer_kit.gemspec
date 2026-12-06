@@ -33,5 +33,6 @@ Gem::Specification.new do |spec|
   spec.extensions = ["ext/lexer_kit_rust/extconf.rb"]
 
   spec.add_dependency "base64"
-  spec.add_dependency "rb_sys"
+  # 0.9.130+: earlier versions clear the install name of the bundle, which dyld of recent Xcode rejects
+  spec.add_dependency "rb_sys", "~> 0.9", ">= 0.9.130"
 end
