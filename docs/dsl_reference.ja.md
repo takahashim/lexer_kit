@@ -91,6 +91,10 @@ token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/, meta: { category: "identifier", color: "
 
 `push` と `pop` を同時指定した場合、現在実装では `push` が優先されます（`pop` は無視されます）。
 
+`meta` は JSON として保存します。
+そのため、保存して読み込んだ後は、キーが Symbol に、値は JSON の型（String、数値、真偽値、nil、Array、Hash）になります。
+たとえば `{ kind: :ident }` は `{ kind: "ident" }` として読み込まれます。
+
 ### マッチング規則
 
 - 最長一致: 複数パターンがマッチする場合、最も長くマッチするものが選ばれます
