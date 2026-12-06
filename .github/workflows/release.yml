@@ -41,11 +41,16 @@ jobs:
     name: Publish to RubyGems and GitHub Release
     runs-on: ubuntu-latest
     needs: build_native_gems
+    # RubyGems.org の trusted publisher に登録した environment と一致させる。
+    environment: rubygems
     permissions:
       contents: write
+      id-token: write
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -75,19 +80,11 @@ jobs:
       - name: Show release artifacts
         run: ls -la pkg
 
+      - name: Configure RubyGems credentials (trusted publishing)
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+
       - name: Push gems to RubyGems.org
-        env:
-          RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
         run: |
-          if [ -z "${RUBYGEMS_API_KEY}" ]; then
-            echo "RUBYGEMS_API_KEY is not set"
-            exit 1
-          fi
-
-          mkdir -p "${HOME}/.gem"
-          printf -- "---\n:rubygems_api_key: %s\n" "${RUBYGEMS_API_KEY}" > "${HOME}/.gem/credentials"
-          chmod 0600 "${HOME}/.gem/credentials"
-
           shopt -s nullglob
           gem_files=(pkg/*.gem)
           if [ "${#gem_files[@]}" -eq 0 ]; then
