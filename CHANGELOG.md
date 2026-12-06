@@ -21,6 +21,11 @@
 - A long run of skipped tokens (for example, a thousand comment lines) made lexing stop silently and drop the rest of the input. The VM's step budget now restarts whenever input is consumed.
 - A keyword lookup made for a skipped token gave its keyword ID to the next emitted token.
 - The VM no longer returns the tokens so far when it stops abnormally. Mode stack overflow, the step and zero-progress limits, an unknown opcode and a jump outside the program raise `LexerKit::VMError` (mode stack overflow raised `RuntimeError` before).
+- Two regular expressions with the same source but different options (for example `/fo+/` and `/fo+/i`) shared one DFA.
+- Making a token froze the caller's input String.
+- Token and mode names that are not ASCII did not survive saving and loading: they came back as different Symbols.
+- A program from `CompiledProgram.from_binary` raised `FrozenError` on its first lex once frozen. It is now loaded when decoded, and `freeze` loads a program first.
+- `lexer_kit compile` overwrote an input file whose name does not end in `.rb`; it now appends `.lkt1` and refuses to write over its input. `lexer_kit info` printed list positions instead of token IDs. `lexer_kit lex -f json` failed on a token that ends inside a multibyte character; `lex` now reads its input as bytes.
 - Lexers with a constant longer than 65,535 bytes (for example, the trie of a few hundred literals sharing a first byte) were corrupted when saved: the length was truncated to 16 bits.
 - Pushing a mode that is referenced before an earlier-defined mode entered the wrong mode. Mode IDs now follow definition order. A saved program whose mode list is out of mode ID order fails to load instead of entering the wrong mode; recompile such artifacts.
 - Definitions over the limits of the instruction encoding emitted wrong tokens instead of failing: more than 1,016 tokens besides keywords, more than 1,024 distinct regular expressions or tokens in one mode, or jump targets beyond instruction 16,383. They now raise `LexerKit::CompileError`. Values that do not fit a field of the program binary raise `ArgumentError` when encoding.

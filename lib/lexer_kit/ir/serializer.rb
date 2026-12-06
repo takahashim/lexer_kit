@@ -116,7 +116,7 @@ module LexerKit
         mode_count = read_uint16
         modes = {}
         mode_count.times do
-          name = read_length_prefixed_string.to_sym
+          name = read_symbol
           offset = read_uint32
           modes[name] = offset
         end
@@ -196,12 +196,20 @@ module LexerKit
         end
       end
 
+      # Decode a name, written as its UTF-8 bytes.
+      def read_symbol
+        name = read_length_prefixed_string.force_encoding(Encoding::UTF_8)
+        raise ArgumentError, "name is not valid UTF-8: #{name.b.inspect}" unless name.valid_encoding?
+
+        name.to_sym
+      end
+
       # Decode an array of symbols.
       def decode_symbol_array
         count = read_uint16
         symbols = []
         count.times do
-          symbols << read_length_prefixed_string.to_sym
+          symbols << read_symbol
         end
         symbols
       end

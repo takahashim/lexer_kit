@@ -31,10 +31,10 @@ module LexerKit
         raise ArgumentError, "#{what} (#{value.inspect}) does not fit in the program binary: the maximum is #{max}"
       end
 
-      # Bytes of a string whose length is written as u16.
+      # UTF-8 bytes of a string whose length is written as u16.
       # @return [String] binary string
       def u16_string!(string, what)
-        bytes = string.to_s.b
+        bytes = string.to_s.encode(Encoding::UTF_8).b
         check!(bytes.bytesize, U16_MAX, "length of #{what}")
         bytes
       end

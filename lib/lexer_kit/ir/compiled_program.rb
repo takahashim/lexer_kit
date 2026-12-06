@@ -195,11 +195,17 @@ module LexerKit
         Serializer.to_binary(self)
       end
 
-      # Decode from binary
+      # Decode from binary. The program is ready to lex, so it may be frozen.
       # @param bytes [String]
       # @return [CompiledProgram]
       def self.from_binary(bytes)
-        Serializer.from_binary(bytes)
+        Serializer.from_binary(bytes).load_native!
+      end
+
+      # Loads the native program first: a frozen program cannot store it later.
+      def freeze
+        ensure_rust_native! if LexerKit.native? && !frozen?
+        super
       end
 
       def inspect

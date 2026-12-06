@@ -93,6 +93,30 @@ RSpec.describe LexerKit::CLI do
       end
     end
 
+    it "appends .lkt1 to an input name that does not end in .rb" do
+      Dir.mktmpdir do |dir|
+        input_path = File.join(dir, "test.lexer")
+        dsl = File.read(simple_dsl_path)
+        File.write(input_path, dsl)
+
+        expect { LexerKit::CLI.run(["compile", input_path]) }.to output.to_stderr
+        expect(File.read(input_path)).to eq(dsl)
+        expect(File.exist?("#{input_path}.lkt1")).to be true
+      end
+    end
+
+    it "refuses to write over the input file" do
+      Dir.mktmpdir do |dir|
+        input_path = File.join(dir, "test_lexer.rb")
+        File.write(input_path, File.read(simple_dsl_path))
+
+        result = nil
+        expect { result = LexerKit::CLI.run(["compile", input_path, "-o", input_path]) }
+          .to output(/Output file is the input file/).to_stderr
+        expect(result).to eq(1)
+      end
+    end
+
     it "returns error for missing file" do
       expect { LexerKit::CLI.run(["compile", "nonexistent.rb"]) }.to output(/File not found/).to_stderr
     end
@@ -114,6 +138,15 @@ RSpec.describe LexerKit::CLI do
       with_lkt1_file(simple_dsl_path) do |lkt1_path|
         expect { LexerKit::CLI.run(["info", lkt1_path]) }
           .to output(/PLUS/).to_stdout
+      end
+    end
+
+    it "shows the token IDs the program uses" do
+      with_lkt1_file(simple_dsl_path) do |lkt1_path|
+        program = LexerKit::Format::LKT1.load(lkt1_path).program
+        output = capture_stdout { LexerKit::CLI.run(["info", lkt1_path]) }
+        expect(output).to include("#{program.token_id(:PLUS).to_s.rjust(3)}: PLUS")
+        expect(output).to include("  1: INVALID")
       end
     end
 
@@ -148,6 +181,20 @@ RSpec.describe LexerKit::CLI do
           parsed = JSON.parse(output)
           expect(parsed).to be_an(Array)
           expect(parsed.map { |t| t["token"] }).to include("NUMBER", "PLUS")
+        end
+      end
+    end
+
+    it "outputs json for an input whose tokens split a multibyte character" do
+      with_lkt1_file(simple_dsl_path) do |lkt1_path|
+        Tempfile.create(["input", ".txt"]) do |f|
+          f.write("1 あ 2")
+          f.flush
+
+          output = capture_stdout { LexerKit::CLI.run(["lex", "-f", "json", lkt1_path, f.path]) }
+          parsed = JSON.parse(output)
+          expect(parsed.first).to include("token" => "NUMBER", "start" => 0)
+          expect(parsed.last).to include("token" => "NUMBER", "start" => 6)
         end
       end
     end

@@ -109,7 +109,7 @@ RSpec.describe "Native extension boundary" do
 
   describe "the program handle" do
     it "is loaded on first use" do
-      fresh = LexerKit::IR::CompiledProgram.from_binary(program.to_binary)
+      fresh = LexerKit::IR::Serializer.from_binary(program.to_binary)
       expect(fresh.rust_native_loaded?).to be(false)
       fresh.tokenize("ab")
       expect(fresh.rust_native_loaded?).to be(true)

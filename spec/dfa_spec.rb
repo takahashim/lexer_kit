@@ -501,6 +501,17 @@ RSpec.describe LexerKit::DFA do
       expect(test_input.call("SeLeCt")).to eq(:SELECT)
       expect(test_input.call("hello")).to eq(:IDENT)
     end
+
+    it "does not share a DFA between the same source with and without /i" do
+      lexer = LexerKit.build do
+        token :A, /fo+/, push: :upper
+        mode :upper do
+          token :B, /fo+/i, pop: true
+        end
+      end.compile
+
+      expect(lexer.tokenize("fooFOO").map(&:name)).to eq([:A, :B])
+    end
   end
 
   describe "first_byte_set" do

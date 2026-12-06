@@ -101,4 +101,20 @@ RSpec.describe "Native Rust Extension" do
       expect(token_count).to eq(5000)
     end
   end
+
+  describe "frozen programs" do
+    let(:binary) do
+      LexerKit.build { token :A, "a" }.compile.to_binary
+    end
+
+    it "lexes a frozen program decoded from binary" do
+      program = LexerKit::IR::CompiledProgram.from_binary(binary).freeze
+      expect(program.tokenize("aa").map(&:name)).to eq([:A, :A])
+    end
+
+    it "lexes a program frozen before it was loaded" do
+      program = LexerKit::IR::Serializer.from_binary(binary).freeze
+      expect(program.tokenize("a").map(&:name)).to eq([:A])
+    end
+  end
 end

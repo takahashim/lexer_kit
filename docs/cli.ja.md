@@ -61,12 +61,14 @@ lexer_kit compile my_lexer.rb --verbose
 
 注意:
 - 競合警告は `--verbose` または `--dry-run` 時に表示されます。
+- 省略時の出力先は、入力が `.rb` で終わるときは拡張子を `.lkt1` に替えた名前、それ以外は入力の名前に `.lkt1` を付けた名前です。
+- 出力先が入力と同じファイルのときは、書き込まずにエラーで終了します。
 
 オプション:
 
 | オプション | 説明 |
 |------------|------|
-| `-o, --output FILE` | 出力ファイル（省略時: `<input>.lkt1`） |
+| `-o, --output FILE` | 出力ファイル（省略時: `<input>.rb` なら `<input>.lkt1`） |
 | `--verbose` | 競合警告を表示 |
 | `-n, --dry-run` | 競合チェックのみ実行 |
 | `-h, --help` | ヘルプ表示 |
@@ -96,6 +98,9 @@ lexer_kit lex my_lexer.lkt1 input.txt -f simple
 | `-f, --format FORMAT` | `table`（デフォルト）, `json`, `simple` |
 | `--no-color` | テーブル出力のカラーを無効化 |
 | `-h, --help` | ヘルプ表示 |
+
+入力はバイト列として読みます。位置（`start`、`len`）はバイト単位です。
+トークンが複数バイトの文字の途中で切れるときは、表示するテキストの壊れたバイトを `U+FFFD` に置き換えます。
 
 ### info - lexer情報を表示
 
@@ -182,10 +187,7 @@ lexer_kit lex my_language.lkt1 sample.txt -f json | jq .
 
 ## 終了コード
 
-`LexerKit::CLI.run` は成功時 `0`、エラー時 `1` を返します。
-
-注意:
-- 現在の `exe/lexer_kit` は `CLI.run` の戻り値を `exit` に渡していないため、シェルの終了コードは常に `0` になる場合があります。
+`lexer_kit` は成功時 `0`、エラー時 `1` で終了します。
 
 ## トラブルシューティング
 

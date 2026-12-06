@@ -154,7 +154,7 @@ RSpec.describe "Native extension safety" do
           token :COMMENT, /#[^\n]*/, skip: true
           token :NL, "\n", skip: true
         end.compile
-        tokens = lexer.tokenize(("# c\n" * 5000) + "word")
+        tokens = lexer.tokenize("#{"# c\n" * 5000}word")
         expect(tokens.map(&:name)).to eq([:WORD])
       end
     end

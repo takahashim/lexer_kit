@@ -62,6 +62,20 @@ RSpec.describe "Serialization" do
         expect(restored.constant_pool.get(idx)).to eq(entry)
       end
     end
+
+    it "preserves token and mode names that are not ASCII" do
+      original = LexerKit.build do
+        token :開き, "(", push: :中
+        mode :中 do
+          token :閉じ, ")", pop: true
+        end
+      end.compile
+      restored = LexerKit::IR::CompiledProgram.from_binary(original.to_binary)
+
+      expect(restored.token_id(:開き)).to eq(original.token_id(:開き))
+      expect(restored.mode_id(:中)).to eq(original.mode_id(:中))
+      expect(restored.tokenize("()").map(&:name)).to eq([:開き, :閉じ])
+    end
   end
 
   describe "DFATable binary format" do

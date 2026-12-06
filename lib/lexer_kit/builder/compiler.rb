@@ -406,8 +406,8 @@ module LexerKit
       end
 
       def compile_regex_to_dfa(pattern)
-        # Cache DFA by pattern source to avoid duplicate compilation
-        cache_key = pattern.is_a?(Regexp) ? pattern.source : pattern
+        # Cache DFA by pattern to avoid duplicate compilation; a Regexp's options (e.g. /i) change its DFA
+        cache_key = pattern.is_a?(Regexp) ? [pattern.source, pattern.options] : pattern
         return @dfa_cache[cache_key] if @dfa_cache.key?(cache_key)
 
         dfa_id = @dfa_tables.size
