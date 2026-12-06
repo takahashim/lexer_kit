@@ -13,8 +13,10 @@
 (*   crates/lexer_kit_core/src/opcodes.rs  op_emit / op_emit_and_jump:       *)
 (*       token_id = has_pending ? pending_token_id : arg                      *)
 (*       発行で has_pending = false (pending を 1 回だけ消費)                 *)
-(*   crates/lexer_kit_core/src/opcodes.rs  op_emit_skip:                     *)
-(*       pending を消費しない (EMIT_SKIP をまたいで pending は生き残る)       *)
+(*   crates/lexer_kit_core/src/opcodes.rs  op_emit_skip /                    *)
+(*       op_emit_skip_and_jump / op_mark:                                    *)
+(*       has_pending = false (読み飛ばした token や捨てた試行の pending が、   *)
+(*       次の token の EMIT に残らない)                                      *)
 (*   docs/ir-spec.ja.md §6.2                                                 *)
 (*****************************************************************************)
 EXTENDS Naturals, Sequences, TLC
@@ -33,39 +35,50 @@ VARIABLES
     hasPending,   \* VmState.has_pending_token
     pendingId,    \* VmState.pending_token_id
     curText,      \* 現 pending を生んだマッチ文字列 (無ければ NoText)
-    lastEmit      \* 直近の EMIT 結果 [id, viaPending, text]
+    stale,        \* 補助変数: 現 pending を生んだ token が既に終わっている
+    lastEmit      \* 直近の EMIT 結果 [id, viaPending, text, stale]
 
-vars == <<hasPending, pendingId, curText, lastEmit>>
+vars == <<hasPending, pendingId, curText, stale, lastEmit>>
 
 Init ==
     /\ hasPending = FALSE
     /\ pendingId = 0
     /\ curText = NoText
-    /\ lastEmit = [id |-> 0, viaPending |-> FALSE, text |-> NoText]
+    /\ stale = FALSE
+    /\ lastEmit = [id |-> 0, viaPending |-> FALSE, text |-> NoText, stale |-> FALSE]
 
 \* KEYWORD_LOOKUP: マッチ文字列 t を照合し pending を確定
 Lookup(t) ==
     /\ pendingId' = Resolve(t)
     /\ hasPending' = TRUE
     /\ curText' = t
+    /\ stale' = FALSE
     /\ UNCHANGED lastEmit
 
 \* EMIT: pending があればそれを発行して消費、無ければ arg を発行
 Emit(arg) ==
     /\ LET id == IF hasPending THEN pendingId ELSE arg
-       IN lastEmit' = [id |-> id, viaPending |-> hasPending, text |-> curText]
+       IN lastEmit' = [id |-> id, viaPending |-> hasPending, text |-> curText,
+                       stale |-> hasPending /\ stale]
     /\ hasPending' = FALSE
     /\ curText' = NoText          \* pending を消費
+    /\ stale' = FALSE
     /\ UNCHANGED pendingId
 
-\* EMIT_SKIP: pending を消費しない (mark 更新のみ = ここでは状態不変)
-EmitSkip ==
-    /\ UNCHANGED vars
+\* EMIT_SKIP / EMIT_SKIP_AND_JUMP: token を読み飛ばし、その pending を捨てる。
+\* MARK: 新しい token の試行を始め、前の試行の pending を捨てる。
+\* 補助変数 stale は、pending を残したまま token が終わったことを記録する。
+\* 実装が pending を捨てなければ、次の EMIT で stale な pending が使われる。
+EndWithoutEmit ==
+    /\ stale' = (stale \/ hasPending)
+    /\ hasPending' = FALSE
+    /\ curText' = NoText
+    /\ UNCHANGED <<pendingId, lastEmit>>
 
 Next ==
     \/ \E t \in Texts : Lookup(t)
     \/ \E a \in UserArgs : Emit(a)
-    \/ EmitSkip
+    \/ EndWithoutEmit
 
 Spec == Init /\ [][Next]_vars
 
@@ -75,9 +88,11 @@ TypeOK ==
     /\ hasPending \in BOOLEAN
     /\ pendingId \in Nat
     /\ curText \in Texts \cup {NoText}
+    /\ stale \in BOOLEAN
     /\ lastEmit.id \in Nat
     /\ lastEmit.viaPending \in BOOLEAN
     /\ lastEmit.text \in Texts \cup {NoText}
+    /\ lastEmit.stale \in BOOLEAN
 
 \* [核心1] pending が有効な間、その id は常にマッチ文字列の参照解決に一致する。
 \* これが KEYWORD_LOOKUP の解決ロジックの正しさそのもの。
@@ -90,8 +105,14 @@ EmitCorrect ==
     (lastEmit.viaPending /\ lastEmit.text # NoText)
         => lastEmit.id = Resolve(lastEmit.text)
 
+\* [核心3] EMIT は、読み飛ばした token や捨てた試行の pending を使わない。
+\* EMIT_SKIP が pending を残すと、"if" を読み飛ばした直後の EMIT が IF になる。
+NoStalePending ==
+    ~lastEmit.stale
+
 Correctness ==
     /\ TypeOK
     /\ PendingConsistent
     /\ EmitCorrect
+    /\ NoStalePending
 =============================================================================
