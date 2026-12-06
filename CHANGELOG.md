@@ -29,6 +29,7 @@
 - A long run of skipped tokens (for example, a thousand comment lines) made lexing stop silently and drop the rest of the input. The VM's step budget now restarts whenever input is consumed.
 - A keyword lookup made for a skipped token gave its keyword ID to the next emitted token.
 - The VM no longer returns the tokens so far when it stops abnormally. Mode stack overflow, the step and zero-progress limits, an unknown opcode and a jump outside the program raise `LexerKit::VMError` (mode stack overflow raised `RuntimeError` before).
+- The native extension rejects program binaries that the VM would misread instead of failing: mode 0 other than `default`, a mode name listed twice, a mode starting outside the instructions, a `PUSH_MODE` of a mode that does not exist, and DFA byte classes or transitions out of range.
 - Two regular expressions with the same source but different options (for example `/fo+/` and `/fo+/i`) shared one DFA.
 - Making a token froze the caller's input String.
 - Token and mode names that are not ASCII did not survive saving and loading: they came back as different Symbols.

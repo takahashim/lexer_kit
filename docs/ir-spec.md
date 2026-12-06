@@ -317,12 +317,17 @@ Edge {
 
 Nodes reference their outgoing edges by `[edge_start, edge_count)`. Edges are stored in byte-sorted order for each node.
 
-### 4.8 Loading into the Native Extension
+### 4.7 Loading into the Native Extension
 
 The native extension takes the CompiledProgram binary of §5.1 (`CompiledProgram#to_binary`) as is and reads it with `decode_program` of `lexer_kit_core`.
 Reading checks that the format version is 4, that every section length stays in range, that each section and the whole binary are consumed exactly, and that `modes` is in the order of `mode_names` (Section 7.1).
+It also rejects a program the VM would misread instead of failing:
+- mode 0 is not `default`, or a mode name appears twice;
+- a mode starts outside the instructions, or a `PUSH_MODE` operand names no mode;
+- a DFA byte class is not below `class_count`, or a transition is not below `state_count`.
+
 The constant pool keeps its entries by position (equal constants are not merged).
-Instruction operands (jump targets, table ids) are checked by the VM when it runs them.
+Other instruction operands (jump targets, table ids) are checked by the VM when it runs them; a bad one stops it with an error (Section 6.2).
 
 The VM holds the tables in these in-memory forms.
 
