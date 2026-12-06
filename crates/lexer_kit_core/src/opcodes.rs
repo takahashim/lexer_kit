@@ -120,6 +120,7 @@ fn check_zero_progress(vm: &mut VmState) -> VmResult {
     if vm.pos == vm.last_emit_pos {
         vm.zero_progress_count += 1;
         if vm.zero_progress_count >= MAX_ZERO_PROGRESS_TOKENS {
+            vm.error = Some("no progress: too many tokens ended at the same position");
             return VmResult::Halt;
         }
     } else {
@@ -224,6 +225,7 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
 /// OP_MARK: Set mark position
 fn op_mark(vm: &mut VmState) {
     vm.mark = vm.pos;
+    vm.has_pending_token = false;
     vm.ip += 1;
 }
 
@@ -514,6 +516,8 @@ fn op_emit(vm: &mut VmState, arg: u32) -> (VmResult, Option<EmitResult>) {
 /// OP_EMIT_SKIP: Skip matched content without emitting
 fn op_emit_skip(vm: &mut VmState) -> VmResult {
     vm.mark = vm.pos;
+    // A keyword lookup made for the skipped token must not rename the next one.
+    vm.has_pending_token = false;
     vm.ip += 1;
     check_zero_progress(vm)
 }
@@ -562,6 +566,7 @@ fn op_emit_and_jump(vm: &mut VmState, arg: u32) -> (VmResult, Option<EmitResult>
 /// OP_EMIT_SKIP_AND_JUMP: Skip content and jump
 fn op_emit_skip_and_jump(vm: &mut VmState, arg: u32) -> VmResult {
     vm.mark = vm.pos;
+    vm.has_pending_token = false;
 
     if check_zero_progress(vm) == VmResult::Halt {
         return VmResult::Halt;

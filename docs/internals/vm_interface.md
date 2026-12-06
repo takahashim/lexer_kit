@@ -62,10 +62,12 @@ Tests and debug tools should rely on the compiled program interfaces instead.
 
 ## Error Handling
 
-### RuntimeError
+### LexerKit::VMError
 
-Raised for VM execution errors:
+Raised when the VM stops on an error. No tokens are returned.
 - Mode stack overflow (exceeds 64 levels)
+- 10,000 instructions without consuming input, or 100 tokens in a row that end at the same position
+- An unknown opcode or a jump target outside the program
 
 ### ArgumentError
 
@@ -87,8 +89,8 @@ creation; callers should not invoke low-level class constructors directly.
 
 | Resource | Limit | Notes |
 |----------|-------|-------|
-| Mode stack | 64 levels | RuntimeError on overflow |
-| Steps per token | 10,000 | Prevents infinite loops |
+| Mode stack | 64 levels | `VMError` on overflow |
+| Steps without consuming input | 10,000 | `VMError`; prevents infinite loops |
 | DFA states | 65,535 | uint16_t limit |
 | Token IDs | 65,535 | uint16_t limit |
 | Instruction count | 16,777,215 | 24-bit instruction address limit |

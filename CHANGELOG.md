@@ -18,6 +18,9 @@
 
 ### Fixed
 
+- A long run of skipped tokens (for example, a thousand comment lines) made lexing stop silently and drop the rest of the input. The VM's step budget now restarts whenever input is consumed.
+- A keyword lookup made for a skipped token gave its keyword ID to the next emitted token.
+- The VM no longer returns the tokens so far when it stops abnormally. Mode stack overflow, the step and zero-progress limits, an unknown opcode and a jump outside the program raise `LexerKit::VMError` (mode stack overflow raised `RuntimeError` before).
 - Lexers with a constant longer than 65,535 bytes (for example, the trie of a few hundred literals sharing a first byte) were corrupted when saved: the length was truncated to 16 bits.
 - Pushing a mode that is referenced before an earlier-defined mode entered the wrong mode. Mode IDs now follow definition order. A saved program whose mode list is out of mode ID order fails to load instead of entering the wrong mode; recompile such artifacts.
 - Definitions over the limits of the instruction encoding emitted wrong tokens instead of failing: more than 1,016 tokens besides keywords, more than 1,024 distinct regular expressions or tokens in one mode, or jump targets beyond instruction 16,383. They now raise `LexerKit::CompileError`. Values that do not fit a field of the program binary raise `ArgumentError` when encoding.

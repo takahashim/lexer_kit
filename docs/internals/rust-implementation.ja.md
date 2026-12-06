@@ -1018,13 +1018,13 @@ let prog = binary
 `method!` が作るトランポリンが `Err` をRubyの例外として送出します:
 
 ```rust
-// Result<T, &'static str> → Ruby例外
-tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
+// Result<T, &'static str> → Ruby例外（VM_ERROR は init で LexerKit::VMError を入れた RbConst）
+tokens.map_err(|e| Error::new(&VM_ERROR, e))
 ```
 
 | 状況 | Rubyの例外 |
 |------|-----------|
-| VM実行エラー（モードスタックオーバーフローなど） | `RuntimeError` |
+| VM実行エラー（モードスタックオーバーフロー、命令数の上限など） | `LexerKit::VMError` |
 | 本体の読み込みの誤り | `ArgumentError`（`invalid program binary at byte N: ...`） |
 | String 以外の引数 | `TypeError`（`to_str` による変換はしない） |
 | 拡張の中の panic | `LexerKit::InternalError`（`Exception` の子） |
@@ -1036,7 +1036,7 @@ Ruby側での捕捉:
 ```ruby
 begin
   program.stream(input)
-rescue RuntimeError => e
+rescue LexerKit::VMError => e
   # VM実行エラー（モードスタックオーバーフローなど）
 end
 ```

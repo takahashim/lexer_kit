@@ -412,7 +412,7 @@ pub(crate) fn lex(
         let bytes = nupur::string::read_bytes(input)?;
         nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
     };
-    tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
+    tokens.map_err(|e| Error::new(&VM_ERROR, e))
 }
 ```
 

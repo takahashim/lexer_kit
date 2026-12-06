@@ -112,6 +112,51 @@ RSpec.describe "Native extension safety" do
         end
         expect(tokens).to include(:IF, :ELSE, :IDENT)
       end
+
+      it "does not give a skipped token's keyword to the next token" do
+        lexer = LexerKit.build do
+          token :NUM, /[0-9]+/
+          token :NOISE, /[a-z]+/, skip: true
+          keyword :IF, "if"
+        end.compile
+        expect(lexer.tokenize("if1").map(&:name)).to eq([:NUM])
+        expect(lexer.tokenize("abc1").map(&:name)).to eq([:NUM])
+      end
+    end
+
+    context "when the mode stack overflows" do
+      let(:nesting_lexer) do
+        LexerKit.build do
+          token :OPEN, "(", push: :inner
+          mode :inner do
+            token :OPEN, "(", push: :inner
+            token :CLOSE, ")", pop: true
+          end
+        end.compile
+      end
+
+      it "raises LexerKit::VMError from every entry point" do
+        input = "(" * 100
+        expect { nesting_lexer.tokenize(input) }.to raise_error(LexerKit::VMError, /mode stack overflow/)
+        expect { nesting_lexer.lowlevel_each(input) { nil } }.to raise_error(LexerKit::VMError)
+        expect { nesting_lexer.stream(input) }.to raise_error(LexerKit::VMError)
+      end
+
+      it "lexes nesting within the limit" do
+        expect(nesting_lexer.tokenize(("(" * 64) + (")" * 64)).size).to eq(128)
+      end
+    end
+
+    context "with many skipped tokens in a row" do
+      it "keeps the tokens after them" do
+        lexer = LexerKit.build do
+          token :WORD, /[a-z]+/
+          token :COMMENT, /#[^\n]*/, skip: true
+          token :NL, "\n", skip: true
+        end.compile
+        tokens = lexer.tokenize(("# c\n" * 5000) + "word")
+        expect(tokens.map(&:name)).to eq([:WORD])
+      end
     end
   end
 

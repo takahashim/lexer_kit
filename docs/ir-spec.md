@@ -151,7 +151,7 @@ The 10+14 fields put these limits on a lexer definition:
 | `PUSH_MODE` | `0x30` | mode_id | Push mode onto mode stack |
 | `POP_MODE` | `0x31` | - | Pop mode from stack if available, jump to current mode start |
 
-`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Overflow halts execution; underflow is a no-op (mode remains unchanged).
+`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Overflow is a runtime error; underflow is a no-op (mode remains unchanged).
 
 #### Token Operations (Emit / Match Resolution)
 
@@ -190,7 +190,7 @@ The 10+14 fields put these limits on a lexer definition:
 
 `EMIT_SKIP_AND_JUMP`: Combined skip-and-jump instruction. Sets `mark = pos` and jumps to target.
 
-Emit/skip operations may halt after too many consecutive zero-length operations (see Execution Model).
+Emit/skip operations fail after too many consecutive zero-length operations (see Execution Model).
 
 ### 3.3 Bytecode Optimizations and Compatibility
 
@@ -493,9 +493,13 @@ VMState {
 
 ### 6.2 Execution Loop
 
-The following pseudo-code is illustrative only. It is not executable and may omit edge-case details. The C implementation is the source of truth.
+The following pseudo-code is illustrative only. It is not executable and may omit edge-case details. The Rust implementation (`crates/lexer_kit_core`) is the source of truth.
 
-Zero-progress detection: `EMIT`, `EMIT_SKIP`, `EMIT_AND_JUMP`, and `EMIT_SKIP_AND_JUMP` halt execution after `MAX_ZERO_PROGRESS_TOKENS` consecutive operations that do not advance `pos`.
+Zero-progress detection: `EMIT`, `EMIT_SKIP`, `EMIT_AND_JUMP`, and `EMIT_SKIP_AND_JUMP` stop execution with an error after `MAX_ZERO_PROGRESS_TOKENS` (100) consecutive operations that do not advance `pos`.
+
+Step limit: execution stops with an error after `MAX_STEPS_PER_TOKEN` (10,000) instructions without consuming input. The count restarts whenever a token is emitted or skipped past input.
+
+Only `HALT` (or running past the last instruction) ends execution normally. Every other stop is a runtime error, and the tokens collected so far are discarded: the step and zero-progress limits, mode stack overflow, an unknown opcode, and a jump target outside the program. From Ruby, a runtime error raises `LexerKit::VMError`.
 
 ```
 function execute(program, input):
@@ -734,7 +738,7 @@ Modes enable context-sensitive lexing. Each mode has its own instruction sequenc
 - PUSH_MODE: Pushes current mode ID to mode stack, jumps to mode's start offset
 - POP_MODE: Pops mode ID from stack if available, jumps to that mode's start offset
   (if stack is empty, mode is unchanged and execution continues)
-  (mode stack depth is limited to 64; overflow halts execution)
+  (mode stack depth is limited to 64; overflow is a runtime error)
 
 Example: String parsing
 ```

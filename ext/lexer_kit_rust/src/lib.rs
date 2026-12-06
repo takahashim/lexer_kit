@@ -25,8 +25,8 @@ use nupur::args::string_arg;
 use nupur::method;
 use nupur::rb::object::{ivar_get, ivar_set};
 use nupur::rb::{
-    prelude::*, Builtin, DataClass, Error, HiddenId, IntoValue, RArray, RString, RbConst, Ruby,
-    Value,
+    prelude::*, Builtin, DataClass, Error, ExceptionClass, HiddenId, IntoValue, RArray, RModule,
+    RString, RbConst, Ruby, Value,
 };
 use nupur::typed::{Birth, Payload, Typed, TypedType};
 use std::sync::OnceLock;
@@ -40,6 +40,9 @@ impl Payload for ProgramBox {}
 
 static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHandle");
 static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
+
+/// `LexerKit::VMError`, defined in Ruby: the VM stopped on an error.
+static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
 
 /// The hidden instance variable of a `CompiledProgram` that holds its `RustHandle`.
 static HANDLE_IVAR: OnceLock<HiddenId> = OnceLock::new();
@@ -82,7 +85,7 @@ pub(crate) fn lex(
         let bytes = nupur::string::read_bytes(input)?;
         nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
     };
-    tokens.map_err(|e| Error::new(Builtin::RuntimeError, e))
+    tokens.map_err(|e| Error::new(&VM_ERROR, e))
 }
 
 /// `CompiledProgram#load_rust_native(binary)`: decodes the program binary and keeps the result
@@ -177,10 +180,21 @@ fn check(ruby: &Ruby) -> Result<(), Error> {
     nupur::abi::check_raise_state(ruby)
 }
 
+/// The exception class `LexerKit::<name>`, which lib/lexer_kit/errors.rb defines.
+fn ruby_error(ruby: &Ruby, lexer_kit: RModule, name: &str) -> Result<ExceptionClass, Error> {
+    ExceptionClass::from_value(lexer_kit.const_get(ruby, name)?).ok_or_else(|| {
+        Error::new(
+            Builtin::TypeError,
+            format_args!("LexerKit::{name} is not an exception class"),
+        )
+    })
+}
+
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let lexer_kit = ruby.define_module("LexerKit")?;
     let internal = lexer_kit.define_error("InternalError", ruby.exception_exception())?;
     nupur::rb::error::INTERNAL_ERROR.set(internal)?;
+    VM_ERROR.set(ruby_error(ruby, lexer_kit, "VMError")?)?;
 
     let ir = lexer_kit.define_module("IR")?;
     let handle = ir.define_data_class(ruby, "RustHandle", None)?;
