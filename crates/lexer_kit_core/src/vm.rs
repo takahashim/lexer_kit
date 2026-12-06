@@ -32,7 +32,8 @@ pub enum StepResult {
 /// Execute one token step of the VM
 ///
 /// This function executes instructions until a token is emitted or the VM halts.
-/// A halt other than `HALT` (or running off the end of the instructions) sets `vm.error`.
+/// `HALT` and running off the end of the instructions end normally; every other halt sets
+/// `vm.error`.
 ///
 /// The step budget counts instructions since input was last consumed: a skipped token
 /// moves `mark` and starts a new budget, so a long run of skipped tokens is not cut short.
