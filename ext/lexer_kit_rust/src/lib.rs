@@ -2,14 +2,11 @@
 //!
 //! High-performance VM for executing compiled lexer programs.
 
-mod deserializer;
 mod fast_stream;
 
 use lexer_kit_core::{types, vm};
 
-use magnus::{
-    function, method, prelude::*, Error, IntoValue, RArray, RHash, RString, Ruby, TryConvert, Value,
-};
+use magnus::{method, prelude::*, Error, IntoValue, RArray, RString, Ruby, TryConvert, Value};
 use std::cell::RefCell;
 use types::CompiledProgram;
 
@@ -20,9 +17,13 @@ struct RustHandle {
 }
 
 impl RustHandle {
-    /// Load program from Ruby data hash
-    fn load_from_ruby(rb_data: RHash) -> Result<Self, Error> {
-        let prog = deserializer::parse_ruby_data(rb_data)?;
+    /// Load program from its binary form (`IR::Serializer`), decoded by lexer_kit_core
+    fn load_from_binary(rb_binary: RString) -> Result<Self, Error> {
+        let ruby = Ruby::get().unwrap();
+        // Copy first: decoding runs no Ruby code, but the copy keeps the slice's lifetime trivial.
+        let bytes = unsafe { rb_binary.as_slice() }.to_vec();
+        let prog = lexer_kit_core::decode_program(&bytes)
+            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
         Ok(Self {
             prog: RefCell::new(prog),
         })
@@ -79,11 +80,14 @@ static RUST_HANDLE_IVAR: &std::ffi::CStr = c"__lkt_rust__";
 struct RustNative;
 
 impl RustNative {
-    /// Load Rust native handle from Ruby data
-    /// compiled_program.load_rust_native(data) -> self
-    fn load_rust_native(rb_self: Value, rb_data: RHash) -> Result<Value, Error> {
+    /// Load Rust native handle from the program binary (`CompiledProgram#to_binary`)
+    /// compiled_program.load_rust_native(binary) -> self
+    fn load_rust_native(rb_self: Value, rb_binary: RString) -> Result<Value, Error> {
+        Self::store_handle(rb_self, RustHandle::load_from_binary(rb_binary)?)
+    }
+
+    fn store_handle(rb_self: Value, handle: RustHandle) -> Result<Value, Error> {
         let ruby = Ruby::get().unwrap();
-        let handle = RustHandle::load_from_ruby(rb_data)?;
 
         // Store handle as internal variable (non-@ name)
         unsafe {
@@ -195,8 +199,6 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
 
     // Define RustHandle class (internal, not meant to be used directly)
     let rust_handle = ir.define_class("RustHandle", ruby.class_object())?;
-    rust_handle
-        .define_singleton_method("load_from_ruby", function!(RustHandle::load_from_ruby, 1))?;
     rust_handle.define_method("lex_native", method!(RustHandle::lex_native, 1))?;
     rust_handle.define_method("lex_native_block", method!(RustHandle::lex_native_block, 1))?;
 

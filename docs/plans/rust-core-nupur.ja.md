@@ -156,6 +156,14 @@ Apple M2、Ruby 4.0.10 での記録（`benchmark/throughput.rb` の最大の入�
   - 両方のトークン列が一致することを確かめる。
 - 一致を確かめた後で、拡張の層の読み込みをバイト列の経路に切り替え、`deserializer.rs` の Hash の経路を消す。
 
+段階2では、プログラムの本体（`IR::Serializer` の形式）の読み込みだけを書いた。
+拡張には、Ruby が `CompiledProgram#to_binary` で作った本体を渡すので、LKB1 のコンテナ（ヘッダー、SHA256、メタデータ）を読む必要がないからである。
+コンテナの読み込みは、natsuzora の成果物を Rust で読む段階5で書く。
+
+切り替えの前に、2つの経路を比べた結果は次のとおりである。
+- rspec の全体で、Hash で読み込んだプログラムと本体から読み込んだプログラムに同じ入力を与え、438 のプログラム、4,654 の入力（49,002 トークン）で結果が一致した。
+- examples の4言語、natsuzora の2つの字句解析器（DSL から作ったものと、リポジトリの LKT1）、examples の LKT1 で、5,750 回の字句解析（829,160 トークン）の結果が一致した。
+
 ### 段階3：Nupur への置き換え
 
 - fmspec の `rakelib/nupur.rake` に倣い、Nupur の写しを置く。
@@ -164,6 +172,7 @@ Apple M2、Ruby 4.0.10 での記録（`benchmark/throughput.rb` の最大の入�
   - 写しは編集しない。
     変更は Makiri の側で行い、固定するコミットを上げる。
 - `lib.rs` を、Nupur の `run_init`、`define_module`、`method!`、`function!` で書き直す。
+- `docs/internals/rust-implementation.ja.md` と `docs/rust-intro/08-ffi.md` のコードの抜粋（magnus と、段階2で消した `deserializer.rs`）を、Nupur の形に書き直す。
 - `fast_stream.rs` を、Nupur の TypedData で書き直す。
   - スレッドローカル変数によるプログラムの受け渡しをやめる。
     `LexStream` の作成時に、プログラムのハンドルを引数で受け取る。
@@ -186,6 +195,7 @@ Apple M2、Ruby 4.0.10 での記録（`benchmark/throughput.rb` の最大の入�
   今の成果物は LKT1 なので、次のどちらかにする（「決めること」）。
   - natsuzora の成果物を LKB1 に切り替える。
   - `lexer_kit_core` で LKT1 も読めるようにする。deflate と base64 の展開が要る。
+- `lexer_kit_core` に、LKB1 のコンテナを読む関数を書く（段階2では本体だけを読む）。
 - natsuzora の差分テストの生成器を使い、手書きの字句解析器と `lexer_kit_core` のトークン列を比べる。
   レンダリングの出力ではなく、トークン列を比べる。
 - 手書きの字句解析器は、この計画の後の証明と検査がそろうまで、独立した比較の相手として残す。

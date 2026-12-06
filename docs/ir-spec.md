@@ -306,9 +306,14 @@ Edge {
 
 Nodes reference their outgoing edges by `[edge_start, edge_count)`. Edges are stored in byte-sorted order for each node.
 
-### 4.8 Native Loader Formats (load_from_ruby)
+### 4.8 Loading into the Native Extension
 
-These in-memory formats are used by `load_from_ruby` when loading Ruby data into the native extension. They are not part of the serialized `.lkt1` or `.lkb1` formats.
+The native extension takes the CompiledProgram binary of §5.1 (`CompiledProgram#to_binary`) as is and reads it with `decode_program` of `lexer_kit_core`.
+Reading checks that every section length stays in range and that each section, and the whole binary, is consumed exactly.
+The constant pool keeps its entries by position (equal constants are not merged).
+Instruction operands (jump targets, table ids) are checked by the VM when it runs them.
+
+The VM holds the tables in these in-memory forms.
 
 ```
 DFATableNative {

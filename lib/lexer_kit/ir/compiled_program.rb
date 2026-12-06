@@ -180,21 +180,8 @@ module LexerKit
       def load_native!
         return self unless LexerKit.native?
 
-        load_rust_native(to_native_data)
+        load_rust_native(to_binary)
         self
-      end
-
-      # Convert to data format for Rust native loading
-      # @return [Hash] data for Rust extension
-      def to_native_data
-        {
-          instructions: @instructions.map(&:to_binary).join,
-          dfa_tables: @dfa_tables.map(&:to_native_format),
-          jump_tables: @jump_tables.map(&:to_native_format),
-          keyword_tables: @keyword_tables.map(&:to_native_format),
-          constant_pool: @constant_pool.entries,
-          modes: @mode_offsets.map { |name, offset| [name.to_s, offset] }
-        }
       end
 
       # Encode to binary
@@ -221,7 +208,7 @@ module LexerKit
       def ensure_rust_native!
         return if respond_to?(:rust_native_loaded?) && rust_native_loaded?
 
-        load_rust_native(to_native_data)
+        load_rust_native(to_binary)
       end
     end
   end

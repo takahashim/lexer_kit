@@ -104,22 +104,6 @@ module LexerKit
       def inspect
         "#<DFATable states=#{@state_count} classes=#{@class_count} accepts=#{@accept_states.size}>"
       end
-
-      # Convert to format suitable for C native loading
-      # Returns dense accept_tokens array for O(1) lookup
-      # @return [Hash] data for C extension
-      def to_native_format
-        # Build dense array: accept_tokens[state] = token_id
-        accept_tokens = Array.new(@state_count, NO_ACCEPT)
-        @accept_states.each { |state, token_id| accept_tokens[state] = token_id }
-        {
-          state_count: @state_count,
-          class_count: @class_count,
-          byte_class: @byte_class.pack("C*"),
-          transitions: @transitions.pack("S>*"),
-          accept_tokens: accept_tokens.pack("S>*")
-        }
-      end
     end
   end
 end

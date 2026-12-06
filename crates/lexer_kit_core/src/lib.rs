@@ -4,6 +4,7 @@
 //! is a thin layer over it, and Rust programs can use it directly.
 
 pub mod dfa;
+pub mod format;
 pub mod opcodes;
 pub mod token_buffer;
 pub mod trie;
@@ -13,4 +14,5 @@ pub mod vm;
 #[cfg(test)]
 mod safety_test;
 
+pub use format::{decode_program, DecodeError};
 pub use token_buffer::TokenBuffer;

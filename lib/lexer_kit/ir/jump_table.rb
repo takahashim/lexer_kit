@@ -76,19 +76,6 @@ module LexerKit
       def inspect
         "#<JumpTable entries=#{@entries.size} default=#{@default_offset}>"
       end
-
-      # Convert to format suitable for C native loading
-      # Returns dense 256-entry lookup table for O(1) access
-      # @return [Hash] data for C extension
-      def to_native_format
-        # Build dense lookup table: all 256 bytes → offset
-        lookup = Array.new(256, @default_offset)
-        @entries.each { |byte, offset| lookup[byte] = offset }
-        {
-          lookup: lookup.pack("L>*"), # 256 * 4 = 1024 bytes
-          default_offset: @default_offset # For EOF case
-        }
-      end
     end
   end
 end
