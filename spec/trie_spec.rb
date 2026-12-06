@@ -110,7 +110,7 @@ RSpec.describe LexerKit::Trie do
       end
 
       it "rejects negative action_ip" do
-        expect {  described_class.new([["test", 0, -1]]).encode }.to raise_error(ArgumentError, /action_ip must be in range 0\.\.0xFFFFFFFF/)
+        expect { described_class.new([["test", 0, -1]]).encode }.to raise_error(ArgumentError, /action_ip must be in range 0\.\.0xFFFFFFFF/)
       end
 
       it "accepts action_ip = 0xFFFFFFFF (reserved value for non-terminal nodes)" do

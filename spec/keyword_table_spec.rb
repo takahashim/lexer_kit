@@ -48,7 +48,7 @@ RSpec.describe LexerKit::IR::KeywordTable do
 
     describe "input validation" do
       it "rejects non-Hash keywords" do
-        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: [])  }.to raise_error(ArgumentError, /must be a Hash/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 1, keywords: []) }.to raise_error(ArgumentError, /must be a Hash/)
       end
 
       it "rejects empty string keywords" do
@@ -64,7 +64,7 @@ RSpec.describe LexerKit::IR::KeywordTable do
       end
 
       it "rejects base_token_id > 65535" do
-        expect {  LexerKit::IR::KeywordTable.new(base_token_id: 65536, keywords: {})  }.to raise_error(ArgumentError, /16-bit unsigned integer/)
+        expect { LexerKit::IR::KeywordTable.new(base_token_id: 65536, keywords: {}) }.to raise_error(ArgumentError, /16-bit unsigned integer/)
       end
 
       it "rejects non-Integer base_token_id" do

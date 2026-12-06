@@ -100,3 +100,8 @@ Style/WordArray:
   MinSize: 4
 
 
+
+# The disassembler formats each opcode in its own branch, even when two print alike.
+Lint/DuplicateBranch:
+  Exclude:
+    - lib/lexer_kit/debug/disassembler.rb
