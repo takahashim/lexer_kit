@@ -412,4 +412,41 @@ RSpec.describe "Serialization" do
       expect(meta[:nested]).to eq({ foo: "bar" })
     end
   end
+
+  describe "a corrupted program binary" do
+    let(:binary) do
+      LexerKit.build do
+        token :NUM, /[0-9]+/
+        token :ARROW, "->"
+        token :WS, /\s+/, skip: true
+        keyword :IF, "if"
+        token :OPEN, "(", push: :inner, meta: { kind: "paren" }
+        mode :inner do
+          token :CLOSE, ")", pop: true
+        end
+      end.compile.to_binary
+    end
+
+    it "fails to decode with InvalidBinaryError and nothing else" do
+      random = Random.new(1234)
+      300.times do
+        bytes = binary.dup
+        3.times { bytes.setbyte(random.rand(bytes.bytesize), random.rand(256)) }
+        bytes = bytes.byteslice(0, random.rand(bytes.bytesize)) if random.rand(4).zero?
+
+        begin
+          LexerKit::IR::Serializer.from_binary(bytes)
+        rescue LexerKit::InvalidBinaryError
+          nil
+        end
+        next unless LexerKit.native?
+
+        begin
+          LexerKit::IR::Serializer.from_binary(binary).load_rust_native(bytes)
+        rescue LexerKit::InvalidBinaryError
+          nil
+        end
+      end
+    end
+  end
 end

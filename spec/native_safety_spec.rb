@@ -33,9 +33,10 @@ RSpec.describe "Native extension safety" do
       program = LexerKit.build do
         token :X, "x"
       end.compile
-      expect { program.load_rust_native("not a program") }.to raise_error(ArgumentError, /invalid program binary/)
-      expect { program.load_rust_native(program.to_binary.byteslice(0, 20)) }.to raise_error(ArgumentError)
-      expect { program.load_rust_native("#{program.to_binary}x") }.to raise_error(ArgumentError, /trailing/)
+      expect { program.load_rust_native("not a program") }
+        .to raise_error(LexerKit::InvalidBinaryError, /invalid program binary/)
+      expect { program.load_rust_native(program.to_binary.byteslice(0, 20)) }.to raise_error(LexerKit::InvalidBinaryError)
+      expect { program.load_rust_native("#{program.to_binary}x") }.to raise_error(LexerKit::InvalidBinaryError, /trailing/)
     end
   end
 

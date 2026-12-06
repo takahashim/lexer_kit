@@ -1001,7 +1001,7 @@ fn op_push_mode(vm: &mut VmState, arg: u32) -> VmResult {
 命令の引数（ジャンプ先、表の番号）は読み込みの時点では検査しません。
 VM が実行時に検査します。
 
-拡張は `DecodeError` を `ArgumentError` にします:
+拡張は `DecodeError` を `LexerKit::InvalidBinaryError` にします:
 
 ```rust
 let binary = string_arg(binary)?;
@@ -1009,7 +1009,7 @@ let binary = string_arg(binary)?;
 #[allow(clippy::redundant_closure)]
 let prog = binary
     .with_bytes(|bytes| lexer_kit_core::decode_program(bytes))
-    .map_err(|e| Error::new(Builtin::ArgumentError, format_args!("{e}")))?;
+    .map_err(|e| Error::new(&INVALID_BINARY, format_args!("{e}")))?;
 ```
 
 ### 8.3 Ruby側への例外伝播
@@ -1025,7 +1025,7 @@ tokens.map_err(|e| Error::new(&VM_ERROR, e))
 | 状況 | Rubyの例外 |
 |------|-----------|
 | VM実行エラー（モードスタックオーバーフロー、命令数の上限など） | `LexerKit::VMError` |
-| 本体の読み込みの誤り | `ArgumentError`（`invalid program binary at byte N: ...`） |
+| 本体の読み込みの誤り | `LexerKit::InvalidBinaryError`（`invalid program binary at byte N: ...`） |
 | String 以外の引数 | `TypeError`（`to_str` による変換はしない） |
 | 拡張の中の panic | `LexerKit::InternalError`（`Exception` の子） |
 

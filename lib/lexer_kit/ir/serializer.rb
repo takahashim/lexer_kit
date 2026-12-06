@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "json"
+
 module LexerKit
   module IR
     # Serializer handles binary encoding/decoding of CompiledProgram.
@@ -23,8 +25,14 @@ module LexerKit
       # Decode binary data to a CompiledProgram.
       # @param bytes [String] binary data
       # @return [CompiledProgram]
+      # @raise [InvalidBinaryError] if the binary is malformed
       def self.from_binary(bytes)
         new.decode(bytes)
+      rescue InvalidBinaryError
+        raise
+      rescue ArgumentError, TypeError, NoMethodError, RangeError, IndexError, EncodingError, JSON::ParserError => e
+        # The table decoders read untrusted bytes: whatever a malformed binary breaks becomes one error
+        raise InvalidBinaryError, "invalid program binary: #{e.message}"
       end
 
       # Encode CompiledProgram to binary.
@@ -254,7 +262,6 @@ module LexerKit
       # Encode token metadata hash.
       # Format: [count: u16] [token_id: u16, json_len: u16, json: bytes]×n
       def encode_token_meta(parts, token_meta)
-        require "json"
         parts << [Limits.check!(token_meta.size, Limits::U16_MAX, "number of token metadata entries")].pack("S>")
         token_meta.each do |token_id, meta|
           json_bytes = Limits.u16_string!(JSON.generate(meta), "token metadata")
@@ -265,7 +272,6 @@ module LexerKit
 
       # Decode token metadata hash.
       def decode_token_meta
-        require "json"
         count = read_uint16
         token_meta = {}
         count.times do

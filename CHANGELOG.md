@@ -10,6 +10,7 @@
 - Inputs of 64 KiB or more are lexed with the GVL released, so other Ruby threads run meanwhile. The input is copied first; the caller's String is not locked.
 - `lowlevel_each` collects every token before it runs the block, so the block may lex again or reload the program. `tokenize` takes the tokens as one flat Array from the extension.
 - The native methods take only a String: an object that merely responds to `to_str` raises `TypeError`.
+- A program binary that does not decode raises `LexerKit::InvalidBinaryError`, from `CompiledProgram.from_binary` and from the native extension alike. Before, the error was `ArgumentError`, and a corrupted binary could also raise `NoMethodError` or `JSON::ParserError`.
 - `LexerKit::LexStream.create` is removed. Make a stream with `CompiledProgram#stream`.
 - The gem's license metadata lists Apache-2.0 alongside MIT: the native extension includes Nupur (`vendor/nupur`), which is under the Apache License 2.0.
 

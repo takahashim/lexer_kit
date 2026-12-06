@@ -69,7 +69,7 @@ module LexerKit
         program = IR::CompiledProgram.from_binary(decoded[:payload])
         program.load_native! if LexerKit.native?
         new(program, meta: decoded[:meta])
-      rescue ArgumentError => e
+      rescue ArgumentError, LexerKit::InvalidBinaryError => e
         raise LexerKit::IntegrityError, e.message
       end
 

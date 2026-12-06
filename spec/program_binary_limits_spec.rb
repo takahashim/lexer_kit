@@ -134,14 +134,14 @@ RSpec.describe "Program binary limits" do
 
       it "is rejected by the Ruby decoder" do
         expect { LexerKit::IR::CompiledProgram.from_binary(swapped) }
-          .to raise_error(ArgumentError, /not in mode ID order/)
+          .to raise_error(LexerKit::InvalidBinaryError, /not in mode ID order/)
       end
 
       it "is rejected by the native loader" do
         skip "Native extension not available" unless LexerKit.native?
 
         expect { program.load_rust_native(swapped) }
-          .to raise_error(ArgumentError, /mode list is not in mode ID order/)
+          .to raise_error(LexerKit::InvalidBinaryError, /mode list is not in mode ID order/)
       end
     end
 

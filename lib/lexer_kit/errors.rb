@@ -8,7 +8,7 @@ module LexerKit
   # Binary/File Errors
   # ===========================================================================
 
-  # Raised when binary deserialization fails
+  # Raised when a program binary cannot be decoded, by the Ruby decoder or the native extension
   class InvalidBinaryError < Error; end
 
   # Raised when file integrity check fails (SHA256 mismatch, etc.)
@@ -68,7 +68,7 @@ module LexerKit
   # Runtime Errors
   # ===========================================================================
 
-  # Raised when C native extension is required but not loaded
+  # Raised when the native extension is required but not loaded
   class NativeExtensionError < Error; end
 
   # Raised during VM execution (stack overflow, infinite loop, etc.)

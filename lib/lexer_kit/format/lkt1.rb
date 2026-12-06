@@ -76,6 +76,8 @@ module LexerKit
         new(program)
       rescue JSON::ParserError => e
         raise LexerKit::IntegrityError, "Invalid JSON: #{e.message}"
+      rescue LexerKit::InvalidBinaryError => e
+        raise LexerKit::IntegrityError, e.message
       rescue ArgumentError => e
         # Base64 decode errors
         raise LexerKit::IntegrityError, "Decoding error: #{e.message}"

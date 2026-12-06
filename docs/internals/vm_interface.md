@@ -69,11 +69,18 @@ Raised when the VM stops on an error. No tokens are returned.
 - 10,000 instructions without consuming input, or 100 tokens in a row that end at the same position
 - An unknown opcode or a jump target outside the program
 
-### ArgumentError
+### LexerKit::InvalidBinaryError
 
-Raised for invalid arguments during program loading:
-- Invalid program data or truncation while loading native structures
--- Overflow conditions when decoding native data
+Raised when a program binary does not decode, by `CompiledProgram.from_binary` or by the native extension:
+- Bad magic, an unsupported format version, truncation or trailing bytes
+- A table or value that the format does not allow (for example, a mode list out of mode ID order)
+
+`.lkb1` and `.lkt1` loaders report the same problems as `LexerKit::IntegrityError`.
+
+### TypeError
+
+Raised when a native method gets an argument that is not a String (or, for offsets, not an Integer). Nothing is converted with `to_str` or `to_int`.
+
 ### NativeExtensionError
 
 Raised when the Rust extension is not loaded.

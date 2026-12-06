@@ -43,6 +43,8 @@ static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
 
 /// `LexerKit::VMError`, defined in Ruby: the VM stopped on an error.
 static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
+/// `LexerKit::InvalidBinaryError`, defined in Ruby: the program binary did not decode.
+static INVALID_BINARY: RbConst<ExceptionClass> = RbConst::new();
 
 /// The hidden instance variable of a `CompiledProgram` that holds its `RustHandle`.
 static HANDLE_IVAR: OnceLock<HiddenId> = OnceLock::new();
@@ -96,7 +98,7 @@ fn load_rust_native(ruby: &Ruby, this: Value, binary: Value) -> Result<Value, Er
     #[allow(clippy::redundant_closure)]
     let prog = binary
         .with_bytes(|bytes| lexer_kit_core::decode_program(bytes))
-        .map_err(|e| Error::new(Builtin::ArgumentError, format_args!("{e}")))?;
+        .map_err(|e| Error::new(&INVALID_BINARY, format_args!("{e}")))?;
     let birth = Birth {
         klass: PROGRAM_CLASS.defined(ruby)?,
         data: ProgramBox { prog },
@@ -195,6 +197,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let internal = lexer_kit.define_error("InternalError", ruby.exception_exception())?;
     nupur::rb::error::INTERNAL_ERROR.set(internal)?;
     VM_ERROR.set(ruby_error(ruby, lexer_kit, "VMError")?)?;
+    INVALID_BINARY.set(ruby_error(ruby, lexer_kit, "InvalidBinaryError")?)?;
 
     let ir = lexer_kit.define_module("IR")?;
     let handle = ir.define_data_class(ruby, "RustHandle", None)?;
