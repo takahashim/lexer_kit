@@ -95,8 +95,10 @@ module LexerKit
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
       # @return [nil, Enumerator] an Enumerator without a block
+      # @raise [TypeError] if bytes is not a String
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def lowlevel_each(bytes, &)
+        check_input!(bytes)
         return enum_for(:lowlevel_each, bytes) unless block_given?
 
         LexerKit.require_native!
@@ -146,8 +148,10 @@ module LexerKit
       # @param input [String] input string
       # @param filename [String, nil] optional filename for diagnostics
       # @return [Runner]
+      # @raise [TypeError] if input is not a String
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def stream(input, filename: nil)
+        check_input!(input)
         LexerKit.require_native!
 
         ensure_rust_native!
@@ -161,7 +165,9 @@ module LexerKit
       # @param input [String] input string
       # @param filename [String, nil] optional filename for diagnostics
       # @return [Array<Core::Token>]
+      # @raise [TypeError] if input is not a String
       def tokenize(input, filename: nil)
+        check_input!(input)
         bytes = input.b
         source = Core::Source.new(bytes, filename: filename)
 
@@ -218,6 +224,14 @@ module LexerKit
       end
 
       private
+
+      # The input must be a String: an object that merely responds to to_str is refused, as the
+      # native methods refuse it.
+      def check_input!(input)
+        return if input.is_a?(String)
+
+        raise TypeError, "wrong argument type #{input.class} (expected String)"
+      end
 
       # The tokens of bytes as one flat Array, [id, start, len, id, start, len, ...]: for
       # tokenize, which makes a Token of each and so needs no yield.

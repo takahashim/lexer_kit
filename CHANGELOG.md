@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `tokenize` and `lowlevel_each` raise `TypeError` for an input that is not a String, as `stream` does and as documented. They raised `NoMethodError` before.
+
 ## v0.7.0
 
 ### Changed
