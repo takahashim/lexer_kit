@@ -161,6 +161,7 @@ let rust_native = ir.define_module("RustNative")?;
 rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
 rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
 rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
 rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
 if ir.const_defined(ruby, "CompiledProgram")? {
     if let Some(program) = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?) {
@@ -214,25 +215,32 @@ program.lowlevel_each(input) do |token_id, start, len|
 end
 ```
 
-拡張はブロックを呼びません。
-`lex_rust_native` がトークンを一つの平坦な配列 `[token_id, start, len, token_id, start, len, ...]` で返し、Ruby側の `lowlevel_each` がそこから `yield` します:
+拡張の `each_rust_native` が、トークンを集め終えてからブロックを呼びます:
 
-```ruby
-def lowlevel_each(bytes)
-  flat = native_tokens(bytes.b)
-  i = 0
-  n = flat.size
-  while i < n
-    yield flat[i], flat[i + 1], flat[i + 2]
-    i += 3
-  end
-  nil
-end
+```rust
+let tokens = lex(ruby, &handle.data().prog, bytes)?;
+drop(handle);
+for (token_id, start, length) in tokens {
+    let vals = [
+        u32::from(token_id).into_value(ruby)?,
+        start.into_value(ruby)?,
+        length.into_value(ruby)?,
+    ];
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(runs_callers_ruby, reason = "lowlevel_each's block, called for each token")
+    )]
+    nupur::rb::method::yield_values(ruby, vals)?;
+}
 ```
 
-Nupur の `yield` は値を一つしか渡せないので、3つの値をRubyから渡します。
-拡張がRubyのコードを実行しないので、例外や `break` が拡張の途中から抜けることもありません。
-`tokenize` は `yield` を経由せず、同じ平坦な配列から直接 Token を作ります。
+- Nupur の `yield_values`（`rb_yield_values2`）は、値を別々の引数として渡します。3つの引数を持つ lambda も受け付けます。
+- ブロックの中の例外、`break`、`throw` は `Err` として返り、Rustの値を解放してから送出されます。`longjmp` が Rust のフレームを飛び越えることはありません。
+- ブロックを呼ぶ間、拡張は文字列のバイト列も RustHandle のデータも借りていません。ブロックの中で字句解析し直しても、`load_rust_native` で読み込み直してもかまいません。
+- 拡張がブロック以外のRubyのコードを実行することはありません。ブロックを呼ぶ箇所は lint の `runs_callers_ruby` の `allow` として明示します。
+
+`tokenize` はブロックを使いません。
+`lex_rust_native` がトークンを一つの平坦な配列 `[token_id, start, len, token_id, start, len, ...]` で返し、Ruby側がそこから直接 Token を作ります。
 
 #### stream（ストリーミング方式）
 
@@ -1131,7 +1139,7 @@ for token in tokens {
 }
 ```
 
-`lowlevel_each` と `tokenize` には、拡張がトークンを一つの平坦な配列で返します。
+`tokenize` には、拡張がトークンを一つの平坦な配列で返します。
 Rubyの整数は即値（Fixnum）なので、配列を作る費用は配列一つ分の確保と、値の書き込みだけです。
 拡張は値を64トークン分ずつ `ary_cat` で配列に足します。
 

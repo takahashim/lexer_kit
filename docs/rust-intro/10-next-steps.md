@@ -111,6 +111,7 @@ LexerKitには `lib.rs` が2つあります。
         rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
         rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
         rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+        rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
         rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
         // ...（RustNative を CompiledProgram に include する）
 
@@ -476,9 +477,10 @@ LexerKitには `lib.rs` が2つあります。
     - Rubyのコードは `eof?` や `advance` といったメソッドを呼び出すことで、バッファリングされたトークンを一つずつ取得できるようになります。
     - Ruby側から見るとストリーミングされているように見えますが、実際にはRust側で一度に全トークンが生成され、バッファリングされています（第8章、第9章参照）。
 
-`lowlevel_each` や `tokenize` の場合は、手順2で `create_rust_stream` の代わりに `lex_rust_native` が呼ばれます。
-`lex_rust_native` は全トークンを `[id, start, len, id, start, len, ...]` という1本のArrayにして返し、Ruby側の `while` ループがそれを3つずつ取り出します。
-拡張ライブラリはブロックを実行しないので、`lowlevel_each` のyieldもRuby側で行われます。
+`lowlevel_each` の場合は、手順2で `create_rust_stream` の代わりに `each_rust_native` が呼ばれます。
+`each_rust_native` は全トークンを集め終えてから、1トークンずつブロックに `id, start, len` の3つの引数を渡します（Nupurの `yield_values`）。
+`tokenize` の場合は `lex_rust_native` が呼ばれ、全トークンを `[id, start, len, id, start, len, ...]` という1本のArrayにして返します。
+Ruby側の `while` ループが、それを3つずつ取り出して `Token` を作ります。
 
 ---
 

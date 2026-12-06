@@ -8,7 +8,7 @@
 - The VM core is a separate crate, `lexer_kit_core`, with no dependency on Ruby. The native extension receives the program binary and decodes it in Rust instead of building the tables from a Ruby Hash.
 - The native extension is written on Nupur, the Ruby binding layer of Makiri, copied into `vendor/nupur`, instead of magnus and raw rb-sys. Building from source needs Rust 1.95 or later.
 - Inputs of 64 KiB or more are lexed with the GVL released, so other Ruby threads run meanwhile. The input is copied first; the caller's String is not locked.
-- The extension runs no Ruby block: `lowlevel_each` yields from Ruby over a flat Array the extension returns.
+- `lowlevel_each` collects every token before it runs the block, so the block may lex again or reload the program. `tokenize` takes the tokens as one flat Array from the extension.
 - The native methods take only a String: an object that merely responds to `to_str` raises `TypeError`.
 - `LexerKit::LexStream.create` is removed. Make a stream with `CompiledProgram#stream`.
 

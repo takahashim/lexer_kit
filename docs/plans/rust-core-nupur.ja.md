@@ -301,7 +301,7 @@ examples の4言語と natsuzora の2つの字句解析器は、どの上限に�
 
 次を行った。
 
-- Makiri v0.17.0（77fa60f8）の Nupur を `vendor/nupur` に写した。
+- Makiri v0.17.1（54b17ace）の Nupur を `vendor/nupur` に写した。
   - `rakelib/nupur.rake` は、fmspec のものに倣った。
     `nupur:check`、`nupur:upstream`、`nupur:vendor`、`nupur:lint` の task がある。
   - 写しは編集しない。
@@ -319,9 +319,9 @@ examples の4言語と natsuzora の2つの字句解析器は、どの上限に�
     `LexStream` は入力の String をスロットに持つ。
   - スレッドローカル変数によるプログラムの受け渡しと、`LexStream.create` をなくした。
     `create_rust_stream` が、プログラムを引数で `LexStream` の作成に渡す。
-  - 拡張は Ruby のブロックを呼ばない。
-    Nupur の `yield` は値を1つしか渡せないので、`lex_rust_native` はトークンを1つの平坦な配列で返し、`lowlevel_each` が Ruby から3つの値を `yield` する。
-    `tokenize` は `yield` を経由せず、平坦な配列から直接 Token を作る。
+  - 拡張が実行する Ruby のコードは、`lowlevel_each` のブロックだけである。
+    `each_rust_native` が、トークンを集め終えてから、Nupur の `yield_values` で3つの値を渡す（段階4）。
+    `tokenize` はブロックを使わず、`lex_rust_native` が返す平坦な配列から直接 Token を作る。
   - 引数は String だけを受け付ける。
     magnus は `to_str` で変換していた。
   - 拡張の中の panic は、`LexerKit::InternalError`（`Exception` の子）になる。
@@ -350,7 +350,6 @@ examples の4言語と natsuzora の2つの字句解析器は、どの上限に�
 - 事前にコンパイルする gem（`native-gem.yml`、`release.yml`）が作れることを、CI で確かめる。
   手元では Docker のデーモンが動いておらず、rb-sys-dock を試せなかった。
   rb-sys-dock のイメージの Rust が 1.95 より古ければ、ビルドできない。
-- `lowlevel_each` の速さ（段階4）。
 
 ### 段階4：性能の比較
 
@@ -372,11 +371,29 @@ examples の4言語と natsuzora の2つの字句解析器は、どの上限に�
 `stream` と `tokenize` は、数%から1割遅い。
 `stream` の差は、メソッドを呼ぶたびに `TypedType::check` で型を確かめる費用と考えられるが、まだ切り分けていない。
 
-`lowlevel_each` は約3割遅い。
+`lowlevel_each` は約3割遅かった。
 JSON の 220,001 トークンの入力で分けて測ると、拡張の側（字句解析と平坦な配列づくり）は 1 トークンあたり約 38 ns で、Ruby の `while` と `yield` が約 40 ns だった。
 magnus 版は、C から3つの値を直接 `yield` していた（`rb_yield_values`）。
-差を縮めるには、Nupur に複数の値を渡す `yield` を足す必要がある。
-これは Makiri の側の変更で、固定するコミットを上げることになる（「決めること」）。
+
+そこで、Makiri の Nupur に `rb::method::yield_values`（`rb_yield_values2`）を足し、拡張の `each_rust_native` から `yield` するようにした。
+`yield_value` と同じ保護された呼び出しで、ブロックの例外、`break`、`throw` は `Err` として戻る。
+呼ぶ箇所は lint の `runs_callers_ruby` が報告するので、`allow` に理由を書いた。
+トークンを集め終えてから呼ぶので、ブロックの間は何も借りていない。
+ブロックの中で字句解析し直すことも、プログラムを読み込み直すことも、試験で確かめた。
+
+残りの差をプロファイラ（macOS の `sample`）で調べると、`nupur::build::uint` がインライン化されておらず、`lowlevel_each` の約4%、`tokenize` の約9%を占めていた。
+Makiri の Nupur で、`build::int` と `build::uint` をインライン化し、Bignum を作る経路を `#[cold]` の別の関数に出した。
+Fixnum を作るのは、呼び出し元でのビット演算だけになった。
+
+| 字句解析器と入力 | magnus | 平坦な配列と Ruby の `yield` | `yield_values` | Fixnum のインライン化 |
+|---|---|---|---|---|
+| JSON、50000 項目 | 79.7 MB/s | 54.9 MB/s | 76.0 MB/s | 78.4〜81.9 MB/s |
+| ECMAScript、50000 行 | 43.1 MB/s | 30.8 MB/s | 39.5 MB/s | 42.6〜43.9 MB/s |
+
+`stream` は 3〜6% 遅いまま残る。
+メソッドを呼ぶたびの、型の確認とトランポリン（panic の捕捉、中断中の脱出の確認）の費用である。
+型の確認をインラインの比較にする試作では、誤差の範囲でしか変わらなかった。
+これ以上縮めるなら、1トークンあたりのメソッドの呼び出しを減らす API を lexer_kit に足すことになる。
 
 ### 段階5：natsuzora での利用
 
@@ -483,5 +500,3 @@ magnus 版は、C から3つの値を直接 `yield` していた（`rb_yield_val
   ただし、Ruby の側でメタデータを読む機能（`lexer_kit` の CLI など）をどうするかを決める必要がある。
 - 段階4で許容する性能の範囲。
   段階8では、コンパイルの速さも比べる。
-- `lowlevel_each` の速さを、段階3の後の約3割遅いままにするか（段階4）。
-  戻すには、Makiri の Nupur に複数の値を渡す `yield` を足し、固定するコミットを上げる。

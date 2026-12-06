@@ -129,7 +129,9 @@ CompiledProgram
   │ load_rust_native(binary) ────► RustHandle（ProgramBox）を作り、
   │                                 隠しインスタンス変数 __lkt_rust__ に入れる
   │
-  │ lowlevel_each / tokenize
+  │ lowlevel_each
+  │   each_rust_native(bytes) ───► ブロックに id, start, len を渡す
+  │ tokenize
   │   lex_rust_native(bytes) ────► フラットなArray [id, start, len, ...]
   │
   │ stream(input)
@@ -167,6 +169,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
     rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
     rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+    rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
     rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
     // ...（RustNative を CompiledProgram に include する）
 
@@ -337,42 +340,49 @@ fn advance(_: &Ruby, this: Value) -> Result<Value, Error> {
 `LexStream` にはアロケータ（`allocate` の実装）がないので、`LexStream.new` は `TypeError` になります。
 `LexStream` を作れるのは `CompiledProgram#create_rust_stream` だけです。
 
-### 拡張ライブラリはRubyを呼ばない
+### 拡張ライブラリが実行するRubyのコード
 
-LexerKitの拡張ライブラリは、Rubyのメソッドを呼ばず、ブロックも実行しません。
-`lowlevel_each` のようにブロックへトークンを1つずつ渡すメソッドも、yieldしているのはRuby側です。
+LexerKitの拡張ライブラリは、Rubyのメソッドを呼びません。
+実行するRubyのコードは、`lowlevel_each` に渡されたブロックだけです。
 
 ```rust
 // lib.rsより
-/// `CompiledProgram#lex_rust_native(bytes)`: the tokens of `bytes` as one flat Array,
-/// `[token_id, start, length, token_id, start, length, ...]`.
-fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Error> {
+fn each_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<(), Error> {
     let bytes = string_arg(bytes)?;
     let handle = program_handle(ruby, this)?;
     let tokens = lex(ruby, &handle.data().prog, bytes)?;
-
-    let flat = nupur::build::ary(ruby, tokens.len().saturating_mul(3))?;
-    // On the stack, where the GC sees the values until they are in the Array.
-    let mut chunk = [ruby.qnil(); FLAT_CHUNK];
-    // ...
-    nupur::build::ary_cat(flat, &chunk[..filled])?;
-    Ok(flat)
+    drop(handle);
+    for (token_id, start, length) in tokens {
+        let vals = [
+            u32::from(token_id).into_value(ruby)?,
+            start.into_value(ruby)?,
+            length.into_value(ruby)?,
+        ];
+        #[cfg_attr(
+            dylint_lib = "nupur_lints",
+            allow(
+                runs_callers_ruby,
+                reason = "lowlevel_each's block, called for each token"
+            )
+        )]
+        nupur::rb::method::yield_values(ruby, vals)?;
+    }
+    Ok(())
 }
 ```
 
-```ruby
-# lib/lexer_kit/ir/compiled_program.rb より
-def lowlevel_each(bytes)
-  flat = native_tokens(bytes.b)
-  i = 0
-  n = flat.size
-  while i < n
-    yield flat[i], flat[i + 1], flat[i + 2]
-    i += 3
-  end
-  nil
-end
-```
+ブロックを呼ぶ前に、トークンをすべて `Vec` に集め終えています。
+ブロックが動いている間、拡張ライブラリは文字列のバイト列も `RefCell` も借りていません。
+そのため、ブロックの中で同じプログラムを使って字句解析し直しても、プログラムを読み込み直しても壊れません。
+ブロックの中の例外や `break` は、`yield_values` から `Err` として返ります。
+`?` で `Err` を返すと、途中のRustの値（トークンの `Vec`）は普通に解放されてから、Nupurが例外や `break` を続けます。
+
+`yield_values` は、Rubyの `yield a, b, c` と同じく、値を別々の引数として渡します。
+1つのArrayを渡す `yield_value` と違い、ブロックは3つの引数を持つlambdaでもかまいません。
+ブロックを呼ぶ場所には、lint `runs_callers_ruby` の `allow` と、そこで呼ぶ理由を書きます。
+
+`tokenize` はブロックを使いません。
+`lex_rust_native` が全トークンを `[id, start, len, ...]` という1本のArrayで返し、Ruby側がそこから直接 `Token` を作ります。
 
 Rustは全トークンを `[id, start, len, id, start, len, ...]` という1本のArrayにして返し、Rubyの `while` ループが3つずつ取り出してyieldします。
 NupurのyieldはRubyに値を1つしか渡せないので、`|tok, start, len|` の3つを渡すにはこの形が素直です。
@@ -439,7 +449,7 @@ VMの `vm::collect_tokens` はRubyに依存しない `lexer_kit_core` の関数�
 
 ✅ **LexerKitでの実践**
 - `RustHandle` は隠しインスタンス変数に入れ、`LexStream` はスロットに入力文字列を持つ
-- 拡張ライブラリはRubyを呼ばず、トークンはフラットなArrayで返す
+- 拡張ライブラリが実行するRubyのコードは `lowlevel_each` のブロックだけで、トークンを集め終えてから呼ぶ
 - 64 KiB以上の入力はコピーしてGVLを手放して字句解析する
 
 ---

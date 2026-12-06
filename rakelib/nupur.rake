@@ -18,8 +18,8 @@ require "open3"
 require "shellwords"
 
 NUPUR_REPOSITORY = "https://github.com/takahashim/makiri"
-NUPUR_TAG = "v0.17.0"
-NUPUR_COMMIT = "77fa60f863a8eca05f47618c9ff5576b78757785"
+NUPUR_TAG = "v0.17.1"
+NUPUR_COMMIT = "54b17ace85d4342c44db5dbe89f89eb12dd415ee"
 NUPUR_UPSTREAM = "ext/makiri/rust/nupur"
 # Makiri のライセンス。写しとともに配布する。
 NUPUR_LICENSES = %w[LICENSE NOTICE].freeze

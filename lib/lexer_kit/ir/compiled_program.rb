@@ -94,15 +94,11 @@ module LexerKit
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
       # @raise [NativeExtensionError] if Rust extension is not loaded
-      def lowlevel_each(bytes)
-        flat = native_tokens(bytes.b)
-        i = 0
-        n = flat.size
-        while i < n
-          yield flat[i], flat[i + 1], flat[i + 2]
-          i += 3
-        end
-        nil
+      def lowlevel_each(bytes, &)
+        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+
+        ensure_rust_native!
+        each_rust_native(bytes.b, &)
       end
 
       # Check if a token ID is an error token
@@ -212,8 +208,8 @@ module LexerKit
 
       private
 
-      # The tokens of bytes as one flat Array, [id, start, len, id, start, len, ...]. The
-      # extension runs no block, so the callers yield from Ruby.
+      # The tokens of bytes as one flat Array, [id, start, len, id, start, len, ...]: for
+      # tokenize, which makes a Token of each and so needs no yield.
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def native_tokens(bytes)
         raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?

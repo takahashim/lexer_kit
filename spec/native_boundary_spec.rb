@@ -48,6 +48,33 @@ RSpec.describe "Native extension boundary" do
     end
   end
 
+  describe "lowlevel_each's block, run by the extension" do
+    it "receives three arguments, so a lambda works" do
+      seen = []
+      program.lowlevel_each("ab 12", &->(id, start, len) { seen << [program.token_name(id), start, len] })
+      expect(seen).to eq([[:WORD, 0, 2], [:NUM, 3, 2]])
+    end
+
+    it "passes break, throw and exceptions out as they left" do
+      expect(program.lowlevel_each("ab 12 cd") { |_, start, _| break start if start == 3 }).to eq(3)
+      expect(catch(:out) { program.lowlevel_each("ab 12") { throw :out, :thrown } }).to eq(:thrown)
+      expect { program.lowlevel_each("ab") { raise IOError, "from the block" } }.to raise_error(IOError, "from the block")
+    end
+
+    it "may lex again and reload the program inside the block" do
+      inner = []
+      program.lowlevel_each("ab 12") do |_, start, _|
+        program.load_rust_native(program.to_binary)
+        program.lowlevel_each("cd") { |id, *| inner << [start, program.token_name(id)] }
+      end
+      expect(inner).to eq([[0, :WORD], [3, :WORD]])
+    end
+
+    it "raises LocalJumpError without a block" do
+      expect { program.lowlevel_each("ab") }.to raise_error(LocalJumpError)
+    end
+  end
+
   describe LexerKit::LexStream do
     let(:stream) { program.stream("ab 12 cd").stream }
 

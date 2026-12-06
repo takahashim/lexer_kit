@@ -10,8 +10,9 @@
 //!
 //! The rules at the boundary:
 //!
-//! - The extension calls no Ruby method and runs no block. `lex_rust_native` returns the tokens
-//!   as one flat Array, and `CompiledProgram#lowlevel_each` yields them from Ruby.
+//! - The extension calls no Ruby method. It runs one block, `lowlevel_each`'s
+//!   (`each_rust_native`), after the tokens are collected, so nothing is borrowed meanwhile.
+//!   `tokenize` takes the tokens as one flat Array (`lex_rust_native`) and yields nothing.
 //! - The VM runs no Ruby code. A long input is copied and lexed with the GVL released.
 //! - A panic becomes `LexerKit::InternalError`, a child of `Exception` that `rescue => e` does
 //!   not catch.
@@ -136,6 +137,34 @@ fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Err
     Ok(flat)
 }
 
+/// `CompiledProgram#each_rust_native(bytes)`: yields each token of `bytes` to the block as
+/// `token_id, start, length`. Returns nil.
+///
+/// The tokens are collected first, so nothing is borrowed while the block runs: the block may
+/// lex again, or reload the program, and its exceptions and `break` come back as `Err`.
+fn each_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<(), Error> {
+    let bytes = string_arg(bytes)?;
+    let handle = program_handle(ruby, this)?;
+    let tokens = lex(ruby, &handle.data().prog, bytes)?;
+    drop(handle);
+    for (token_id, start, length) in tokens {
+        let vals = [
+            u32::from(token_id).into_value(ruby)?,
+            start.into_value(ruby)?,
+            length.into_value(ruby)?,
+        ];
+        #[cfg_attr(
+            dylint_lib = "nupur_lints",
+            allow(
+                runs_callers_ruby,
+                reason = "lowlevel_each's block, called for each token"
+            )
+        )]
+        nupur::rb::method::yield_values(ruby, vals)?;
+    }
+    Ok(())
+}
+
 /// `CompiledProgram#create_rust_stream(input)`: a `LexStream` over the tokens of `input`.
 fn create_rust_stream(ruby: &Ruby, this: Value, input: Value) -> Result<Value, Error> {
     let input = string_arg(input)?;
@@ -162,6 +191,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
     rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
     rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
+    rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
     rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
     if ir.const_defined(ruby, "CompiledProgram")? {
         if let Some(program) = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
