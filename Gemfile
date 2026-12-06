@@ -5,6 +5,7 @@ source "https://rubygems.org"
 gemspec
 
 group :development, :test do
+  gem "benchmark" # Not a default gem since Ruby 4.0 (benchmark/*.rb)
   gem "benchmark-ips", "~> 2.12"
   gem "rake", "~> 13.0"
   gem "rake-compiler", "~> 1.2"

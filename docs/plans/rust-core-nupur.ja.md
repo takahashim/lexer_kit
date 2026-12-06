@@ -121,6 +121,16 @@ Ruby は要らない。
 - `benchmark/` の `throughput.rb` と `api_comparison.rb` で、今の `stream`、`tokenize`、`lowlevel_each` の速さを測り、記録する。
 - 段階4で、この記録と比べる。
 
+Apple M2、Ruby 4.0.10 での記録（`benchmark/throughput.rb` の最大の入力）は次のとおりである。
+同じ条件で繰り返すと、`stream` は数%ばらつく。
+
+| 字句解析器と入力 | `stream` | `tokenize` | `lex_native` |
+|---|---|---|---|
+| JSON、50000 項目（3192.8 KB） | 62.1 MB/s | 18.5 MB/s | 78.2 MB/s |
+| ECMAScript、50000 行（1437.7 KB） | 33.5 MB/s | 11.3 MB/s | 42.5 MB/s |
+
+`benchmark/api_comparison.rb` では、`stream` が 10.1 ms、`tokenize` が 33.4 ms、`lowlevel_each` が 7.3 ms だった。
+
 ### 段階1：lexer_kit_core の切り出し
 
 - Cargo のワークスペースに `crates/lexer_kit_core` を足し、Ruby に依存しない5つのファイルを移す。
