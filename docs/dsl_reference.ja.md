@@ -490,7 +490,7 @@ token :DOUBLE_STRING, /"[^"]*"/
 
 `builder.compile` が返すコンパイル済みlexerオブジェクトです。
 
-注意: `stream` / `tokenize` / `lowlevel_each` はネイティブ拡張（Rust）がロードされている必要があります。未ロード時は `LexerKit::NativeExtensionError` が発生します。
+注意: `stream` / `tokenize` / `lowlevel_each` はネイティブ拡張（Rust）がロードされている必要があります。未ロード時は `LexerKit::NativeExtensionError` が発生し、メッセージにロードできなかった理由が入ります。
 
 ### トークン情報
 
@@ -523,11 +523,11 @@ end
 |---------|--------|------|
 | `eof?` | Boolean | 終端に達したか |
 | `advance` | — | 次のトークンに進む |
-| `token_id` | Integer | トークンID |
-| `token_name` | Symbol | トークン名 |
-| `text` | String | マッチしたテキスト |
-| `start` | Integer | 開始バイトオフセット |
-| `len` | Integer | バイト長 |
+| `token_id` | Integer / nil | トークンID（終端では `nil`） |
+| `token_name` | Symbol / nil | トークン名 |
+| `text` | String / nil | マッチしたテキスト（入力のエンコーディングのまま切り出す） |
+| `start` | Integer / nil | 開始バイトオフセット |
+| `len` | Integer / nil | バイト長 |
 | `error?` | Boolean | エラートークンか |
 | `make_token` | Token | Tokenオブジェクト生成 |
 | `line_col` | Array | `[行番号, 列番号]`（1始まり） |
@@ -539,6 +539,9 @@ end
 
 `start` と `len` はバイト位置です。マルチバイト文字を含む入力では `input.byteslice(start, len)` を使ってください。
 `peek_*` の `n` は `0` 以上で、負数を渡すと `ArgumentError` になります。
+
+`stream` は、凍結していない入力を複製して持ちます。
+作った後に呼び出し元が入力の String を書き換えても、ストリームのトークンとテキストは変わりません。
 
 ### オンデマンドToken API
 
@@ -580,12 +583,35 @@ tokens = lexer.tokenize(input, filename: "source.txt")  # ファイル名付き
 | `render_diagnostic(msg)` | String | エラー診断メッセージ |
 | `to_diagnostic(msg, opts)` | Diagnostic | 詳細な診断オブジェクト |
 
+### lowlevel_each — トークンIDと位置だけを受け取る
+
+ブロックに、トークンごとに `token_id, start, len` の3つの整数を渡します。
+`Token` も `Runner` も作らないので、もっとも速い方法です。
+
+```ruby
+lexer.lowlevel_each(input) do |token_id, start, len|
+  text = input.byteslice(start, len)
+end
+
+lexer.lowlevel_each(input).to_a  # ブロックなしでは Enumerator を返す
+```
+
+すべてのトークンを集め終えてから、ブロックを呼びます。
+そのため、ブロックの中で同じ lexer を使って字句解析をしてもかまいません。
+
 ### stream と tokenize の選択
 
 | | stream | tokenize |
 |--|--------|----------|
 | Token生成 | 明示的に `make_token` 時のみ | 全トークン |
 | 用途 | パフォーマンス重視、大量データ | 便利さ重視、デバッグ |
+
+### 実行時のエラーと制限
+
+- 入力は String に限ります。`to_str` に応答するだけのオブジェクトは `TypeError` になります。
+- モードスタックの深さは64までです。これを超えると `LexerKit::VMError` になり、トークンは返りません。入力を消費しないまま命令を実行し続けたときなど、VM が異常に止まったときも同じです。
+- 64 KiB 以上の入力は、複製したうえで GVL を手放して字句解析します。そのあいだ、ほかの Ruby のスレッドは動けます。
+- 拡張の中の panic は `LexerKit::InternalError` になります。拡張の不具合を表すので `Exception` の子にしてあり、`rescue => e` では捕まりません。
 
 ## シリアライズ
 

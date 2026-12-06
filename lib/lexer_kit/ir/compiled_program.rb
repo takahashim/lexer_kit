@@ -90,12 +90,16 @@ module LexerKit
         @mode_offsets[name]
       end
 
-      # Low-level lexing with callback (for performance-critical code)
+      # Low-level lexing with callback (for performance-critical code).
+      # The tokens are collected before the block runs, so the block may lex again.
       # @param bytes [String] input bytes
       # @yield [Integer, Integer, Integer] token_id, start, length
+      # @return [nil, Enumerator] an Enumerator without a block
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def lowlevel_each(bytes, &)
-        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+        return enum_for(:lowlevel_each, bytes) unless block_given?
+
+        LexerKit.require_native!
 
         ensure_rust_native!
         each_rust_native(bytes.b, &)
@@ -144,10 +148,11 @@ module LexerKit
       # @return [Runner]
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def stream(input, filename: nil)
-        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+        LexerKit.require_native!
 
         ensure_rust_native!
-        lex_stream = create_rust_stream(input)
+        # The stream keeps its input: a copy, so a later change to the caller's String cannot change its tokens
+        lex_stream = create_rust_stream(input.frozen? ? input : input.dup.freeze)
         Runner.new(self, lex_stream, filename: filename)
       end
 
@@ -218,7 +223,7 @@ module LexerKit
       # tokenize, which makes a Token of each and so needs no yield.
       # @raise [NativeExtensionError] if Rust extension is not loaded
       def native_tokens(bytes)
-        raise LexerKit::NativeExtensionError, "Rust extension not loaded" unless LexerKit.native?
+        LexerKit.require_native!
 
         ensure_rust_native!
         lex_rust_native(bytes)

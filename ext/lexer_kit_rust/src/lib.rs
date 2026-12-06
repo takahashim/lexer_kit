@@ -179,7 +179,9 @@ fn create_rust_stream(ruby: &Ruby, this: Value, input: Value) -> Result<Value, E
 
 fn check(ruby: &Ruby) -> Result<(), Error> {
     nupur::abi::check_running_api("lexer_kit_rust", "rake compile")?;
-    nupur::abi::check_raise_state(ruby)
+    nupur::abi::check_raise_state(ruby)?;
+    // A second copy (the versioned binary and a local build) is a LoadError, not a half-run init.
+    nupur::abi::check_undefined(ruby, &["LexerKit", "IR", "RustHandle"])
 }
 
 /// The exception class `LexerKit::<name>`, which lib/lexer_kit/errors.rb defines.
@@ -203,19 +205,21 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let handle = ir.define_data_class(ruby, "RustHandle", None)?;
     PROGRAM_CLASS.set(handle)?;
 
-    // Included into CompiledProgram, defined in Ruby before the extension is loaded.
+    // Included into CompiledProgram, defined in Ruby (lib/lexer_kit/ir) before the extension is loaded.
+    let program = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
+        .ok_or_else(|| {
+            Error::new(
+                Builtin::TypeError,
+                "LexerKit::IR::CompiledProgram is not a class",
+            )
+        })?;
     let rust_native = ir.define_module("RustNative")?;
     rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
     rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;
     rust_native.define_method("lex_rust_native", method!(lex_rust_native, 1))?;
     rust_native.define_method("each_rust_native", method!(each_rust_native, 1))?;
     rust_native.define_method("create_rust_stream", method!(create_rust_stream, 1))?;
-    if ir.const_defined(ruby, "CompiledProgram")? {
-        if let Some(program) = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
-        {
-            program.include_module(rust_native)?;
-        }
-    }
+    program.include_module(rust_native)?;
 
     fast_stream::init(ruby, lexer_kit)?;
     Ok(())

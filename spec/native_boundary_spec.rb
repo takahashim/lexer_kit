@@ -42,9 +42,14 @@ RSpec.describe "Native extension boundary" do
     it "does not lock the caller's String" do
       text = +input
       count = 0
-      program.lowlevel_each(text) { count += 1 }
+      program.each_rust_native(text) { count += 1 }
       expect(count).to eq(40_000)
       expect { text << "x" }.not_to raise_error
+    end
+
+    it "gives tokenize the same tokens as lowlevel_each" do
+      expected = program.lowlevel_each(input).map { |id, start, len| [id, start, len] }
+      expect(program.tokenize(input).map { |t| [t.id, t.start, t.len] }).to eq(expected)
     end
   end
 
@@ -70,8 +75,9 @@ RSpec.describe "Native extension boundary" do
       expect(inner).to eq([[0, :WORD], [3, :WORD]])
     end
 
-    it "raises LocalJumpError without a block" do
-      expect { program.lowlevel_each("ab") }.to raise_error(LocalJumpError)
+    it "returns an Enumerator without a block" do
+      expect(program.lowlevel_each("ab 12").to_a).to eq([[program.token_id(:WORD), 0, 2], [program.token_id(:NUM), 3, 2]])
+      expect(program.lowlevel_each("").to_a).to eq([])
     end
   end
 
@@ -83,8 +89,16 @@ RSpec.describe "Native extension boundary" do
       expect(described_class).not_to respond_to(:create)
     end
 
-    it "keeps the input it was made from" do
+    it "keeps its own copy of an unfrozen input" do
       input = +"ab 12"
+      runner = program.stream(input)
+      input.replace("XY")
+      expect(runner.stream.input).to eq("ab 12")
+      expect(runner.text).to eq("ab")
+    end
+
+    it "keeps a frozen input as it is" do
+      input = "ab 12"
       expect(program.stream(input).stream.input).to equal(input)
     end
 

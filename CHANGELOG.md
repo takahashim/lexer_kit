@@ -12,6 +12,9 @@
 - The native methods take only a String: an object that merely responds to `to_str` raises `TypeError`.
 - A program binary that does not decode raises `LexerKit::InvalidBinaryError`, from `CompiledProgram.from_binary` and from the native extension alike. Before, the error was `ArgumentError`, and a corrupted binary could also raise `NoMethodError` or `JSON::ParserError`.
 - `LexerKit::LexStream.create` is removed. Make a stream with `CompiledProgram#stream`.
+- `lowlevel_each` without a block returns an Enumerator (it raised `LocalJumpError` when there were tokens).
+- `stream` keeps a copy of an unfrozen input, so changing the caller's String afterwards no longer changes the stream's tokens and text.
+- `NativeExtensionError` says why the extension did not load.
 - The gem's license metadata lists Apache-2.0 alongside MIT: the native extension includes Nupur (`vendor/nupur`), which is under the Apache License 2.0.
 
 ### Added
