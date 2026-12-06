@@ -7,7 +7,7 @@
 # This approach has zero overhead in the normal case (no errors),
 # and only creates Token objects when needed.
 
-require_relative "../lib/lexer_kit"
+require_relative "../../lib/lexer_kit"
 
 # Build JSON lexer
 json_lexer = LexerKit.build do
