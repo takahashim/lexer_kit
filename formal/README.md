@@ -16,6 +16,24 @@ rake formal              # 全仕様を検査
 `java` が必要。`tla2tools.jar` は初回実行時に自動ダウンロードする
 (`TLA_TOOLS_JAR` 環境変数でパスを上書き可能)。
 
+## fmspec の仕様
+
+`fmspec/lexing.rb` は、字句解析の意味（`docs/semantics.ja.md` の第1部）を fmspec で書いた仕様である。
+TLA+ のモデルが VM の部品を写すのに対して、こちらは意味の定義そのものを書く。
+
+```bash
+FMSPEC_PATH=/path/to/fmspec rake formal:fmspec
+```
+
+`FMSPEC_PATH` には、拡張をコンパイルした fmspec の作業コピーを指定する。
+`fmspec/definitions.rb` の5つの定義それぞれについて、長さ4以下のすべての入力で、次のことを検査する。
+
+- 決定性：選ばれる候補は高々1つである。
+- 全域性：行き止まりがなく、トークンは1バイト以上で、位置の順に並び、重ならない。
+- skip の規則の名前のトークンを出さず、stack の先頭は default のままである。
+- 閉じていない scan_until は、入力の終わりでだけ起きる。
+- 定義ごとに書いた入力の例で、lex の結果が例のとおりになる。
+
 ## 仕様一覧
 
 ### `tla/ModeStack.tla` — モードスタック安全性
