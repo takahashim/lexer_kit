@@ -1,17 +1,17 @@
 # frozen_string_literal: true
 
-# formal/fmspec/lexing.rb に渡す、字句解析の定義の表。
+# formal/fmspec/lexing.rb に渡す、字句解析の定義。
 #
-# 定義は、パターンの木を Ruby の配列で書き、tables で fmspec の定数の表に平らにする。
+# 1つの定義から、fmspec の定数の表（tables）と、LexerKit の DSL の定義（build）の両方を作る。
 # 名前の番号は、規則が 0 から 7、keyword が 8 から 10、delimited のテキストが 11 + モードの番号、INVALID が 15 である。
-module LexingDefinitions
+# DSL では、規則 i を R<i>、keyword k を K<k>、モード m の delimited を D<m>、モード m を m<m>（0 は default）と名付ける。
+module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表を含む
   N = 4 # 入力の長さの上限
   NO_PUSH = 4
   NO_RULE = 8 # 閉じていない scan_until が「なし」
-  NOT_FOUND = 5 # scan と find の「見つからない」
   INVALID = 15
 
-  # パターンの木。
+  # パターンの木。DSL では Regexp になり、keyword は真になる（docs/semantics.ja.md の 6.2節）。
   module P
     module_function
 
@@ -21,24 +21,28 @@ module LexingDefinitions
     def alt(left, right) = [:alt, left, right]
     def star(a) = [:star, a]
     def plus(a) = cat(a, star(a))
-    def str(text) = text.chars.map { |c| byte(c) }.reduce { |a, b| cat(a, b) }
   end
 
-  # 規則の値の既定。
-  RULE = { scan: false, skip: false, kw: false, push: nil, pop: false, open: nil, close: nil, escape: nil }.freeze
+  # 規則の値の既定。pattern が String なら、DSL では String のパターンになり、keyword は偽になる。
+  RULE = { scan: false, skip: false, push: nil, pop: false, open: nil, close: nil, escape: nil }.freeze
 
-  # 定義：alphabet（入力に使うバイト）、modes（モードの列。0 が default）。
+  WORD = P.plus(P.range("a", "b"))
+  AS = P.plus(P.byte("a"))
+
+  # 定義：alphabet（入力に使うバイト）、modes（モードの列。0 が default）、examples（入力と lex の結果の例）。
   # 通常のモードは rules と keywords を、delimited のモードは delim、escape、skip、inner を持つ。
+  # 内側のモード inner は、その delimited のブロックの規則で、ほかから push しない。
+  # known が書いてある定義は、今の実装と違うことが分かっている（docs/semantics.ja.md の 10節）。
   DEFINITIONS = {
     # 最長一致、先に並ぶ規則、skip、keyword、INVALID。
     keywords: {
       alphabet: "ab\" {",
       modes: [
         { rules: [
-            { pattern: P.plus(P.range("a", "b")), kw: true },
-            { pattern: P.str("\"\"") },
-            { pattern: P.alt(P.str("\""), P.str("\"\"")) },
-            { pattern: P.byte(" "), skip: true }
+            { pattern: WORD },
+            { pattern: "\"\"" },
+            { pattern: P.alt(P.byte("\""), P.cat(P.byte("\""), P.byte("\""))) },
+            { pattern: " ", skip: true }
           ],
           keywords: %w[ab b] }
       ],
@@ -46,37 +50,74 @@ module LexingDefinitions
         { input: "ab b", tokens: [[8, 0, 2], [9, 3, 1]] }, # keyword の ab と b。空白は skip
         { input: "aba", tokens: [[0, 0, 3]] }, # 最長一致。aba は keyword でない
         { input: "\"\"\"", tokens: [[1, 0, 2], [2, 2, 1]] }, # "" は規則 1 と 2 が長さ2で並び、先の 1
-        { input: "{a", tokens: [[15, 0, 1], [0, 1, 1]] }     # INVALID の1バイト
+        { input: "{a", tokens: [[15, 0, 1], [0, 1, 1]] } # INVALID の1バイト
       ]
     },
-    # push と pop、scan_until（エスケープは区切りで始まるものと終わるもの）、keyword はそのモードにだけ効く。
-    modes_and_scan_until: {
-      alphabet: "ab\"\\{}",
+    # push と pop。
+    modes: {
+      alphabet: "ab{}",
       modes: [
         { rules: [
-            { pattern: P.plus(P.range("a", "b")), kw: true },
-            { pattern: P.byte("{"), push: 1 },
-            { scan: true, open: "\"", close: "\"", escape: "\\\"" },
-            { scan: true, open: "a", close: "b", escape: "bb" },
-            { pattern: P.byte("}"), pop: true }
+            { pattern: AS },
+            { pattern: "b" },
+            { pattern: "{", push: 1 },
+            { pattern: "}", pop: true }
           ],
           keywords: [] },
         { rules: [
-            { pattern: P.plus(P.range("a", "b")), kw: true },
-            { pattern: P.byte("}"), pop: true },
-            { pattern: P.byte("{"), push: 1 }
+            { pattern: WORD },
+            { pattern: "}", pop: true },
+            { pattern: "{", push: 1 }
           ],
           keywords: %w[ab] }
       ],
       examples: [
-        { input: "b{ab", tokens: [[0, 0, 1], [1, 1, 1], [8, 2, 2]], stack: [0, 1] }, # keyword はモード1でだけ効く
-        { input: "\"\\\"\"", tokens: [[2, 0, 4]] }, # "\"" の \" は区切りにならない
-        { input: "\"\\\"", tokens: [[2, 0, 3]], unclosed: 2 }, # "\" は閉じていない
-        { input: "a\"b", tokens: [[3, 0, 3]] }, # scan_until もトークン全体の長さで競う
-        { input: "abb", tokens: [[0, 0, 3]] },                         # 長さ3で並び、先の規則 0
-        { input: "a\"bb", tokens: [[3, 0, 4]], unclosed: 3 },          # bb は区切りにならない
-        { input: "}}", tokens: [[4, 0, 1], [4, 1, 1]] },               # 要素が1つの stack の pop は何もしない
-        { input: "{}}", tokens: [[1, 0, 1], [6, 1, 1], [4, 2, 1]] }
+        { input: "{ab}", tokens: [[2, 0, 1], [8, 1, 2], [5, 3, 1]] },
+        { input: "{{}a", tokens: [[2, 0, 1], [6, 1, 1], [5, 2, 1], [4, 3, 1]], stack: [0, 1] },
+        { input: "}}", tokens: [[3, 0, 1], [3, 1, 1]] }, # 要素が1つの stack の pop は何もしない
+        { input: "ab", tokens: [[0, 0, 1], [1, 1, 1]] }
+      ]
+    },
+    # keyword は、書いたモードの規則にだけ効く。
+    keyword_mode: {
+      alphabet: "ab{}",
+      known: "keyword が、書いたモードによらず、どのモードの規則にも効く",
+      modes: [
+        { rules: [
+            { pattern: WORD },
+            { pattern: "{", push: 1 }
+          ],
+          keywords: [] },
+        { rules: [
+            { pattern: WORD },
+            { pattern: "}", pop: true }
+          ],
+          keywords: %w[ab] }
+      ],
+      examples: [
+        { input: "ab", tokens: [[0, 0, 2]] },
+        { input: "{ab}", tokens: [[1, 0, 1], [8, 1, 2], [3, 3, 1]] }
+      ]
+    },
+    # scan_until。エスケープは、区切りで始まるものと終わるもの。
+    scan_until: {
+      alphabet: "ab\"\\",
+      known: "scan_until のトークンが区切りを含まず、開き区切りの長さで競い、内部のトークンの名前が現れる",
+      modes: [
+        { rules: [
+            { pattern: WORD },
+            { scan: true, open: "\"", close: "\"", escape: "\\\"" },
+            { scan: true, open: "a", close: "b", escape: "bb" }
+          ],
+          keywords: [] }
+      ],
+      examples: [
+        { input: "\"\\\"\"", tokens: [[1, 0, 4]] }, # "\"" の \" は区切りにならない
+        { input: "\"\\\"", tokens: [[1, 0, 3]], unclosed: 1 }, # "\" は閉じていない
+        { input: "\"\"", tokens: [[1, 0, 2]] },
+        { input: "a\"b", tokens: [[2, 0, 3]] }, # scan_until もトークン全体の長さで競う
+        { input: "abb", tokens: [[0, 0, 3]] }, # 長さ3で並び、先の規則 0
+        { input: "a\"bb", tokens: [[2, 0, 4]], unclosed: 2 } # bb は区切りにならない
       ]
     },
     # push で入る delimited のモード。エスケープは区切りで終わる。
@@ -84,14 +125,14 @@ module LexingDefinitions
       alphabet: "a\"\\{}",
       modes: [
         { rules: [
-            { pattern: P.byte("\""), push: 1 },
-            { pattern: P.plus(P.byte("a")) }
+            { pattern: "\"", push: 1 },
+            { pattern: AS }
           ],
           keywords: [] },
         { delim: "{", escape: "\\{", skip: false, inner: 2 },
         { rules: [
-            { pattern: P.plus(P.byte("a")) },
-            { pattern: P.byte("}"), pop: true }
+            { pattern: AS },
+            { pattern: "}", pop: true }
           ],
           keywords: [] }
       ],
@@ -107,9 +148,9 @@ module LexingDefinitions
       modes: [
         { delim: "{", escape: "{{", skip: false, inner: 1 },
         { rules: [
-            { pattern: P.plus(P.byte("a")) },
-            { pattern: P.byte("}"), pop: true },
-            { pattern: P.byte(" "), skip: true }
+            { pattern: AS },
+            { pattern: "}", pop: true },
+            { pattern: " ", skip: true }
           ],
           keywords: [] }
       ],
@@ -126,8 +167,8 @@ module LexingDefinitions
       modes: [
         { delim: "{", escape: "{{", skip: true, inner: 1 },
         { rules: [
-            { pattern: P.plus(P.byte("a")) },
-            { pattern: P.byte("}"), pop: true }
+            { pattern: AS },
+            { pattern: "}", pop: true }
           ],
           keywords: [] }
       ],
@@ -137,19 +178,33 @@ module LexingDefinitions
     }
   }.freeze
 
-  # すべての定義の alphabet を合わせたもの。入力の候補は、この上の長さ N 以下の列である。
-  ALPHABET = DEFINITIONS.values.flat_map { |d| d[:alphabet].bytes }.uniq.sort.freeze
-
   module_function
-
-  # 長さ N 以下の、ALPHABET の上のすべての列。
-  def inputs
-    (0..N).flat_map { |len| ALPHABET.repeated_permutation(len).to_a }
-  end
 
   # 定義を、lexing.rb の定数の表にする。
   def tables(name)
     Flattener.new.run(DEFINITIONS.fetch(name))
+  end
+
+  # 定義の alphabet の上の、長さ N 以下のすべての列。
+  def inputs(name)
+    alphabet = DEFINITIONS.fetch(name)[:alphabet].bytes
+    (0..N).flat_map { |len| alphabet.repeated_permutation(len).to_a }
+  end
+
+  # 定義の DSL のソース。LexerKit.build のブロックの中身である。
+  def dsl(name)
+    DslWriter.new(DEFINITIONS.fetch(name)).run
+  end
+
+  # DSL のトークンの名前を、名前の番号にする。番号にならない名前は、そのまま返す。
+  def name_number(name)
+    case name.to_s
+    when "INVALID" then INVALID
+    when /\AR(\d)\z/ then Regexp.last_match(1).to_i
+    when /\AK(\d)\z/ then 8 + Regexp.last_match(1).to_i
+    when /\AD(\d)\z/ then 11 + Regexp.last_match(1).to_i
+    else name
+    end
   end
 
   # パターンの木と文字列を、表に平らにする。
@@ -176,7 +231,7 @@ module LexingDefinitions
       end
       @re << EMPTY_RE if @re.empty?
       { re: @re, rules: rules, modes: modes, kws: kws, pool: @pool.empty? ? [0] : @pool,
-        alphabet: definition[:alphabet].bytes, examples: definition[:examples].map { |e| example(e) } }
+        examples: definition[:examples].map { |e| example(e) } }
     end
 
     private
@@ -213,10 +268,14 @@ module LexingDefinitions
     end
 
     def rule_entry(rule, mode)
-      root = rule[:scan] ? 0 : node(rule[:pattern])
+      pattern = rule[:pattern]
+      root = if rule[:scan] then 0
+             elsif pattern.is_a?(String) then node(pattern.bytes.map { |b| [:set, b, b] }.reduce { |a, b| [:cat, a, b] })
+             else node(pattern)
+             end
       o = string(rule[:open])
       c = string(rule[:close])
-      { mode: mode, scan: rule[:scan], root: root, skip: rule[:skip], kw: rule[:kw],
+      { mode: mode, scan: rule[:scan], root: root, skip: rule[:skip], kw: !rule[:scan] && !pattern.is_a?(String),
         push: rule[:push] || NO_PUSH, pop: rule[:pop],
         o_off: o[:off], o_len: o[:len], c_off: c[:off], c_len: c[:len],
         **escape(rule[:close], rule[:escape]) }
@@ -229,5 +288,67 @@ module LexingDefinitions
       { delim: true, d_off: d[:off], d_len: d[:len], **escape(mode[:delim], mode[:escape]),
         skip: mode[:skip], inner: mode[:inner] }
     end
+  end
+
+  # 定義を、LexerKit の DSL のソースにする（docs/semantics.ja.md の 6節の写しの逆）。
+  class DslWriter
+    def initialize(definition)
+      @modes = definition[:modes]
+      @inner = @modes.filter_map { |mode| mode[:inner] if mode[:delim] }
+      @numbers = {}.compare_by_identity
+      @modes.each do |mode|
+        next if mode[:delim]
+
+        mode[:rules].each { |rule| @numbers[rule] = @numbers.size }
+      end
+      @keyword = -1
+    end
+
+    def run
+      @modes.each_index.filter_map do |m|
+        next if @inner.include?(m)
+
+        m.zero? ? body(m) : "mode :m#{m} do\n#{body(m)}\nend"
+      end.join("\n")
+    end
+
+    private
+
+    def body(index)
+      mode = @modes[index]
+      if mode[:delim]
+        options = { delimiter: mode[:delim], escape: mode[:escape], skip: mode[:skip] }.compact
+        "delimited :D#{index}, #{args(options)} do\n#{body(mode[:inner])}\nend"
+      else
+        lines = mode[:rules].map { |rule| rule_line(RULE.merge(rule), @numbers.fetch(rule)) }
+        lines += mode[:keywords].map { |w| "keyword :K#{@keyword += 1}, #{w.inspect}" }
+        lines.join("\n")
+      end
+    end
+
+    def rule_line(rule, i)
+      if rule[:scan]
+        options = { open: rule[:open], close: rule[:close], escape: rule[:escape], skip: rule[:skip] }.compact
+        return "scan_until :R#{i}, #{args(options)}"
+      end
+
+      pattern = rule[:pattern].is_a?(String) ? rule[:pattern].inspect : "/#{regexp(rule[:pattern])}/"
+      options = { skip: (true if rule[:skip]), push: (:"m#{rule[:push]}" if rule[:push]), pop: (true if rule[:pop]) }.compact
+      ["token :R#{i}", pattern, (args(options) unless options.empty?)].compact.join(", ")
+    end
+
+    def args(options) = options.map { |key, value| "#{key}: #{value.inspect}" }.join(", ")
+
+    def regexp(tree)
+      kind, x, y = tree
+      case kind
+      when :set then x == y ? hex(x) : "[#{hex(x)}-#{hex(y)}]"
+      when :cat then "(?:#{regexp(x)})(?:#{regexp(y)})"
+      when :alt then "(?:#{regexp(x)}|#{regexp(y)})"
+      when :star then "(?:#{regexp(x)})*"
+      end
+    end
+
+    def hex(byte) = format("\\x%02X", byte)
   end
 end

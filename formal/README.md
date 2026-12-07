@@ -34,6 +34,16 @@ FMSPEC_PATH=/path/to/fmspec rake formal:fmspec
 - 閉じていない scan_until は、入力の終わりでだけ起きる。
 - 定義ごとに書いた入力の例で、lex の結果が例のとおりになる。
 
+`fmspec/conformance.rb` は、この仕様と LexerKit の `stream` を照合する。
+
+```bash
+FMSPEC_PATH=/path/to/fmspec rake formal:conformance
+```
+
+各定義から DSL の定義を作ってコンパイルし、仕様の到達可能な状態と入力の組をすべて覆う操作列で、トークンの列を比べる。
+今の実装と違うことが分かっている定義には、`definitions.rb` で `known` の印を付けてある（`docs/semantics.ja.md` の10節）。
+`VERBOSE=1` を付けると、その不一致の例を表示する。
+
 ## 仕様一覧
 
 ### `tla/ModeStack.tla` — モードスタック安全性

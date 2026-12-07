@@ -29,6 +29,12 @@ namespace :formal do
     fmspec = ENV.fetch("FMSPEC_PATH") { abort "Set FMSPEC_PATH to a checkout of fmspec (with its extension compiled)." }
     ruby "-I", File.join(fmspec, "lib"), "formal/fmspec/check.rb"
   end
+
+  desc "Test the lexer against the fmspec specification of the lexing semantics (needs FMSPEC_PATH)"
+  task conformance: :compile do
+    fmspec = ENV.fetch("FMSPEC_PATH") { abort "Set FMSPEC_PATH to a checkout of fmspec (with its extension compiled)." }
+    ruby "-I", "lib", "-I", File.join(fmspec, "lib"), "formal/fmspec/conformance.rb"
+  end
 end
 
 task default: %i[compile spec]

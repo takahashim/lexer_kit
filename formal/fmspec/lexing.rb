@@ -4,7 +4,8 @@
 #
 # 定義（パターン、規則、モード、keyword）は定数の表で与える。
 # 表は formal/fmspec/definitions.rb で作り、Model#with で定義ごとに差し替える。
-# 入力は、定義の alphabet の上の長さ4以下のすべての列である。
+# 入力は、load で読み込む。候補は、定義が使うバイトの上の長さ4以下のすべての列である。
+# 実装との照合（formal/fmspec/conformance.rb）では、load と finish の後の result を、実装の結果と比べる。
 # 各節との対応は、コメントの「§」で示す。
 #
 # 名前の番号と「なし」を表す値は、definitions.rb の定数と同じである。
@@ -41,7 +42,7 @@ LexingSpec = Fmspec.define(:lexing) do
   constant :modes, list_of(mode, max: 4), default[:modes]
   constant :kws, list_of(keyword, max: 3), default[:kws]
   constant :pool, list_of(int(0..255), max: 16), default[:pool]
-  constant :alphabet, list_of(int(0..255), max: 6), default[:alphabet]
+  constant :inputs, list_of(bytes, max: 800), LexingDefinitions.inputs(:keywords)
   # 入力の例と、lex の結果（トークンの列、終わったときの stack、閉じていない scan_until）。
   example = record(inp: bytes, out: list_of(token, max: 4), stack: list_of(int(0..3), max: 5), unclosed: int(0..8))
   constant :examples, list_of(example, max: 8), default[:examples]
@@ -130,18 +131,34 @@ LexingSpec = Fmspec.define(:lexing) do
   end
 
   # §4 状態：位置 pos と stack。結果として、出したトークンの列と、閉じていない scan_until を持つ。
-  state :inp, bytes, initial_in: LexingDefinitions.inputs
+  state :loaded, bool, initial: false
+  state :inp, bytes, initial: []
   state :pos, int(0..4), initial: 0
   state :stack, list_of(int(0..3), max: 5), initial: [0]
   state :out, list_of(token, max: 4), initial: []
   state :unclosed, int(0..8), initial: 8
+  # 字句解析が終わったか（§5）と、そのときのトークンの列。
+  state :done, bool, initial: false
+  state :result, list_of(token, max: 4), initial: []
 
-  # 入力は、定義の alphabet の上の列に限る。
-  initially { |s| forall(int(0..3)) { |k| implies(k < s.inp.size, s.alphabet.include?(s.inp[k])) } }
+  # §1 入力を読み込む。w は、入力の候補 inputs の番号である。
+  # 引数を domain { |s| s.inputs } にすると、fmspec の検査が状態を調べる前に止まらなくなるので、番号で渡す。
+  action :load, w: int(0..799) do |s, w|
+    guard { !s.loaded && w < s.inputs.size }
+    update(:loaded) { true }
+    update(:inp) { s.inputs[w] }
+  end
+
+  # §5 pos = n になったら、結果を確定する。
+  action :finish do |s|
+    guard { s.loaded && !s.done && s.pos == s.inp.size }
+    update(:done) { true }
+    update(:result) { s.out }
+  end
 
   # §4.1 通常のモードで、選ばれた候補 (i, l) で進む1歩。
   action :step, i: int(0..7), l: int(1..4) do |s, i, l|
-    guard { s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim] && chosen(s.inp, s.stack.last, s.pos, i, l) }
+    guard { s.loaded && s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim] && chosen(s.inp, s.stack.last, s.pos, i, l) }
     update(:pos) { s.pos + l }
     update(:out) { ite(const(:rules)[i][:skip], s.out, s.out.push([kw_name(s.inp, s.stack.last, s.pos, i, l), s.pos, l])) }
     update(:stack) do
@@ -154,7 +171,7 @@ LexingSpec = Fmspec.define(:lexing) do
   # §4.1 候補がなければ、INVALID のトークンを1バイトで出す。
   action :invalid do |s|
     guard do
-      s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim] &&
+      s.loaded && s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim] &&
         forall(int(0..7)) { |j| forall(int(1..4)) { |q| !candidate(s.inp, s.stack.last, s.pos, j, q) } }
     end
     update(:pos) { s.pos + 1 }
@@ -164,7 +181,7 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §4.2 delimited のモードの1歩。
   action :delimited do |s|
-    guard { s.pos < s.inp.size && const(:modes)[s.stack.last][:delim] }
+    guard { s.loaded && s.pos < s.inp.size && const(:modes)[s.stack.last][:delim] }
     m = let { s.stack.last }
     h = let do
       scan(s.inp, const(:modes)[m][:d_off], const(:modes)[m][:d_len], const(:modes)[m][:e_off], const(:modes)[m][:e_len],
@@ -178,7 +195,7 @@ LexingSpec = Fmspec.define(:lexing) do
   end
 
   # §5 字句解析は、pos = n で終わる。
-  terminal { |s| s.pos == s.inp.size }
+  terminal { |s| s.done } # rubocop:disable Style/SymbolProc -- fmspec の宣言はブロックで書く
 
   # §5 決定性：選ばれる候補は高々1つである。
   invariant(:deterministic) do |s|
@@ -218,7 +235,7 @@ LexingSpec = Fmspec.define(:lexing) do
   # 例の入力の lex の結果は、例に書いたとおりである。
   invariant(:examples) do |s|
     forall(int(0..7)) do |k|
-      implies(s.pos == s.inp.size && k < s.examples.size && s.inp == s.examples[k][:inp],
+      implies(s.done && k < s.examples.size && s.inp == s.examples[k][:inp],
               s.out == s.examples[k][:out] && s.stack == s.examples[k][:stack] && s.unclosed == s.examples[k][:unclosed])
     end
   end
