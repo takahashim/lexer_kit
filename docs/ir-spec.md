@@ -151,7 +151,7 @@ The 10+14 fields put these limits on a lexer definition:
 | `PUSH_MODE` | `0x30` | mode_id | Push mode onto mode stack |
 | `POP_MODE` | `0x31` | - | Pop mode from stack if available, jump to current mode start |
 
-`Mode Stack`: Maximum depth is implementation-defined (recommended: 64). Overflow is a runtime error; underflow is a no-op (mode remains unchanged).
+`Mode Stack`: The depth is 64. `PUSH_MODE` may be nested 64 times without a matching `POP_MODE`; the 65th is a runtime error. Underflow is a no-op (mode remains unchanged).
 
 #### Token Operations (Emit / Match Resolution)
 
@@ -743,7 +743,7 @@ Modes enable context-sensitive lexing. Each mode has its own instruction sequenc
 - PUSH_MODE: Pushes current mode ID to mode stack, jumps to mode's start offset
 - POP_MODE: Pops mode ID from stack if available, jumps to that mode's start offset
   (if stack is empty, mode is unchanged and execution continues)
-  (mode stack depth is limited to 64; overflow is a runtime error)
+  (the mode stack depth is 64; a 65th nested `PUSH_MODE` is a runtime error)
 
 Example: String parsing
 ```

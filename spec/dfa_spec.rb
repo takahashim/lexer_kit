@@ -620,5 +620,14 @@ RSpec.describe LexerKit::DFA do
       expect(lex(Regexp.new("\\.\\-\\["), ".-[")).to eq([[:T, ".-["]])
       expect(lex(Regexp.new("\\あ"), "あ")).to eq([[:T, "あ".b]])
     end
+
+    it "reads an empty alternative and an empty group as the empty sequence" do
+      expect(lex(/(a|)b/, "b")).to eq([[:T, "b"]])
+      expect(lex(/(a|)b/, "ab")).to eq([[:T, "ab"]])
+      expect(lex(/a(|b)/, "a")).to eq([[:T, "a"]])
+      expect(lex(/()a/, "a")).to eq([[:T, "a"]])
+      expect(lex(/(?:)a/, "a")).to eq([[:T, "a"]])
+      expect(lex(/a()/, "a")).to eq([[:T, "a"]])
+    end
   end
 end

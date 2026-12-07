@@ -135,6 +135,25 @@ RSpec.describe "Native extension boundary" do
     end
   end
 
+  describe "the input of tokenize, lowlevel_each and stream" do
+    let(:string_like) { Struct.new(:to_str).new("ab") }
+
+    [123, nil, :ab].each do |input|
+      it "is refused with TypeError when it is #{input.inspect}" do
+        expect { program.tokenize(input) }.to raise_error(TypeError, /expected String/)
+        expect { program.lowlevel_each(input) { nil } }.to raise_error(TypeError, /expected String/)
+        expect { program.lowlevel_each(input) }.to raise_error(TypeError, /expected String/)
+        expect { program.stream(input) }.to raise_error(TypeError, /expected String/)
+      end
+    end
+
+    it "is refused with TypeError when it merely responds to to_str" do
+      expect { program.tokenize(string_like) }.to raise_error(TypeError)
+      expect { program.lowlevel_each(string_like) { nil } }.to raise_error(TypeError)
+      expect { program.stream(string_like) }.to raise_error(TypeError)
+    end
+  end
+
   it "defines InternalError outside StandardError, for a panic in the extension" do
     expect(LexerKit::InternalError.superclass).to eq(Exception)
   end
