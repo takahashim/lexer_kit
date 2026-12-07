@@ -44,6 +44,21 @@ RSpec.describe "Keyword Support" do
   it "includes keywords in token_names" do
     expect(lexer.tokens).to include(:IF, :ELSE, :WHILE, :IDENT)
   end
+
+  # docs/semantics.ja.md 4.3: a keyword belongs to the mode it is written in.
+  it "renames tokens only in the keyword's mode" do
+    program = LexerKit.build do
+      token :IDENT, /[a-z]+/
+      token :OPEN, "<", push: :tag
+      keyword :IF, "if"
+      mode :tag do
+        token :NAME, /[a-z]+/
+        token :CLOSE, ">", pop: true
+        keyword :DIV, "div"
+      end
+    end.compile
+    expect(program.tokenize("if<if>div<div>").map(&:name)).to eq(%i[IF OPEN NAME CLOSE IDENT OPEN DIV CLOSE])
+  end
 end
 
 RSpec.describe "Mode Separation" do

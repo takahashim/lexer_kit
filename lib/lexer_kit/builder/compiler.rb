@@ -97,7 +97,8 @@ module LexerKit
         end
 
         # Keywords as separate tokens
-        @builder.keywords.each_value do |name|
+        @builder.mode_defs.each_value.flat_map(&:keywords).each do |keyword|
+          name = keyword.name
           next if @token_ids.key?(name)
 
           id = @token_names.size
@@ -281,7 +282,7 @@ module LexerKit
               next
             end
 
-            compile_token_action(token_def, loop_start)
+            compile_token_action(token_def, loop_start, mode_def)
             next
           end
 
@@ -322,7 +323,7 @@ module LexerKit
 
           action_labels.each do |action_label, token_def|
             mark_label(action_label)
-            compile_token_action(token_def, loop_start)
+            compile_token_action(token_def, loop_start, mode_def)
           end
         end
 
@@ -345,13 +346,11 @@ module LexerKit
         )
       end
 
-      def compile_token_action(token_def, loop_start)
+      def compile_token_action(token_def, loop_start, mode_def)
         token_id = @token_ids[token_def.name]
 
-        if should_attach_keywords?(token_def)
-          table_id = build_keyword_table(token_def)
-          emit(IR::Opcode::KEYWORD_LOOKUP, table_id)
-        end
+        keywords = keywords_of(token_def, mode_def)
+        emit(IR::Opcode::KEYWORD_LOOKUP, build_keyword_table(token_def, keywords)) if keywords.any?
 
         if token_def.skip
           if token_def.push || token_def.pop
@@ -379,24 +378,21 @@ module LexerKit
         end
       end
 
-      def should_attach_keywords?(token_def)
-        return false if @builder.keywords.empty?
-        return false unless token_def.pattern.is_a?(Regexp)
+      # The keywords of the token's mode that the token's Regexp pattern matches whole
+      # (docs/semantics.ja.md 4.3, 6.2): only those can rename a match of the token.
+      def keywords_of(token_def, mode_def)
+        return [] if mode_def.keywords.empty? || !token_def.pattern.is_a?(Regexp)
 
-        @builder.keywords.keys.any? do |keyword_str|
-          token_def.pattern.match?(keyword_str)
-        end
+        dfa = @dfa_tables[compile_regex_to_dfa(token_def.pattern)]
+        mode_def.keywords.select { |keyword| dfa.match?(keyword.value.b) }
       end
 
-      def build_keyword_table(token_def)
+      def build_keyword_table(token_def, keywords)
         # Cache keyword table by token_def to avoid duplicates
         return @keyword_cache[token_def] if @keyword_cache.key?(token_def)
 
         table_id = @keyword_tables.size
-        keywords_hash = {}
-        @builder.keywords.each do |value, name|
-          keywords_hash[value] = @token_ids[name]
-        end
+        keywords_hash = keywords.to_h { |keyword| [keyword.value, @token_ids[keyword.name]] }
         @keyword_tables << IR::KeywordTable.new(
           base_token_id: @token_ids[token_def.name],
           keywords: keywords_hash

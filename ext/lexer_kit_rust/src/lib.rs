@@ -42,7 +42,7 @@ static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHand
 static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
 
 /// `LexerKit::VMError`, defined in Ruby: the VM stopped on an error.
-static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
+pub(crate) static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
 /// `LexerKit::InvalidBinaryError`, defined in Ruby: the program binary did not decode.
 static INVALID_BINARY: RbConst<ExceptionClass> = RbConst::new();
 

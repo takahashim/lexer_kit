@@ -4,8 +4,12 @@ module LexerKit
   class Builder
     # Validator checks builder definitions for errors before compilation.
     class Validator
+      # Encodings a Regexp pattern may have (docs/semantics.ja.md 6.3).
+      REGEXP_ENCODINGS = [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY].freeze
+
       def initialize(builder)
         @builder = builder
+        @dfas = {}
       end
 
       # Validate all definitions
@@ -14,7 +18,11 @@ module LexerKit
         validate_mode_references!
         validate_reserved_token_names!
         validate_patterns!
+        validate_rules!
+        validate_delimiters!
+        validate_meta!
         validate_modes!
+        validate_keywords!
         validate_version!
       end
 
@@ -30,9 +38,89 @@ module LexerKit
 
             error!(token_def.location, "token :#{token_def.name} has an empty pattern")
           end
-          next if token_def.regex?
+          unless token_def.regex?
+            error!(token_def.location, "token :#{token_def.name} needs a String or Regexp pattern, got #{pattern.inspect}")
+          end
+          if pattern.is_a?(Regexp) && !REGEXP_ENCODINGS.include?(pattern.encoding)
+            error!(token_def.location, "token :#{token_def.name} has a Regexp in #{pattern.encoding}; " \
+                                       "use UTF-8, US-ASCII or BINARY")
+          end
+          next if dfa(token_def).accepts_nonempty?
 
-          error!(token_def.location, "token :#{token_def.name} needs a String or Regexp pattern, got #{pattern.inspect}")
+          error!(token_def.location, "token :#{token_def.name} matches only the empty string")
+        end
+      end
+
+      # The DFA of a token's Regexp pattern, compiled once.
+      def dfa(token_def)
+        @dfas[token_def] ||= DFA.compile_regex(DFA::RegexAST::Regex.parse(token_def.pattern))
+      end
+
+      def validate_rules!
+        @builder.token_defs.each do |token_def|
+          next unless token_def.push && token_def.pop
+
+          error!(token_def.location, "token :#{token_def.name} has both `push:` and `pop:`")
+        end
+      end
+
+      # Delimiters are not empty, and an escape is longer than its delimiter and starts or ends with it.
+      def validate_delimiters!
+        @builder.token_defs.each do |token_def|
+          if token_def.scan_open && token_def.scan_open.empty?
+            error!(token_def.location, "scan_until :#{token_def.name} has an empty `open:`")
+          end
+          next unless token_def.delimited?
+
+          what = token_def.scan_open ? "scan_until :#{token_def.name}" : "delimited :#{token_def.name}"
+          key = token_def.scan_open ? "close" : "delimiter"
+          delimiter = token_def.delimiter
+          error!(token_def.location, "#{what} needs a String `#{key}:`") unless delimiter.is_a?(String)
+          error!(token_def.location, "#{what} has an empty `#{key}:`") if delimiter.empty?
+          validate_escape!(token_def, what, key)
+        end
+      end
+
+      def validate_escape!(token_def, what, key)
+        escape = token_def.escape
+        return if escape.nil?
+
+        delimiter = token_def.delimiter.b
+        error!(token_def.location, "#{what} needs a String `escape:`") unless escape.is_a?(String)
+        return if escape.bytesize > delimiter.bytesize && (escape.b.start_with?(delimiter) || escape.b.end_with?(delimiter))
+
+        error!(token_def.location, "#{what} has an `escape:` that is not longer than `#{key}:` " \
+                                   "or does not start or end with it")
+      end
+
+      # Tokens of the same name have the same meta (none is {}).
+      def validate_meta!
+        @builder.token_defs.group_by(&:name).each do |name, defs|
+          metas = defs.map { |d| d.meta || {} }
+          next if metas.uniq.size == 1
+
+          other = defs[metas.index { |m| m != metas.first }]
+          error!(other.location, "token :#{name} has a meta different from another token :#{name}")
+        end
+      end
+
+      # A keyword is a nonempty string, given once in its mode, not named as a rule, and the match of
+      # a token of a Regexp pattern in the same mode.
+      def validate_keywords!
+        rule_names = @builder.token_defs.to_set(&:name)
+        @builder.mode_defs.each_value do |mode_def|
+          seen = {}
+          regexps = mode_def.tokens.select { |t| t.pattern.is_a?(Regexp) }
+          mode_def.keywords.each do |keyword|
+            label = "keyword :#{keyword.name} #{keyword.value.inspect}"
+            error!(keyword.location, "#{label} is empty") if keyword.value.empty?
+            error!(keyword.location, "#{label} is already a keyword in mode :#{mode_def.name}") if seen.key?(keyword.value.b)
+            error!(keyword.location, "#{label} has the name of a token") if rule_names.include?(keyword.name)
+            unless regexps.any? { |t| dfa(t).match?(keyword.value.b) }
+              error!(keyword.location, "#{label} matches no token of a Regexp pattern in mode :#{mode_def.name}")
+            end
+            seen[keyword.value.b] = true
+          end
         end
       end
 
@@ -66,8 +154,7 @@ module LexerKit
         @builder.token_defs.each do |token_def|
           next unless token_def.name == :INVALID
 
-          message = ":INVALID is reserved for error tokens"
-          raise LexerKit::BuildError.from_location(token_def.location, message)
+          error!(token_def.location, ":INVALID is reserved for error tokens")
         end
       end
 

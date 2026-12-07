@@ -33,7 +33,7 @@ static STREAM_CLASS: RbConst<DataClass> = RbConst::new();
 pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<Value, Error> {
     let tokens = crate::lex(ruby, prog, input)?;
     let buffer =
-        TokenBuffer::from_tokens(tokens).map_err(|e| Error::new(Builtin::RuntimeError, e))?;
+        TokenBuffer::from_tokens(tokens).map_err(|e| Error::new(&crate::VM_ERROR, e))?;
     let birth = Birth {
         klass: STREAM_CLASS.defined(ruby)?,
         data: StreamBox {

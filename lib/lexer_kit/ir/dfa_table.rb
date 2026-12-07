@@ -7,6 +7,8 @@ module LexerKit
     class DFATable
       # State 0 indicates no valid transition (must match DFA_DEAD_STATE in crates/lexer_kit_core/src/types.rs)
       DEAD_STATE = 0
+      # The start state of every DFA (state 0 is the dead state)
+      START_STATE = 1
       # Token ID indicating non-accepting state (must match DFA_NO_ACCEPT in crates/lexer_kit_core/src/types.rs)
       NO_ACCEPT = 0xFFFF
 
@@ -38,6 +40,33 @@ module LexerKit
       # @return [Integer, nil] token ID if accepting, nil otherwise
       def accept(state)
         @accept_states[state]
+      end
+
+      # Whether the language of the DFA contains the whole of bytes (state 1 is the start).
+      # @param bytes [String]
+      # @return [Boolean]
+      def match?(bytes)
+        state = START_STATE
+        bytes.each_byte do |byte|
+          state = transition(state, byte)
+          return false if state == DEAD_STATE
+        end
+        !accept(state).nil?
+      end
+
+      # Whether the language of the DFA contains a nonempty string.
+      # @return [Boolean]
+      def accepts_nonempty?
+        seen = Set.new
+        queue = (0..255).map { |byte| transition(START_STATE, byte) }.uniq
+        until queue.empty?
+          state = queue.shift
+          next if state == DEAD_STATE || !seen.add?(state)
+          return true if accept(state)
+
+          (0..255).each { |byte| queue << transition(state, byte) }
+        end
+        false
       end
 
       # Encode to binary

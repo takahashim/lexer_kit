@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+The behavior follows the definition of the lexing semantics in `docs/semantics.ja.md`. Several changes break definitions or results that worked before.
+
+### Changed
+
+- A keyword belongs to the mode it is written in, and renames only tokens of that mode. A keyword written outside any `mode` belongs to `default`. Before, every keyword applied to the tokens of every mode, so the contents of a string mode could become a keyword.
+- `delimited` needs a block, which defines its inner mode `<name>_inner`. The blockless form and the `pop:` option are removed: write a `scan_until`, or push a mode of your own.
+- `compile` raises `LexerKit::BuildError` for more definitions: a keyword given twice in one mode, a keyword with the name of a token, an empty keyword, a keyword that no token of a Regexp pattern in its mode matches whole, a pattern that matches only the empty string, a token with both `push:` and `pop:`, a `mode` named as the inner mode of a `delimited`, tokens of one name with different `meta`, a Regexp whose encoding is not UTF-8, US-ASCII or BINARY, an empty `close:` or `delimiter:`, and an `escape:` that is not longer than its delimiter or neither starts nor ends with it.
+- A keyword is compared as bytes, and may be a String in any encoding.
+- An input to `stream` of 2 GiB or more raises `LexerKit::VMError` instead of `RuntimeError`.
+
 ### Fixed
 
 - An empty alternative or an empty group in a regex matches the empty sequence, as in Ruby. `/(a|)b/` matched nothing at `b`, and `/()a/` matched nothing at all.

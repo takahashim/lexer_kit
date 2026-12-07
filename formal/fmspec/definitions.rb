@@ -81,7 +81,6 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
     # keyword は、書いたモードの規則にだけ効く。
     keyword_mode: {
       alphabet: "ab{}",
-      known: "keyword が、書いたモードによらず、どのモードの規則にも効く",
       modes: [
         { rules: [
             { pattern: WORD },
