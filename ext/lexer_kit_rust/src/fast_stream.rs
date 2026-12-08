@@ -8,20 +8,27 @@ use lexer_kit_core::types::CompiledProgram;
 use lexer_kit_core::TokenBuffer;
 use nupur::args::index_arg;
 use nupur::method;
-use nupur::rb::{prelude::*, Builtin, DataClass, Error, RModule, RString, RbConst, Ruby, Value};
+use nupur::rb::{
+    prelude::*, Builtin, DataClass, Error, IntoValue, RArray, RModule, RString, RbConst, Ruby,
+    Value,
+};
 use nupur::typed::{Birth, Payload, Typed, TypedType};
 use std::cell::RefCell;
 
 pub(crate) struct StreamBox {
     /// Borrowed only inside one method, which runs no Ruby code meanwhile.
     buffer: RefCell<TokenBuffer>,
+    /// The mode IDs of the mode stack at the end of the input, without the default mode.
+    end_modes: Vec<u16>,
+    /// The token ID of the scan_until the input ended inside.
+    unclosed: Option<u16>,
     /// The buffer's heap bytes, fixed when it is made: what `memsize` reports, read in the GC.
     heap_bytes: usize,
 }
 
 impl Payload for StreamBox {
     fn memsize(&self) -> usize {
-        std::mem::size_of::<Self>() + self.heap_bytes
+        std::mem::size_of::<Self>() + self.heap_bytes + self.end_modes.capacity() * 2
     }
 }
 
@@ -31,14 +38,16 @@ static STREAM_CLASS: RbConst<DataClass> = RbConst::new();
 
 /// A stream over the tokens `prog` finds in `input`.
 pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<Value, Error> {
-    let tokens = crate::lex(ruby, prog, input)?;
+    let lexed = crate::lex(ruby, prog, input)?;
     let buffer =
-        TokenBuffer::from_tokens(tokens).map_err(|e| Error::new(&crate::VM_ERROR, e))?;
+        TokenBuffer::from_tokens(lexed.tokens).map_err(|e| Error::new(&crate::VM_ERROR, e))?;
     let birth = Birth {
         klass: STREAM_CLASS.defined(ruby)?,
         data: StreamBox {
             heap_bytes: buffer.heap_bytes(),
             buffer: RefCell::new(buffer),
+            end_modes: lexed.end_modes,
+            unclosed: lexed.unclosed,
         },
         roots: [input],
     };
@@ -90,6 +99,23 @@ fn len(_: &Ruby, this: Value) -> Result<Option<i32>, Error> {
     Ok(position(stream(this)?.data().buffer.borrow().len()))
 }
 
+/// `#end_mode_ids`: the mode IDs of the mode stack at the end of the input, without the default
+/// mode at its bottom (docs/semantics.ja.md 5).
+fn end_mode_ids(ruby: &Ruby, this: Value) -> Result<RArray, Error> {
+    let stream = stream(this)?;
+    let modes = &stream.data().end_modes;
+    let ary = nupur::build::ary(ruby, modes.len())?;
+    for &mode in modes {
+        nupur::build::ary_cat(ary, &[u32::from(mode).into_value(ruby)?])?;
+    }
+    Ok(ary)
+}
+
+/// `#unclosed_token_id`: the token ID of the scan_until the input ended inside, or nil.
+fn unclosed_token_id(_: &Ruby, this: Value) -> Result<Option<u32>, Error> {
+    Ok(stream(this)?.data().unclosed.map(u32::from))
+}
+
 /// `#input`: the String the stream was made from.
 fn input(_: &Ruby, this: Value) -> Result<Value, Error> {
     Ok(stream(this)?.root::<0>())
@@ -124,6 +150,8 @@ pub(crate) fn init(ruby: &Ruby, lexer_kit: RModule) -> Result<(), Error> {
     class.define_method("start", method!(start, 0))?;
     class.define_method("len", method!(len, 0))?;
     class.define_method("input", method!(input, 0))?;
+    class.define_method("end_mode_ids", method!(end_mode_ids, 0))?;
+    class.define_method("unclosed_token_id", method!(unclosed_token_id, 0))?;
     class.define_method("peek_token_id", method!(peek_token_id, -1))?;
     class.define_method("peek_start", method!(peek_start, -1))?;
     class.define_method("peek_len", method!(peek_len, -1))?;

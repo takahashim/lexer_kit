@@ -30,7 +30,7 @@ module LexerKit
 
       def validate_patterns!
         @builder.token_defs.each do |token_def|
-          next if token_def.delimited?
+          next if token_def.delimited? || token_def.scan?
 
           pattern = token_def.pattern
           if pattern.is_a?(String)
@@ -70,7 +70,7 @@ module LexerKit
           if token_def.scan_open && token_def.scan_open.empty?
             error!(token_def.location, "scan_until :#{token_def.name} has an empty `open:`")
           end
-          next unless token_def.delimited?
+          next unless token_def.delimited? || token_def.scan?
 
           what = token_def.scan_open ? "scan_until :#{token_def.name}" : "delimited :#{token_def.name}"
           key = token_def.scan_open ? "close" : "delimiter"

@@ -123,6 +123,8 @@ The 10+14 fields put these limits on a lexer definition:
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | Scan until delimiter, skipping escape sequences |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | Match single byte in range [min, max] |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
+| `SCAN_UNTIL_MATCH` | `0x17` | config_id | scan_until candidate, from the open through the close or EOF |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | (token_id << 14) \| config_id | Record the chosen scan_until if the input ended before its close |
 
 `SCAN_UNTIL`: Scans input until the delimiter string (from constant pool) is found. Advances position to just before the delimiter. If delimiter not found, advances to EOF.
 
@@ -133,6 +135,10 @@ The 10+14 fields put these limits on a lexer definition:
 `MATCH_RANGE`: Matches a single byte if it falls within the specified range. Sets `failed` and `last_match_len` accordingly. `arg = (min_byte << 8) | max_byte`. For matching any byte: `arg = 0x00FF`.
 
 `MATCH_LITERAL_OR_JUMP`: Optimized literal match for single-candidate tokens. The argument encodes the constant pool ID (10 bits, max 1024) and fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction. On failure, jumps directly to `fail_target`.
+
+`SCAN_UNTIL_MATCH`: Makes a scan_until rule a longest-match candidate, as `DFA_RUN` does. The constant pool entry is `[u16 open_len][u16 close_len][u16 escape_len][open][close][escape]`. If the open delimiter matches at the current position, it searches for the close after it (with the escape rules of `SCAN_UNTIL_ESCAPE`) and advances past the close, or to EOF if there is none, setting `last_match_len` to the length. Otherwise it sets `failed` and `last_match_len` to 0. The following `SET_MATCH` registers the candidate.
+
+`SCAN_UNTIL_UNCLOSED`: Runs after a scan_until rule is chosen. If the position is at EOF and the token starting at `mark` found no close delimiter, it records the token_id as the unclosed scan_until, which `stream` reports with the end of lexing.
 
 #### Control Flow Operations
 
@@ -962,6 +968,8 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | `SCAN_UNTIL_ESCAPE` | `0x13` | Literal | Scan until delimiter with escape |
 | `MATCH_RANGE` | `0x14` | Literal | Match byte range |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | Literal | Match literal with embedded fail target |
+| `SCAN_UNTIL_MATCH` | `0x17` | Literal | scan_until candidate |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | Literal | Record an unclosed scan_until |
 | `LITERAL_TRIE_RUN` | `0x46` | Token | Run literal trie |
 | `SWITCH_BYTE` | `0x20` | Control | Branch on byte value |
 | `JUMP` | `0x21` | Control | Unconditional jump |

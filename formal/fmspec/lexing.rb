@@ -140,6 +140,8 @@ LexingSpec = Fmspec.define(:lexing) do
   # 字句解析が終わったか（§5）と、そのときのトークンの列。
   state :done, bool, initial: false
   state :result, list_of(token, max: 4), initial: []
+  state :result_stack, list_of(int(0..3), max: 5), initial: [0]
+  state :result_unclosed, int(0..8), initial: 8
 
   # §1 入力を読み込む。w は、入力の候補 inputs の番号である。
   # 引数を domain { |s| s.inputs } にすると、fmspec の検査が状態を調べる前に止まらなくなるので、番号で渡す。
@@ -154,6 +156,8 @@ LexingSpec = Fmspec.define(:lexing) do
     guard { s.loaded && !s.done && s.pos == s.inp.size }
     update(:done) { true }
     update(:result) { s.out }
+    update(:result_stack) { s.stack }
+    update(:result_unclosed) { s.unclosed }
   end
 
   # §4.1 通常のモードで、選ばれた候補 (i, l) で進む1歩。

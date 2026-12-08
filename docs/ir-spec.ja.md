@@ -130,6 +130,8 @@ CompiledProgramは以下の図のように構成されています。
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | エスケープを考慮してデリミタまでスキャン |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | 範囲内の1バイトをマッチ |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | 失敗時ジャンプ先埋め込み型リテラルマッチ |
+| `SCAN_UNTIL_MATCH` | `0x17` | config_id | scan_until の候補。開き区切りから、閉じ区切りの後か EOF まで |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | (token_id << 14) \| config_id | 選んだ scan_until が閉じていなければ記録する |
 
 `SCAN_UNTIL`: デリミタ文字列（定数プールから取得）が見つかるまで入力をスキャン。デリミタ直前まで位置を進める。デリミタが見つからない場合はEOFまで進む。
 
@@ -140,6 +142,16 @@ CompiledProgramは以下の図のように構成されています。
 `MATCH_RANGE`: 指定範囲内の1バイトをマッチ。結果に応じて`failed`と`last_match_len`を設定。`arg = (min_byte << 8) | max_byte`。任意のバイトをマッチする場合: `arg = 0x00FF`。
 
 `MATCH_LITERAL_OR_JUMP`: 単一候補リテラル用の最適化命令。引数に定数ID（10bit、最大1024）と失敗時ジャンプ先（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ、失敗時は`fail_target`へ直接ジャンプ。
+
+`SCAN_UNTIL_MATCH`: scan_until の規則を、`DFA_RUN` と同じく最長一致の候補にする。
+定数プールの設定は `[u16 open_len][u16 close_len][u16 escape_len][open][close][escape]` である。
+現在位置で開き区切りが一致すれば、その後から閉じ区切りを探し（`SCAN_UNTIL_ESCAPE` と同じエスケープの規則）、閉じ区切りの後まで、見つからなければ EOF まで位置を進め、`last_match_len` をその長さにする。
+開き区切りが一致しなければ `failed` を立て、`last_match_len` を0にする。
+続く `SET_MATCH` が候補として登録する。
+
+`SCAN_UNTIL_UNCLOSED`: scan_until の規則が選ばれた後に実行する。
+位置が EOF で、`mark` から始まるトークンの閉じ区切りが見つかっていなければ、token_id を閉じていない scan_until として記録する。
+記録は、字句解析の結果の一部として `stream` から読める。
 
 #### 制御フロー操作
 
@@ -960,6 +972,8 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 | `SCAN_UNTIL_ESCAPE` | `0x13` | リテラル | エスケープ付きデリミタをスキャン |
 | `MATCH_RANGE` | `0x14` | リテラル | バイト範囲をマッチ |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | リテラル | 失敗時ジャンプ先埋め込みリテラルマッチ |
+| `SCAN_UNTIL_MATCH` | `0x17` | リテラル | scan_until の候補 |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | リテラル | 閉じていない scan_until の記録 |
 | `LITERAL_TRIE_RUN` | `0x46` | トークン | リテラルTrieを実行 |
 | `SWITCH_BYTE` | `0x20` | 制御 | バイト値で分岐 |
 | `JUMP` | `0x21` | 制御 | 無条件ジャンプ |

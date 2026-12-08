@@ -27,6 +27,7 @@ module LexerKit
         @pending_trie_entries = []
         @dfa_cache = {}      # pattern => dfa_id (cache for regex DFAs)
         @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
+        @scan_configs = {}   # token_def => const_id of its scan_until config
       end
 
       def compile
@@ -159,17 +160,9 @@ module LexerKit
         # Skip past delimiter
         emit(IR::Opcode::MATCH_LITERAL, close_const_id)
 
-        # Switch to inner mode if defined
-        if delimited.inner_mode
-          inner_mode_id = ensure_mode_id(delimited.inner_mode)
-          emit(IR::Opcode::PUSH_MODE, inner_mode_id)
-          emit(IR::Opcode::JUMP, @modes[mode_def.name])
-        elsif delimited.pop
-          emit(IR::Opcode::POP_MODE)
-        else
-          # Jump back to start
-          emit(IR::Opcode::JUMP, @modes[mode_def.name])
-        end
+        # Switch to the inner mode
+        emit(IR::Opcode::PUSH_MODE, ensure_mode_id(delimited.inner_mode))
+        emit(IR::Opcode::JUMP, @modes[mode_def.name])
 
         # EOF label
         mark_label(eof_label)
@@ -187,10 +180,7 @@ module LexerKit
         emit(IR::Opcode::MARK)
 
         # Group tokens by first byte for SWITCH_BYTE
-        literals = mode_def.literal_tokens
-        regexes = mode_def.regex_tokens
-
-        if literals.any? || regexes.any?
+        if mode_def.literal_tokens.any? || mode_def.regex_tokens.any? || mode_def.scan_tokens.any?
           # Build switch table for first-byte dispatch
           compile_token_dispatch(mode_def, loop_start)
         end
@@ -198,6 +188,18 @@ module LexerKit
         # EOF: HALT
         mark_label(eof_label)
         emit(IR::Opcode::HALT)
+      end
+
+      # The scan_until config of a token:
+      # [u16 open_len] [u16 close_len] [u16 escape_len] [open] [close] [escape]
+      def scan_config_id(token_def)
+        @scan_configs[token_def] ||= begin
+          parts = [token_def.scan_open, token_def.delimiter, token_def.escape || ""].map(&:b)
+          lengths = parts.zip(%w[open close escape]).map do |part, what|
+            check_operand!(part.bytesize, IR::Limits::U16_MAX, "length of the #{what} of :#{token_def.name}")
+          end
+          @constant_pool.add(lengths.pack("S>S>S>") + parts.join)
+        end
       end
 
       # Build escape config for delimited with escape sequence
@@ -221,12 +223,12 @@ module LexerKit
         order_map = {}
 
         mode_def.tokens.each_with_index do |token_def, idx|
-          next unless token_def.literal? || token_def.regex?
+          next unless token_def.literal? || token_def.regex? || token_def.scan?
 
           order_map[token_def] = idx
 
-          if token_def.literal?
-            byte = token_def.pattern.getbyte(0)
+          if token_def.literal? || token_def.scan?
+            byte = (token_def.scan_open || token_def.pattern).getbyte(0)
             (candidates_by_byte[byte] ||= []) << token_def
           else
             regex = DFA::RegexAST::Regex.parse(token_def.pattern)
@@ -267,7 +269,7 @@ module LexerKit
             next
           end
 
-          if candidates.size == 1
+          if candidates.size == 1 && !candidates.first.scan?
             token_def = candidates.first
             if token_def.literal?
               const_id = @constant_pool.add(token_def.pattern)
@@ -294,32 +296,7 @@ module LexerKit
             action_label_map[token_def] = action_label
           end
 
-          literal_tokens = candidates.select(&:literal?)
-          regex_tokens = candidates.select(&:regex?)
-
-          if regex_tokens.empty?
-            # Literal-only: use optimized LITERAL_TRIE_COMMIT
-            trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
-            emit_literal_trie_commit(trie_const_id, default_label)
-          else
-            # Mixed literals and regex: use CLEAR_BEST + ... + COMMIT_BEST
-            emit(IR::Opcode::CLEAR_BEST)
-
-            if literal_tokens.any?
-              trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
-              # LITERAL_TRIE_RUN updates best match and restores pos to mark
-              emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
-            end
-
-            regex_tokens.each do |token_def|
-              dfa_id = compile_regex_to_dfa(token_def.pattern)
-              emit(IR::Opcode::DFA_RUN, dfa_id)
-              # SET_MATCH sets candidate order/action and updates best match
-              emit_set_match(order_map[token_def], action_label_map[token_def])
-            end
-
-            emit_label_arg(IR::Opcode::COMMIT_BEST, default_label)
-          end
+          emit_candidates(candidates, order_map, action_label_map, default_label)
 
           action_labels.each do |action_label, token_def|
             mark_label(action_label)
@@ -346,11 +323,50 @@ module LexerKit
         )
       end
 
+      # Choose among the candidates of one first byte, then jump to the chosen one's action, or to
+      # default_label if none matches.
+      def emit_candidates(candidates, order_map, action_label_map, default_label)
+        literal_tokens, other_tokens = candidates.partition(&:literal?)
+
+        if other_tokens.empty?
+          # Literal-only: use optimized LITERAL_TRIE_COMMIT
+          trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
+          emit_literal_trie_commit(trie_const_id, default_label)
+          return
+        end
+
+        # Mixed candidates: use CLEAR_BEST + ... + COMMIT_BEST
+        emit(IR::Opcode::CLEAR_BEST)
+
+        if literal_tokens.any?
+          trie_const_id = add_literal_trie(literal_tokens, order_map, action_label_map)
+          # LITERAL_TRIE_RUN updates best match and restores pos to mark
+          emit(IR::Opcode::LITERAL_TRIE_RUN, trie_const_id)
+        end
+
+        # Every candidate is measured by the length of its whole token (docs/semantics.ja.md 4.1)
+        other_tokens.each do |token_def|
+          if token_def.scan?
+            emit(IR::Opcode::SCAN_UNTIL_MATCH, scan_config_id(token_def))
+          else
+            emit(IR::Opcode::DFA_RUN, compile_regex_to_dfa(token_def.pattern))
+          end
+          # SET_MATCH sets candidate order/action and updates best match
+          emit_set_match(order_map[token_def], action_label_map[token_def])
+        end
+
+        emit_label_arg(IR::Opcode::COMMIT_BEST, default_label)
+      end
+
       def compile_token_action(token_def, loop_start, mode_def)
         token_id = @token_ids[token_def.name]
 
         keywords = keywords_of(token_def, mode_def)
         emit(IR::Opcode::KEYWORD_LOOKUP, build_keyword_table(token_def, keywords)) if keywords.any?
+        if token_def.scan?
+          emit(IR::Opcode::SCAN_UNTIL_UNCLOSED,
+               packed_operand(token_id, "token ID of :#{token_def.name}", scan_config_id(token_def), "constant ID"))
+        end
 
         if token_def.skip
           if token_def.push || token_def.pop
@@ -460,6 +476,13 @@ module LexerKit
         check_operand!(upper, IR::Limits::PACKED_UPPER_MAX, upper_what)
         check_operand!(lower, IR::Limits::PACKED_LOWER_MAX,
                        "jump target (an instruction offset; the program has #{@instructions.size} instructions)")
+        (upper << IR::Limits::PACKED_LOWER_BITS) | lower
+      end
+
+      # (upper << 14) | lower for operands that are not jump targets.
+      def packed_operand(upper, upper_what, lower, lower_what)
+        check_operand!(upper, IR::Limits::PACKED_UPPER_MAX, upper_what)
+        check_operand!(lower, IR::Limits::PACKED_LOWER_MAX, lower_what)
         (upper << IR::Limits::PACKED_LOWER_BITS) | lower
       end
 

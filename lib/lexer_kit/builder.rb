@@ -128,15 +128,10 @@ module LexerKit
           raise LexerKit::BuildError.from_location(location, "scan_until needs a nonempty String `open:`")
         end
 
-        name = dsl_name(name, location)
-
-        mode_name = next_internal_mode_name(name)
-        token :"#{name}_OPEN_#{@internal_mode_counter}", open, skip: true, push: mode_name
-
-        define_mode(mode_name, location) do
-          add_delimited_token(name: name, delimiter: close, escape: escape, pop: true, skip: skip, location: location,
-                              scan_open: open)
-        end
+        token_def = TokenDef.new(name: dsl_name(name, location), pattern: nil, scan_open: open, delimiter: close,
+                                 escape: escape, skip: skip, location: location)
+        current_mode_def.add_token(token_def)
+        @token_defs << token_def
       end
 
       # Get or set the version
@@ -167,7 +162,6 @@ module LexerKit
       @current_mode = :default
       @inner_modes = []
       @version = 1
-      @internal_mode_counter = 0
     end
 
     # Compile to IR
@@ -240,23 +234,15 @@ module LexerKit
       current_mode_def.add_keyword(KeywordDef.new(name: name, value: value.dup.freeze, location: location))
     end
 
-    # Generate unique internal mode name for scan_until etc.
-    def next_internal_mode_name(base_name)
-      @internal_mode_counter += 1
-      :"__#{base_name}_#{@internal_mode_counter}"
-    end
-
     # Internal helper for creating delimited token definitions.
-    def add_delimited_token(name:, delimiter:, location:, escape: nil, pop: false, skip: false, scan_open: nil)
+    def add_delimited_token(name:, delimiter:, location:, escape: nil, skip: false)
       token_def = TokenDef.new(
         name: name,
         pattern: nil,
         delimited: true,
         delimiter: delimiter,
         escape: escape,
-        pop: pop,
         skip: skip,
-        scan_open: scan_open,
         location: location
       )
       current_mode_def.add_token(token_def)

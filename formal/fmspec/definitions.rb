@@ -101,7 +101,6 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
     # scan_until。エスケープは、区切りで始まるものと終わるもの。
     scan_until: {
       alphabet: "ab\"\\",
-      known: "scan_until のトークンが区切りを含まず、開き区切りの長さで競い、内部のトークンの名前が現れる",
       modes: [
         { rules: [
             { pattern: WORD },
@@ -193,6 +192,17 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
   # 定義の DSL のソース。LexerKit.build のブロックの中身である。
   def dsl(name)
     DslWriter.new(DEFINITIONS.fetch(name)).run
+  end
+
+  # 定義 name の DSL のモードの名前を、モードの番号にする。番号にならない名前は、そのまま返す。
+  # default は 0、m<i> は i、delimited の内側のモード D<m>_inner は、モード m の inner である。
+  def mode_number(name, mode)
+    case mode.to_s
+    when "default" then 0
+    when /\Am(\d)\z/ then Regexp.last_match(1).to_i
+    when /\AD(\d)_inner\z/ then DEFINITIONS.fetch(name)[:modes][Regexp.last_match(1).to_i][:inner]
+    else mode
+    end
   end
 
   # DSL のトークンの名前を、名前の番号にする。番号にならない名前は、そのまま返す。

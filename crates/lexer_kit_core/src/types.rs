@@ -237,6 +237,8 @@ pub struct VmState<'a> {
     pub zero_progress_count: u16,
     // Error message (set on runtime errors like stack overflow)
     pub error: Option<&'static str>,
+    /// The token ID of a scan_until whose close the input ended before (SCAN_UNTIL_UNCLOSED).
+    pub unclosed: Option<u16>,
 }
 
 impl<'a> VmState<'a> {
@@ -269,7 +271,19 @@ impl<'a> VmState<'a> {
             last_emit_pos: 0,
             zero_progress_count: 0,
             error: None,
+            unclosed: None,
         }
+    }
+
+    /// The mode stack without its first element (the default mode), current mode last.
+    pub fn end_modes(&self) -> Vec<u16> {
+        let sp = (self.mode_sp as usize).min(self.mode_stack.len());
+        if sp == 0 {
+            return Vec::new();
+        }
+        let mut modes = self.mode_stack[1..sp].to_vec();
+        modes.push(self.mode);
+        modes
     }
 
     /// Get remaining bytes from current position

@@ -25,6 +25,8 @@
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | エスケープ付きデリミタ |
 | `MATCH_RANGE` | `0x14` | (lo << 8) \| hi | バイト範囲マッチ |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | リテラル＋失敗時ジャンプ |
+| `SCAN_UNTIL_MATCH` | `0x17` | config_id | scan_until の候補（開き区切りから閉じ区切りまで） |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | (token_id << 14) \| config_id | 閉じていない scan_until を記録 |
 | `SWITCH_BYTE` | `0x20` | table_id | バイト値で分岐 |
 | `JUMP` | `0x21` | offset | 無条件ジャンプ |
 | `JUMP_IF_EOF` | `0x24` | offset | EOF時ジャンプ |

@@ -23,6 +23,8 @@ pub const OP_MATCH_LITERAL: u8 = 0x12;
 pub const OP_SCAN_UNTIL_ESCAPE: u8 = 0x13;
 pub const OP_MATCH_RANGE: u8 = 0x14;
 pub const OP_MATCH_LITERAL_OR_JUMP: u8 = 0x16;
+pub const OP_SCAN_UNTIL_MATCH: u8 = 0x17;
+pub const OP_SCAN_UNTIL_UNCLOSED: u8 = 0x18;
 
 /// Branch/control operations
 pub const OP_SWITCH_BYTE: u8 = 0x20;
@@ -172,6 +174,14 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
             (VmResult::Continue, None)
         }
         OP_MATCH_LITERAL_OR_JUMP => (op_match_literal_or_jump(vm, arg), None),
+        OP_SCAN_UNTIL_MATCH => {
+            op_scan_until_match(vm, arg);
+            (VmResult::Continue, None)
+        }
+        OP_SCAN_UNTIL_UNCLOSED => {
+            op_scan_until_unclosed(vm, arg);
+            (VmResult::Continue, None)
+        }
 
         // Branch/control operations
         OP_SWITCH_BYTE => (op_switch_byte(vm, arg), None),
@@ -327,6 +337,91 @@ fn op_scan_until_escape(vm: &mut VmState, arg: u32) {
     } else {
         vm.pos = vm.bytes.len();
         vm.failed = true;
+    }
+    vm.ip += 1;
+}
+
+/// The open, close and escape of a scan_until config:
+/// [u16 open_len] [u16 close_len] [u16 escape_len] [open] [close] [escape].
+fn scan_config(config: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    if config.len() < 6 {
+        return None;
+    }
+    let open_len = read_u16(&config[0..2]) as usize;
+    let close_len = read_u16(&config[2..4]) as usize;
+    let escape_len = read_u16(&config[4..6]) as usize;
+    if open_len == 0 || close_len == 0 || 6 + open_len + close_len + escape_len != config.len() {
+        return None;
+    }
+    let (open, rest) = config[6..].split_at(open_len);
+    let (close, escape) = rest.split_at(close_len);
+    Some((open, close, escape))
+}
+
+/// The end of a scan_until token that starts at the beginning of `bytes`, relative to it, and
+/// whether its close was found (docs/semantics.ja.md 4.1, 4.4). None if the open does not match.
+fn scan_until_end(bytes: &[u8], open: &[u8], close: &[u8], escape: &[u8]) -> Option<(usize, bool)> {
+    if !match_literal(bytes, open) {
+        return None;
+    }
+    let body = &bytes[open.len()..];
+    let (found, hit) = if escape.is_empty() {
+        let hit = scan_until(body, close);
+        (hit < body.len(), hit)
+    } else {
+        scan_until_escape(body, close, escape)
+    };
+    if found {
+        Some((open.len() + hit + close.len(), true))
+    } else {
+        Some((bytes.len(), false))
+    }
+}
+
+/// OP_SCAN_UNTIL_MATCH: Match a scan_until token, from its open through its close or the end
+/// of the input, as a candidate like DFA_RUN. arg = const_id of the scan_until config.
+fn op_scan_until_match(vm: &mut VmState, arg: u32) {
+    let Some(config) = load_constant_or_fail(vm, arg as usize) else {
+        vm.last_match_len = 0;
+        return;
+    };
+    let end = scan_config(config).and_then(|(open, close, escape)| {
+        scan_until_end(vm.remaining_bytes(), open, close, escape)
+    });
+    match end {
+        Some((length, _)) => {
+            vm.pos += length;
+            vm.failed = false;
+            vm.last_match_len = length;
+        }
+        None => {
+            vm.failed = true;
+            vm.last_match_len = 0;
+        }
+    }
+    vm.ip += 1;
+}
+
+/// OP_SCAN_UNTIL_UNCLOSED: After a scan_until token is chosen, record its token ID if the input
+/// ended before its close. Only a token that reaches the end of the input can be unclosed.
+///
+/// Argument encoding:
+///   - arg[23:14] = token_id (10 bits)
+///   - arg[13:0]  = const_id of the scan_until config (14 bits)
+fn op_scan_until_unclosed(vm: &mut VmState, arg: u32) {
+    let packed = PackedArg::from_u32(arg);
+    if vm.pos == vm.bytes.len() && vm.mark <= vm.bytes.len() {
+        let token = vm
+            .prog
+            .constant_pool
+            .get(packed.lower as usize)
+            .and_then(scan_config)
+            .and_then(|(open, close, escape)| {
+                scan_until_end(&vm.bytes[vm.mark..], open, close, escape)
+            });
+        if let Some((_, false)) = token {
+            vm.unclosed = Some(packed.upper);
+        }
     }
     vm.ip += 1;
 }

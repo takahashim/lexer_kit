@@ -32,7 +32,7 @@ module LexerKit
         @delimiter = delimiter
         @escape = escape
         @meta = meta
-        @scan_open = scan_open # the open delimiter, for the token a scan_until reads its contents with
+        @scan_open = scan_open # the open delimiter of a scan_until; its close is the delimiter
         @inner_mode = nil
         @token_id = nil
         @location = location
@@ -46,6 +46,11 @@ module LexerKit
       # Check if pattern is a regex
       def regex?
         @pattern.is_a?(Regexp) || @pattern.is_a?(LexerKit::RegexAstProvider)
+      end
+
+      # Check if this is a scan_until token, from its open delimiter through its close
+      def scan?
+        !@scan_open.nil?
       end
 
       # Check if this is a delimited token (like TEXT in templates)

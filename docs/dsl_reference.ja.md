@@ -257,17 +257,21 @@ scan_until :TOKEN_NAME, open: "開始", close: "終了", options
 | escape | String | 終了デリミタを無効化するエスケープ（省略可） |
 | skip | Boolean | スキップするか（省略可） |
 
-トークンの内容にデリミタは含まれません。
+トークンは開始デリミタから終了デリミタまでで、両方のデリミタを含みます。中身が空でもトークンを出します。
+`scan_until` もほかのトークンと同じく、トークン全体の長さで最長一致を競います。長さが同じなら先に定義したほうが選ばれます。
 
 ```ruby
 # ブロックコメント /* ... */
 scan_until :BLOCK_COMMENT, open: "/*", close: "*/", skip: true
 
 # 文字列（\" は終端として扱わない）
-scan_until :STRING_BODY, open: '"', close: '"', escape: '\\"'
+scan_until :STRING, open: '"', close: '"', escape: '\\"'
 ```
 
+`escape` は `close` より長く、`close` で始まるか終わる文字列でなければなりません。
+
 終了デリミタが見つからない場合は EOF までを1トークンとして扱います。
+そのときは `stream` の `unclosed` がそのトークンの名前を返します。
 
 ## delimited
 

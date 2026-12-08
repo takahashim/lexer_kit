@@ -10,6 +10,13 @@ The behavior follows the definition of the lexing semantics in `docs/semantics.j
 - `delimited` needs a block, which defines its inner mode `<name>_inner`. The blockless form and the `pop:` option are removed: write a `scan_until`, or push a mode of your own.
 - `compile` raises `LexerKit::BuildError` for more definitions: a keyword given twice in one mode, a keyword with the name of a token, an empty keyword, a keyword that no token of a Regexp pattern in its mode matches whole, a pattern that matches only the empty string, a token with both `push:` and `pop:`, a `mode` named as the inner mode of a `delimited`, tokens of one name with different `meta`, a Regexp whose encoding is not UTF-8, US-ASCII or BINARY, an empty `close:` or `delimiter:`, and an `escape:` that is not longer than its delimiter or neither starts nor ends with it.
 - A keyword is compared as bytes, and may be a String in any encoding.
+- A `scan_until` token runs from its open delimiter through its close, both included, and is given even when the contents are empty. It competes with the other tokens by the length of the whole token, so `/* a */` is a comment even beside a token of `/[*\/]+/`. Before, the token was only the contents, none was given for empty contents, and the open delimiter alone competed with the other tokens.
+- `scan_until` no longer adds tokens and modes of its own to `token_names` and `mode_names`.
+- The program binary has two new instructions, `SCAN_UNTIL_MATCH` and `SCAN_UNTIL_UNCLOSED`.
+
+### Added
+
+- `stream` tells the state at the end of the input: `Runner#end_modes` gives the modes still pushed, and `Runner#unclosed` the name of the `scan_until` whose close the input ended before.
 - An input to `stream` of 2 GiB or more raises `LexerKit::VMError` instead of `RuntimeError`.
 
 ### Fixed

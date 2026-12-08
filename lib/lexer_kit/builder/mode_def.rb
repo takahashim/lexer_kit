@@ -33,6 +33,11 @@ module LexerKit
         @tokens.select(&:regex?)
       end
 
+      # Get all scan_until tokens
+      def scan_tokens
+        @tokens.select(&:scan?)
+      end
+
       def inspect
         "#<ModeDef :#{@name} tokens=#{@tokens.size}>"
       end

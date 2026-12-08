@@ -74,20 +74,16 @@ fn program_handle(ruby: &Ruby, program: Value) -> Result<Typed<ProgramBox, 0>, E
 /// cost more than lexing it.
 const GVL_RELEASE_MIN_BYTES: usize = 64 * 1024;
 
-/// The tokens of `input` as (token ID, start, length).
-pub(crate) fn lex(
-    ruby: &Ruby,
-    prog: &CompiledProgram,
-    input: RString,
-) -> Result<Vec<(u16, usize, usize)>, Error> {
-    let tokens = if input.len() < GVL_RELEASE_MIN_BYTES {
-        input.with_bytes(|bytes| vm::collect_tokens(prog, bytes))
+/// The tokens of `input` as (token ID, start, length), and the state at its end.
+pub(crate) fn lex(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<vm::Lexed, Error> {
+    let lexed = if input.len() < GVL_RELEASE_MIN_BYTES {
+        input.with_bytes(|bytes| vm::lex(prog, bytes))
     } else {
         // A copy, not a loan: with the GVL released, another thread could change the String.
         let bytes = nupur::string::read_bytes(input)?;
-        nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
+        nupur::gvl::without_gvl(ruby, move || vm::lex(prog, &bytes))?
     };
-    tokens.map_err(|e| Error::new(&VM_ERROR, e))
+    lexed.map_err(|e| Error::new(&VM_ERROR, e))
 }
 
 /// `CompiledProgram#load_rust_native(binary)`: decodes the program binary and keeps the result
@@ -122,7 +118,7 @@ const FLAT_CHUNK: usize = 3 * 64;
 fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Error> {
     let bytes = string_arg(bytes)?;
     let handle = program_handle(ruby, this)?;
-    let tokens = lex(ruby, &handle.data().prog, bytes)?;
+    let tokens = lex(ruby, &handle.data().prog, bytes)?.tokens;
 
     let flat = nupur::build::ary(ruby, tokens.len().saturating_mul(3))?;
     // On the stack, where the GC sees the values until they are in the Array.
@@ -150,7 +146,7 @@ fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Err
 fn each_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<(), Error> {
     let bytes = string_arg(bytes)?;
     let handle = program_handle(ruby, this)?;
-    let tokens = lex(ruby, &handle.data().prog, bytes)?;
+    let tokens = lex(ruby, &handle.data().prog, bytes)?.tokens;
     drop(handle);
     for (token_id, start, length) in tokens {
         let vals = [
