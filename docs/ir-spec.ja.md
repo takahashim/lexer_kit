@@ -834,8 +834,7 @@ instructions:
 2つの並びが食い違う本体は、Ruby の `IR::Serializer` と Rust の `decode_program` のどちらでも読み込みの誤りになる。
 
 書き出すのはフォーマットバージョン4だけである。
-Ruby の読み込みはバージョン3と4を読む（バージョン3では定数プールの `len` が u16）。
-Rust の `decode_program` はバージョン4だけを読み、ネイティブ拡張には Ruby が書き直したバージョン4の本体を渡す。
+Ruby の読み込みも Rust の `decode_program` も、バージョン4だけを読む。
 各フィールドに収まらない値は、書き出しの時点で `ArgumentError` になる。
 
 ### 7.2 LKB1バイナリコンテナフォーマット

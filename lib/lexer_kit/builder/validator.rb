@@ -45,9 +45,11 @@ module LexerKit
             error!(token_def.location, "token :#{token_def.name} has a Regexp in #{pattern.encoding}; " \
                                        "use UTF-8, US-ASCII or BINARY")
           end
-          next if dfa(token_def).accepts_nonempty?
+          table = dfa(token_def)
+          next if table.accepts_nonempty?
 
-          error!(token_def.location, "token :#{token_def.name} matches only the empty string")
+          what = table.accept(IR::DFATable::START_STATE) ? "only the empty string" : "nothing"
+          error!(token_def.location, "token :#{token_def.name} matches #{what}")
         end
       end
 

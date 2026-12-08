@@ -89,7 +89,7 @@ token :DQUOTE, '"', push: :string
 token :IDENT, /[a-zA-Z_][a-zA-Z0-9_]*/, meta: { category: "identifier", color: "blue" }
 ```
 
-`push` と `pop` を同時指定した場合、現在実装では `push` が優先されます（`pop` は無視されます）。
+`push` と `pop` は同時に指定できません。両方を指定すると `BuildError` になります。
 
 `meta` は JSON として保存します。
 そのため、保存して読み込んだ後は、キーが Symbol に、値は JSON の型（String、数値、真偽値、nil、Array、Hash）になります。
@@ -134,7 +134,7 @@ keyword :TOKEN_NAME, "keyword_string"
 ### 動作
 
 1. 識別子パターン（`:IDENT` など）がテキストにマッチ
-2. マッチしたテキストをキーワードテーブルで検索（O(1)）
+2. マッチしたテキストを、そのモードのキーワードと比べる
 3. キーワードが見つかればキーワードトークンを出力
 4. 見つからなければ識別子トークンを出力
 
@@ -296,7 +296,7 @@ end
 ### 動作
 
 1. `delimiter` が見つかるまでテキストをスキャン（`name` トークン）
-2. `delimiter` にマッチしたら、ブロックを渡した場合は内部モードに遷移
+2. `delimiter` にマッチしたら、内部モードに遷移
 3. 内部モード内で `pop: true` のトークンにマッチすると元のモードに戻る
 
 ブロックは必須です。内部モードの名前は `名前_inner` で、同じ名前の `mode` を書くと `BuildError` になります。
@@ -469,6 +469,7 @@ LexerKitはどのパターンにもマッチしない入力文字を自動的に
 | `\h` など | 上の表にない英字のエスケープ |
 | `/pattern/x` `/pattern/m` | `i` 以外のフラグ |
 | `(?P<name>...)` | 名前付きキャプチャグループ |
+| `{}` `{,}` | 回数がない（Ruby では文字の並びとして読まれる） |
 
 注意: LexerKitでは `\b` は単語境界ではなくバックスペース文字（`0x08`）として扱われます。
 
@@ -562,6 +563,8 @@ end
 | `peek_start(n=1)` | Integer / nil | `n` 個先の開始バイトオフセット |
 | `peek_len(n=1)` | Integer / nil | `n` 個先のバイト長 |
 | `peek_text(n=1)` | String / nil | `n` 個先のテキスト |
+| `end_modes` | Array<Symbol> | 入力の終わりで push されたまま残っているモード（下から順、`default` を除く） |
+| `unclosed` | Symbol / nil | 閉じ区切りの前に入力が終わった `scan_until` の名前 |
 
 `start` と `len` はバイト位置です。マルチバイト文字を含む入力では `input.byteslice(start, len)` を使ってください。
 `peek_*` の `n` は `0` 以上で、負数を渡すと `ArgumentError` になります。

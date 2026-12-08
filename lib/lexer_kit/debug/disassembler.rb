@@ -49,7 +49,7 @@ module LexerKit
 
       def format_instruction(offset, instr)
         addr = format("%04d", offset)
-        name = IR::Opcode.name(instr.opcode).ljust(16)
+        name = IR::Opcode.name(instr.opcode).ljust(20)
         arg_str = format_arg(instr)
 
         "  #{addr}: #{name}#{arg_str}"
@@ -122,6 +122,12 @@ module LexerKit
           "const=#{const_id} fail->#{format('%04d', fail_target)}"
         when IR::Opcode::EMIT_SKIP_AND_JUMP
           "-> #{format('%04d', instr.arg)}"
+        when IR::Opcode::SCAN_UNTIL_MATCH
+          "const=#{instr.arg}"
+        when IR::Opcode::SCAN_UNTIL_UNCLOSED
+          token_id = (instr.arg >> 14) & 0x3FF
+          const_id = instr.arg & 0x3FFF
+          "token=#{@program.token_name(token_id) || token_id} const=#{const_id}"
         when IR::Opcode::HALT
           ""
         else

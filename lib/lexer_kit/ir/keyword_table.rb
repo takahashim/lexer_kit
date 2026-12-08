@@ -3,15 +3,15 @@
 module LexerKit
   module IR
     # KeywordTable maps keyword strings to token IDs.
-    # Used for efficient O(1) keyword lookup after identifier match.
+    # Used for keyword lookup after identifier match.
     #
-    # Keywords must be UTF-8 encoded strings. This is consistent with
-    # LexerKit's token specification which requires UTF-8 encoding.
+    # Keywords are compared as bytes and may be Strings in any encoding. A keyword
+    # that is not valid UTF-8 is decoded from the binary as BINARY.
     class KeywordTable
       attr_reader :base_token_id, :keywords
 
       # @param base_token_id [Integer] identifier token ID (used when not a keyword)
-      # @param keywords [Hash{String => Integer}] UTF-8 keyword string → token ID
+      # @param keywords [Hash{String => Integer}] keyword string → token ID
       def initialize(base_token_id:, keywords:)
         validate_base_token_id(base_token_id)
         validate_keywords(keywords)

@@ -75,6 +75,13 @@ RSpec.describe LexerKit::DFA do
       expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
     end
 
+    it "refuses a count quantifier with no count, which Ruby reads as literal text" do
+      %w[a{} a{,}].each do |pattern|
+        expect { LexerKit::DFA::RegexParser.new(pattern).parse }.to raise_error(LexerKit::ParseError, /has no count/)
+      end
+      expect(LexerKit::DFA::RegexParser.new("a{,2}").parse).to have_attributes(min: 0, max: 2)
+    end
+
     it "raises error for unsupported group extensions" do
       parser = LexerKit::DFA::RegexParser.new("(?=abc)")
       expect { parser.parse }.to raise_error(LexerKit::ParseError, /unsupported group extension/)

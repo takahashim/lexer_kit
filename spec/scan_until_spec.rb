@@ -60,6 +60,12 @@ RSpec.describe "scan_until and the state at the end of the input" do
     expect(lex(skipped, "# a")).to eq([[], [], :COMMENT])
   end
 
+  it "disassembles its instructions" do
+    require "lexer_kit/debug"
+    lines = LexerKit::Debug::Disassembler.new(program).disassemble.lines.grep(/SCAN_UNTIL/)
+    expect(lines).to include(/SCAN_UNTIL_MATCH +const=\d+$/, /SCAN_UNTIL_UNCLOSED +token=COMMENT const=\d+$/)
+  end
+
   it "makes no token or mode of its own" do
     expect(program.token_names).to eq([*program.token_names.first(8), :OP, :COMMENT, :STRING, :QUOTED, :WORD, :SPACE])
     expect(program.mode_names).to eq([:default])

@@ -155,6 +155,7 @@ RSpec.describe LexerKit::Builder::Validator do
       "a keyword only a String pattern matches" => [proc { token :A, "a"; keyword :K, "a" }, /matches no token/],
       "a keyword of another mode" => [proc { token :A, /a+/; mode(:m) { token :B, "b"; keyword :K, "a" } }, /matches no token/],
       "a pattern of only the empty string" => [proc { token :E, /()/ }, /only the empty string/],
+      "a pattern that matches nothing" => [proc { token :E, /[^\x00-\xff]/n }, /matches nothing/],
       "a token with push and pop" => [proc { token :A, "a", push: :m, pop: true; mode(:m) { token :B, "b" } }, /both/],
       "a mode named as an inner mode" => [proc { delimited(:T, delimiter: "{") { token :A, "a" }; mode(:T_inner) { token :B, "b" } }, /inner mode/],
       "an inner mode already defined" => [proc { mode(:T_inner) { token :B, "b" }; delimited(:T, delimiter: "{") { token :A, "a" } }, /already defined/],

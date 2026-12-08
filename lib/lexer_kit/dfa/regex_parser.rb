@@ -98,6 +98,7 @@ module LexerKit
 
       def parse_counted_quantifier(child, start_pos)
         advance # skip {
+        brace_pos = @pos - 1
         min = parse_number
         max = min
 
@@ -106,17 +107,21 @@ module LexerKit
           max = peek == "}" ? nil : parse_number
         end
 
+        # Ruby reads {} and {,} as literal text: refuse them rather than read them as a count.
+        error("{#{@source[(brace_pos + 1)...@pos]}} has no count at position #{brace_pos}") if min.nil? && max.nil?
         expect("}")
+        min ||= 0
         greedy = peek != "?"
         advance if peek == "?"
 
         Quantifier.new(child: child, min: min, max: max, greedy: greedy, meta: meta_for_span(start_pos, @pos))
       end
 
+      # The number at the current position, or nil if there are no digits.
       def parse_number
         start = @pos
         advance while peek =~ /\d/
-        @source[start...@pos].to_i
+        @source[start...@pos].to_i unless @pos == start
       end
 
       def parse_atom

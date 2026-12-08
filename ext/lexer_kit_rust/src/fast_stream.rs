@@ -38,6 +38,14 @@ static STREAM_CLASS: RbConst<DataClass> = RbConst::new();
 
 /// A stream over the tokens `prog` finds in `input`.
 pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<Value, Error> {
+    // The buffer keeps positions as i32. Checked on the input, not only on the tokens: tokens
+    // that all start before 2 GiB would let a longer input through (docs/semantics.ja.md 9).
+    if input.len() > i32::MAX as usize {
+        return Err(Error::new(
+            &crate::VM_ERROR,
+            "the input of a stream must be smaller than 2 GiB",
+        ));
+    }
     let lexed = crate::lex(ruby, prog, input)?;
     let buffer =
         TokenBuffer::from_tokens(lexed.tokens).map_err(|e| Error::new(&crate::VM_ERROR, e))?;
