@@ -15,6 +15,7 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
   module P
     module_function
 
+    def eps = [:eps]
     def byte(char) = [:set, char.ord, char.ord]
     def range(first, last) = [:set, first.ord, last.ord]
     def cat(left, right) = [:cat, left, right]
@@ -51,6 +52,22 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
         { input: "aba", tokens: [[0, 0, 3]] }, # 最長一致。aba は keyword でない
         { input: "\"\"\"", tokens: [[1, 0, 2], [2, 2, 1]] }, # "" は規則 1 と 2 が長さ2で並び、先の 1
         { input: "{a", tokens: [[15, 0, 1], [0, 1, 1]] } # INVALID の1バイト
+      ]
+    },
+    # 空の列に一致しうるパターン。長さ0の一致は候補にならない。
+    empty_match: {
+      alphabet: "abcd",
+      modes: [
+        { rules: [
+            { pattern: P.cat(P.star(P.byte("a")), P.alt(P.eps, P.cat(P.byte("b"), P.byte("c")))) },
+            { pattern: "b" }
+          ],
+          keywords: [] }
+      ],
+      examples: [
+        { input: "bd", tokens: [[1, 0, 1], [15, 1, 1]] },
+        { input: "abc", tokens: [[0, 0, 3]] },
+        { input: "d", tokens: [[15, 0, 1]] }
       ]
     },
     # push と pop。
@@ -255,6 +272,7 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
     def node(tree)
       kind, x, y = tree
       entry = case kind
+              when :eps then { kind: :eps, lo: 0, hi: 0, a: 0, b: 0 }
               when :set then { kind: :set, lo: x, hi: y, a: 0, b: 0 }
               when :star then { kind: :star, lo: 0, hi: 0, a: node(x), b: 0 }
               else { kind: kind, lo: 0, hi: 0, a: node(x), b: node(y) }
@@ -351,6 +369,7 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
     def regexp(tree)
       kind, x, y = tree
       case kind
+      when :eps then ""
       when :set then x == y ? hex(x) : "[#{hex(x)}-#{hex(y)}]"
       when :cat then "(?:#{regexp(x)})(?:#{regexp(y)})"
       when :alt then "(?:#{regexp(x)}|#{regexp(y)})"

@@ -278,8 +278,9 @@ fn op_dfa_run_if_match(vm: &mut VmState, arg: u32) -> VmResult {
         return validate_jump(fail_target, vm.prog);
     }
 
+    // A match of length 0 is no match (docs/semantics.ja.md 4.1).
     let dfa = &vm.prog.dfa_tables[dfa_id];
-    if let Some(m) = dfa.run(vm.remaining_bytes()) {
+    if let Some(m) = dfa.run(vm.remaining_bytes()).filter(|m| m.length > 0) {
         vm.pos += m.length;
         vm.failed = false;
         vm.last_match_len = m.length;

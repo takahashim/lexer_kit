@@ -26,7 +26,7 @@ FMSPEC_PATH=/path/to/fmspec rake formal:fmspec
 ```
 
 `FMSPEC_PATH` には、拡張をコンパイルした fmspec の作業コピーを指定する。
-`fmspec/definitions.rb` の5つの定義それぞれについて、長さ4以下のすべての入力で、次のことを検査する。
+`fmspec/definitions.rb` の各定義について、長さ4以下のすべての入力で、次のことを検査する。
 
 - 決定性：選ばれる候補は高々1つである。
 - 全域性：行き止まりがなく、トークンは1バイト以上で、位置の順に並び、重ならない。
@@ -43,6 +43,7 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 各定義から DSL の定義を作ってコンパイルし、仕様の到達可能な状態と入力の組をすべて覆う操作列で、トークンの列、終わったときのモードの列、閉じていない scan_until を比べる。
 今の実装と違うことが分かっている定義には、`definitions.rb` で `known` の印を付けてある（`docs/semantics.ja.md` の10節）。
 `VERBOSE=1` を付けると、その不一致の例を表示する。
+どちらのタスクも、`ONLY=keywords,modes` のように定義の名前を並べると、その定義だけを調べる。
 
 ## 仕様一覧
 

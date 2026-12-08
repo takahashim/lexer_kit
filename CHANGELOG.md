@@ -21,6 +21,7 @@ The behavior follows the definition of the lexing semantics in `docs/semantics.j
 
 ### Fixed
 
+- A pattern that can match the empty string, when it is the only token for the next byte, now matches nothing where it matches only the empty string, and the byte becomes `INVALID`. Before, lexing failed with `VMError` (no progress).
 - An empty alternative or an empty group in a regex matches the empty sequence, as in Ruby. `/(a|)b/` matched nothing at `b`, and `/()a/` matched nothing at all.
 - `tokenize` and `lowlevel_each` raise `TypeError` for an input that is not a String, as `stream` does and as documented. They raised `NoMethodError` before.
 
