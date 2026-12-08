@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.0
 
 The behavior follows the definition of the lexing semantics in `docs/semantics.ja.md`. Several changes break definitions or results that worked before.
 
