@@ -138,7 +138,7 @@ jobs:
     timeout-minutes: 60
     env:
       # fmspec (https://github.com/takahashim/fmspec) at a pinned commit.
-      FMSPEC_COMMIT: 7585884cabae64e4a405056dacc5319b59d09866
+      FMSPEC_COMMIT: bd814763d74d11f09e13fb1d4e308ea51a4d8680
     steps:
       - uses: actions/checkout@v6
 
