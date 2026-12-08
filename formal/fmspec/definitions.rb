@@ -256,8 +256,8 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
         end
       end
       @re << EMPTY_RE if @re.empty?
-      { re: @re, rules: rules, modes: modes, kws: kws, pool: @pool.empty? ? [0] : @pool,
-        examples: definition[:examples].map { |e| example(e) } }
+      { RE: @re, RULES: rules, MODES: modes, KWS: kws, POOL: @pool.empty? ? [0] : @pool,
+        EXAMPLES: definition[:examples].map { |e| example(e) } }
     end
 
     private

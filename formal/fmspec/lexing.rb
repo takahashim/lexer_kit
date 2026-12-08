@@ -29,7 +29,7 @@ LexingSpec = Fmspec.define(:lexing) do
   kind = enum(:kind, :eps, :set, :cat, :alt, :star)
   pattern = record(kind: kind, lo: int(0..255), hi: int(0..255), a: int(0..15), b: int(0..15))
   # §3.1 規則。scan が偽なら token の規則、真なら scan_until の規則。
-  # 区切りとエスケープは、pool の中の位置 off と長さ len で表す。エスケープの長さ 0 は、エスケープなし。
+  # 区切りとエスケープは、POOL の中の位置 off と長さ len で表す。エスケープの長さ 0 は、エスケープなし。
   rule = record(mode: int(0..3), scan: bool, root: int(0..15), skip: bool, kw: bool, push: int(0..4), pop: bool,
                 o_off: int(0..15), o_len: int(0..4), c_off: int(0..15), c_len: int(0..4),
                 e_off: int(0..15), e_len: int(0..4), e_starts: bool, e_ends: bool)
@@ -42,20 +42,20 @@ LexingSpec = Fmspec.define(:lexing) do
   # トークン：名前の番号、開始の位置、長さ。
   token = tuple(int(0..15), int(0..n), int(0..n))
 
-  constant :re, list_of(pattern, max: 16), default[:re]
-  constant :rules, list_of(rule, max: 8), default[:rules]
-  constant :modes, list_of(mode, max: 4), default[:modes]
-  constant :kws, list_of(keyword, max: 3), default[:kws]
-  constant :pool, list_of(int(0..255), max: 16), default[:pool]
-  constant :inputs, list_of(bytes, max: 800), LexingDefinitions.inputs(:keywords)
+  constant :RE, list_of(pattern, max: 16), default[:RE]
+  constant :RULES, list_of(rule, max: 8), default[:RULES]
+  constant :MODES, list_of(mode, max: 4), default[:MODES]
+  constant :KWS, list_of(keyword, max: 3), default[:KWS]
+  constant :POOL, list_of(int(0..255), max: 16), default[:POOL]
+  constant :INPUTS, list_of(bytes, max: 800), LexingDefinitions.inputs(:keywords)
   # 入力の例と、lex の結果（トークンの列、終わったときの stack、閉じていない scan_until）。
   example = record(inp: bytes, out: list_of(token, max: n), stack: list_of(int(0..3), max: stack_max), unclosed: int(0..8))
-  constant :examples, list_of(example, max: 8), default[:examples]
+  constant :EXAMPLES, list_of(example, max: 8), default[:EXAMPLES]
 
   # §2 input[i, j) が、表の r 番目の節点の言語に属する。j <= |input| で呼ぶ。
   function(:matches, inp: bytes, r: int(0..15), i: int(0..n), j: int(0..n), returns: bool) do |inp, r, i, j|
     decreases((r * not_found) + (j - i)) do
-      node = const(:re)[r]
+      node = const(:RE)[r]
       if node[:kind] == :eps
         i == j
       elsif node[:kind] == :set
@@ -70,10 +70,10 @@ LexingSpec = Fmspec.define(:lexing) do
     end
   end
 
-  # input[pos, pos+len) が、pool[off, off+len) に等しい。
+  # input[pos, pos+len) が、POOL[off, off+len) に等しい。
   function(:eq_at, inp: bytes, pos: int(-n..n), off: int(0..15), len: int(0..n), returns: bool) do |inp, pos, off, len|
     pos >= 0 && pos + len <= inp.size &&
-      forall(int(0...n)) { |k| implies(k < len, inp[pos + k] == const(:pool)[off + k]) }
+      forall(int(0...n)) { |k| implies(k < len, inp[pos + k] == const(:POOL)[off + k]) }
   end
 
   # h >= p で、input[h, h+|c|) = c である最小の h。なければ not_found。
@@ -109,7 +109,7 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §4.1 scan_until の規則 i で、開き区切りの後から閉じ区切りを探した結果。開き区切りが pos で一致するときに呼ぶ。
   function(:close_at, inp: bytes, i: int(0..7), pos: int(0..n), returns: int(0..not_found)) do |inp, i, pos|
-    entry = const(:rules)[i]
+    entry = const(:RULES)[i]
     scan(inp, entry[:c_off], entry[:c_len], entry[:e_off], entry[:e_len], entry[:e_starts], entry[:e_ends], pos + entry[:o_len], pos + entry[:o_len])
   end
 
@@ -117,12 +117,12 @@ LexingSpec = Fmspec.define(:lexing) do
   # candidate と chosen は展開する定義である（関数にすると、展開しなくなる分、検査が2割ほど遅くなった）。
   # scan_until の規則の長さは end − pos で、end は閉じ区切りの後か、見つからなければ n。
   define(:candidate) do |inp, m, pos, i, l|
-    i < const(:rules).size && const(:rules)[i][:mode] == m && l >= 1 && pos + l <= inp.size &&
-      (if const(:rules)[i][:scan]
-         eq_at(inp, pos, const(:rules)[i][:o_off], const(:rules)[i][:o_len]) &&
-           (close_at(inp, i, pos) == not_found ? pos + l == inp.size : close_at(inp, i, pos) + const(:rules)[i][:c_len] == pos + l)
+    i < const(:RULES).size && const(:RULES)[i][:mode] == m && l >= 1 && pos + l <= inp.size &&
+      (if const(:RULES)[i][:scan]
+         eq_at(inp, pos, const(:RULES)[i][:o_off], const(:RULES)[i][:o_len]) &&
+           (close_at(inp, i, pos) == not_found ? pos + l == inp.size : close_at(inp, i, pos) + const(:RULES)[i][:c_len] == pos + l)
        else
-         matches(inp, const(:rules)[i][:root], pos, pos + l)
+         matches(inp, const(:RULES)[i][:root], pos, pos + l)
        end)
   end
 
@@ -135,9 +135,9 @@ LexingSpec = Fmspec.define(:lexing) do
   # §4.3 モード m の keyword の表で、input[pos, pos+l) に等しい項目の番号。k 番目から探し、なければ 3。
   function(:kw_find, inp: bytes, m: int(0..3), pos: int(0..n), l: int(1..n), k: int(0..3), returns: int(0..3)) do |inp, m, pos, l, k|
     decreases(3 - k) do
-      if k >= const(:kws).size
+      if k >= const(:KWS).size
         3
-      elsif const(:kws)[k][:mode] == m && const(:kws)[k][:len] == l && eq_at(inp, pos, const(:kws)[k][:off], l)
+      elsif const(:KWS)[k][:mode] == m && const(:KWS)[k][:len] == l && eq_at(inp, pos, const(:KWS)[k][:off], l)
         k
       else
         kw_find(inp, m, pos, l, k + 1)
@@ -147,7 +147,7 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §4.3 kw(r_i, w) の名前の番号。
   define(:kw_name) do |inp, m, pos, i, l|
-    const(:rules)[i][:kw] && kw_find(inp, m, pos, l, 0) != 3 ? 8 + kw_find(inp, m, pos, l, 0) : i
+    const(:RULES)[i][:kw] && kw_find(inp, m, pos, l, 0) != 3 ? 8 + kw_find(inp, m, pos, l, 0) : i
   end
 
   # §4 状態：位置 pos と stack。結果として、出したトークンの列と、閉じていない scan_until を持つ。
@@ -163,12 +163,12 @@ LexingSpec = Fmspec.define(:lexing) do
   state :result_stack, list_of(int(0..3), max: stack_max), initial: [0]
   state :result_unclosed, int(0..8), initial: 8
 
-  # §1 入力を読み込む。w は、入力の候補 inputs の番号である。
-  # 引数を domain { |s| const(:inputs) } にすると、fmspec の検査が状態を調べる前に止まらなくなるので、番号で渡す。
+  # §1 入力を読み込む。w は、入力の候補 INPUTS の番号である。
+  # 引数を domain { |s| const(:INPUTS) } にすると、fmspec の検査が状態を調べる前に止まらなくなるので、番号で渡す。
   action :load, w: int(0..799) do |s, w|
-    guard { !s.loaded && w < const(:inputs).size }
+    guard { !s.loaded && w < const(:INPUTS).size }
     update(:loaded) { true }
-    update(:inp) { const(:inputs)[w] }
+    update(:inp) { const(:INPUTS)[w] }
   end
 
   # §5 pos = n になったら、結果を確定する。
@@ -182,25 +182,25 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §4.1 通常のモードで、選ばれた候補 (i, l) で進む1歩。
   action :step, i: int(0..7), l: int(1..n) do |s, i, l|
-    guard { s.loaded && s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim] && chosen(s.inp, s.stack.last, s.pos, i, l) }
+    guard { s.loaded && s.pos < s.inp.size && !const(:MODES)[s.stack.last][:delim] && chosen(s.inp, s.stack.last, s.pos, i, l) }
     update(:pos) { s.pos + l }
-    update(:out) { const(:rules)[i][:skip] ? s.out : s.out.push([kw_name(s.inp, s.stack.last, s.pos, i, l), s.pos, l]) }
+    update(:out) { const(:RULES)[i][:skip] ? s.out : s.out.push([kw_name(s.inp, s.stack.last, s.pos, i, l), s.pos, l]) }
     update(:stack) do
-      if const(:rules)[i][:push] != 4
-        s.stack.push(const(:rules)[i][:push])
-      elsif const(:rules)[i][:pop] && s.stack.size >= 2
+      if const(:RULES)[i][:push] != 4
+        s.stack.push(const(:RULES)[i][:push])
+      elsif const(:RULES)[i][:pop] && s.stack.size >= 2
         s.stack.pop
       else
         s.stack
       end
     end
-    update(:unclosed) { const(:rules)[i][:scan] && close_at(s.inp, i, s.pos) == not_found ? i : 8 }
+    update(:unclosed) { const(:RULES)[i][:scan] && close_at(s.inp, i, s.pos) == not_found ? i : 8 }
   end
 
   # §4.1 候補がなければ、INVALID のトークンを1バイトで出す。
   action :invalid do |s|
     guard do
-      s.loaded && s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim] &&
+      s.loaded && s.pos < s.inp.size && !const(:MODES)[s.stack.last][:delim] &&
         forall(int(0..7)) { |j| forall(int(1..n)) { |q| !candidate(s.inp, s.stack.last, s.pos, j, q) } }
     end
     update(:pos) { s.pos + 1 }
@@ -210,16 +210,16 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §4.2 delimited のモードの1歩。
   action :delimited do |s|
-    guard { s.loaded && s.pos < s.inp.size && const(:modes)[s.stack.last][:delim] }
+    guard { s.loaded && s.pos < s.inp.size && const(:MODES)[s.stack.last][:delim] }
     m = expr { s.stack.last }
     h = expr do
-      scan(s.inp, const(:modes)[m][:d_off], const(:modes)[m][:d_len], const(:modes)[m][:e_off], const(:modes)[m][:e_len],
-           const(:modes)[m][:e_starts], const(:modes)[m][:e_ends], s.pos, s.pos)
+      scan(s.inp, const(:MODES)[m][:d_off], const(:MODES)[m][:d_len], const(:MODES)[m][:e_off], const(:MODES)[m][:e_len],
+           const(:MODES)[m][:e_starts], const(:MODES)[m][:e_ends], s.pos, s.pos)
     end
     stop = expr { min(h, s.inp.size) }
-    update(:pos) { h == not_found ? s.inp.size : h + const(:modes)[m][:d_len] }
-    update(:out) { stop > s.pos && !const(:modes)[m][:skip] ? s.out.push([11 + m, s.pos, stop - s.pos]) : s.out }
-    update(:stack) { h == not_found ? s.stack : s.stack.push(const(:modes)[m][:inner]) }
+    update(:pos) { h == not_found ? s.inp.size : h + const(:MODES)[m][:d_len] }
+    update(:out) { stop > s.pos && !const(:MODES)[m][:skip] ? s.out.push([11 + m, s.pos, stop - s.pos]) : s.out }
+    update(:stack) { h == not_found ? s.stack : s.stack.push(const(:MODES)[m][:inner]) }
     update(:unclosed) { 8 }
   end
 
@@ -228,7 +228,7 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §5 決定性：選ばれる候補は高々1つである。
   invariant(:deterministic) do |s|
-    implies(s.pos < s.inp.size && !const(:modes)[s.stack.last][:delim],
+    implies(s.pos < s.inp.size && !const(:MODES)[s.stack.last][:delim],
             forall(int(0..7)) do |i1|
               forall(int(1..n)) do |l1|
                 forall(int(0..7)) do |i2|
@@ -252,7 +252,7 @@ LexingSpec = Fmspec.define(:lexing) do
 
   # §4.1 skip の規則の名前のトークンは出ない。
   invariant(:skip_not_emitted) do |s|
-    forall(int(0...n)) { |k| implies(k < s.out.size && s.out[k][0] < 8, !const(:rules)[s.out[k][0]][:skip]) }
+    forall(int(0...n)) { |k| implies(k < s.out.size && s.out[k][0] < 8, !const(:RULES)[s.out[k][0]][:skip]) }
   end
 
   # §4 stack の先頭は default のままで、空にならない。
@@ -264,8 +264,8 @@ LexingSpec = Fmspec.define(:lexing) do
   # 例の入力の lex の結果は、例に書いたとおりである。
   invariant(:examples) do |s|
     forall(int(0..7)) do |k|
-      implies(s.done && k < const(:examples).size && s.inp == const(:examples)[k][:inp],
-              s.out == const(:examples)[k][:out] && s.stack == const(:examples)[k][:stack] && s.unclosed == const(:examples)[k][:unclosed])
+      implies(s.done && k < const(:EXAMPLES).size && s.inp == const(:EXAMPLES)[k][:inp],
+              s.out == const(:EXAMPLES)[k][:out] && s.stack == const(:EXAMPLES)[k][:stack] && s.unclosed == const(:EXAMPLES)[k][:unclosed])
     end
   end
 end
