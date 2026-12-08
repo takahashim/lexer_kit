@@ -7,9 +7,9 @@ module LexerKit
       # Encodings a Regexp pattern may have (docs/semantics.ja.md 6.3).
       REGEXP_ENCODINGS = [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY].freeze
 
-      def initialize(builder)
+      def initialize(builder, dfas: DFACache.new)
         @builder = builder
-        @dfas = {}
+        @dfas = dfas
       end
 
       # Validate all definitions
@@ -55,7 +55,7 @@ module LexerKit
 
       # The DFA of a token's Regexp pattern, compiled once.
       def dfa(token_def)
-        @dfas[token_def] ||= DFA.compile_regex(DFA::RegexAST::Regex.parse(token_def.pattern))
+        @dfas.fetch(token_def.pattern)
       end
 
       def validate_rules!

@@ -66,11 +66,11 @@ module LexerKit
                      " #{line_num_str} | #{line_content}"
                    end
 
-          # Caret line
-          highlight_len = [@span.len, line_content.length - col + 1].min
-          highlight_len = 1 if highlight_len < 1
+          # Caret line. col is a byte column: count the characters before it and under the span.
+          highlighted = line_content.byteslice(col - 1, [@span.len, line_content.bytesize - col + 1].min) || ""
+          highlight_len = [char_count(highlighted), 1].max
           carets = "^" + ("~" * (highlight_len - 1)) # rubocop:disable Style/StringConcatenation
-          padding = " " * (col - 1)
+          padding = " " * char_count(line_content.byteslice(0, col - 1) || "")
 
           lines << if color
                      " #{' ' * gutter_width} #{BLUE}|#{RESET} #{padding}#{LEVEL_COLORS[@level]}#{carets}#{RESET}"
@@ -97,6 +97,13 @@ module LexerKit
 
       def inspect
         "#<LexerKit::Core::Diagnostic #{@level} #{@span}: #{@message.inspect}>"
+      end
+
+      private
+
+      # The characters of text, or its bytes if it is not valid in its encoding.
+      def char_count(text)
+        text.valid_encoding? ? text.length : text.bytesize
       end
     end
   end

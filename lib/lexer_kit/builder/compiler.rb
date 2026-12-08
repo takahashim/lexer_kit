@@ -4,8 +4,9 @@ module LexerKit
   class Builder
     # Compiler transforms Builder definitions into IR::CompiledProgram.
     class Compiler
-      def initialize(builder)
+      def initialize(builder, dfas: DFACache.new)
         @builder = builder
+        @dfas = dfas
         @instructions = []
         @constant_pool = IR::ConstantPool.new
         @jump_tables = []
@@ -25,7 +26,7 @@ module LexerKit
         @pending_set_match = []
         @pending_literal_trie_commit = []
         @pending_trie_entries = []
-        @dfa_cache = {}      # pattern => dfa_id (cache for regex DFAs)
+        @dfa_ids = {}.compare_by_identity # DFA table => its ID in @dfa_tables
         @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
         @scan_configs = {}   # token_def => const_id of its scan_until config
       end
@@ -417,20 +418,10 @@ module LexerKit
         table_id
       end
 
+      # The ID of the pattern's DFA table, added on first use. The cache gives one table per pattern.
       def compile_regex_to_dfa(pattern)
-        # Cache DFA by pattern to avoid duplicate compilation; a Regexp's options (e.g. /i) change its DFA
-        cache_key = pattern.is_a?(Regexp) ? [pattern.source, pattern.options] : pattern
-        return @dfa_cache[cache_key] if @dfa_cache.key?(cache_key)
-
-        dfa_id = @dfa_tables.size
-
-        # Use proper regex→DFA compilation
-        regex = DFA::RegexAST::Regex.parse(pattern)
-        dfa_table = DFA.compile_regex(regex, 0)
-        @dfa_tables << dfa_table
-
-        @dfa_cache[cache_key] = dfa_id
-        dfa_id
+        table = @dfas.fetch(pattern)
+        @dfa_ids[table] ||= (@dfa_tables << table).size - 1
       end
 
       def ensure_mode_id(mode_name)

@@ -10,8 +10,10 @@ module LexerKit
       MAGIC = "LKT1"
       # v3: added token_meta
       # v4: constant lengths are u32 (v3 wrote u16 and truncated longer constants)
-      FORMAT_VERSION = 4
-      # Versions decode reads. Version 3 (lexer_kit 0.6 and earlier) is no longer read.
+      # v5: scan_until runs on SCAN_UNTIL_MATCH and SCAN_UNTIL_UNCLOSED, and keywords belong to
+      #     modes. A version 4 program would run with the old meaning, so it is not read.
+      FORMAT_VERSION = 5
+      # Versions decode reads: only the current one.
       READABLE_FORMAT_VERSIONS = [FORMAT_VERSION].freeze
 
       # Encode a CompiledProgram to binary format.

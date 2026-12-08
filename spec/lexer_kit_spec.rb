@@ -26,6 +26,20 @@ RSpec.describe LexerKit do
       expect(src.line_slice(3)).to eq("foo")
     end
 
+    it "gives line content and span text in the input's encoding, as Token#text" do
+      src = LexerKit::Core::Source.new("ab あい\ncd")
+      expect(src.line_slice(1)).to eq("ab あい")
+      expect(src.text(LexerKit::Core::Span.new(3, 3))).to eq("あ")
+      sjis = LexerKit::Core::Source.new("あ\nい".encode("Shift_JIS"))
+      expect(sjis.line_slice(2)).to eq("い".encode("Shift_JIS"))
+    end
+
+    it "places the caret of a diagnostic by characters" do
+      src = LexerKit::Core::Source.new("ab あい @@ cd")
+      token = LexerKit::Core::Token.new(id: 1, name: :INVALID, start: 10, len: 2, source: src)
+      expect(token.render_diagnostic("bad", color: false).lines.last).to eq("   |       ^~")
+    end
+
     it "does not freeze the caller's String" do
       input = +"a b"
       LexerKit::Core::Source.new(input)

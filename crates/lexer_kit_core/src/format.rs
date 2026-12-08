@@ -1,7 +1,7 @@
 //! Reading a compiled program from its binary form.
 //!
 //! The binary form is the one `LexerKit::IR::Serializer` writes (magic `LKT1`,
-//! format version 4) and the payload of an LKB1 container. All integers are
+//! format version 5) and the payload of an LKB1 container. All integers are
 //! big-endian. The magic `LKT1` is unrelated to the LKT1 JSON container.
 //!
 //! ```text
@@ -28,8 +28,9 @@
 //! instructions keep their meaning. It does not check the instructions' operands
 //! (jump targets, table ids); the VM checks those when it runs them.
 //!
-//! Only format version 4 is read. Version 3 wrote constant lengths as u16 and
-//! truncated longer constants; neither side reads it.
+//! Only format version 5 is read. Version 4 compiled scan_until into internal modes and
+//! applied keywords across modes, so its programs would run with the old meaning. Version 3
+//! wrote constant lengths as u16 and truncated longer constants.
 
 use std::fmt;
 
@@ -43,7 +44,7 @@ use crate::types::{
 /// The magic of the program binary.
 pub const PROGRAM_MAGIC: &[u8; 4] = b"LKT1";
 /// The format version this crate reads.
-pub const PROGRAM_FORMAT_VERSION: u16 = 4;
+pub const PROGRAM_FORMAT_VERSION: u16 = 5;
 
 /// Why a program binary was rejected, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,7 +381,7 @@ mod tests {
     ) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"LKT1");
-        b.extend_from_slice(&4u16.to_be_bytes());
+        b.extend_from_slice(&PROGRAM_FORMAT_VERSION.to_be_bytes());
         b.extend_from_slice(&7u32.to_be_bytes());
         // token names: ["A"]
         b.extend_from_slice(&1u16.to_be_bytes());
@@ -516,8 +517,7 @@ mod tests {
         let mut bytes = sample();
         bytes[0] = b'X';
         assert_eq!(decode_program(&bytes).unwrap_err().offset, 0);
-        // Version 3 (u16 constant lengths) is read by the Ruby side only.
-        for version in [2, 3, 5] {
+        for version in [3, 4, 6] {
             let mut bytes = sample();
             bytes[5] = version;
             let err = decode_program(&bytes).unwrap_err();

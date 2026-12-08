@@ -376,7 +376,7 @@ CompiledProgram バイナリフォーマット:
 +----------------------------------------------+
 | マジック: "LKT1" (4バイト)                   |
 +----------------------------------------------+
-| フォーマットバージョン: u16 (現在: 4)        |
+| フォーマットバージョン: u16 (現在: 5)        |
 +----------------------------------------------+
 | ユーザーバージョン: u32                      |
 +----------------------------------------------+
@@ -787,7 +787,7 @@ function execute(program, input):
 
 ```
 magic[4]            = "LKT1"
-format_version      u16  (現在: 4)
+format_version      u16  (現在: 5)
 user_version        u32
 
 token_names:
@@ -833,8 +833,10 @@ instructions:
 `PUSH_MODE` の引数はモードID（`mode_names` での位置）で、VM はモードの開始位置を `modes` での位置で引くからである。
 2つの並びが食い違う本体は、Ruby の `IR::Serializer` と Rust の `decode_program` のどちらでも読み込みの誤りになる。
 
-書き出すのはフォーマットバージョン4だけである。
-Ruby の読み込みも Rust の `decode_program` も、バージョン4だけを読む。
+書き出すのはフォーマットバージョン5だけである。
+Ruby の読み込みも Rust の `decode_program` も、バージョン5だけを読む。
+バージョン5で、`SCAN_UNTIL_MATCH` と `SCAN_UNTIL_UNCLOSED` を足し、scan_until と keyword のコンパイルの結果を変えた。
+バージョン4のプログラムは、読み込めても古い意味で動くので、読み込まない。
 各フィールドに収まらない値は、書き出しの時点で `ArgumentError` になる。
 
 ### 7.2 LKB1バイナリコンテナフォーマット
@@ -848,7 +850,7 @@ header_version      u16  (現在: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgramの形式, 現在: 4。読み込みも4だけ)
+format_version      u16  (CompiledProgramの形式, 現在: 5。読み込みも5だけ)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -1033,3 +1035,4 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 | 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
 | 1.4 | 2026-12 | フォーマットバージョン4（定数長を u32 に）、`modes` と `mode_names` の順序の条件、分割引数の上限を追加 |
 | 1.5 | 2026-12 | 実行時エラーによる停止（6.2節）、読み込み時の検査（4.7節）を追加。ジャンプテーブルの幅を u24 に訂正 |
+| 1.6 | 2026-12 | フォーマットバージョン5（`SCAN_UNTIL_MATCH`、`SCAN_UNTIL_UNCLOSED`、モードごとの keyword）。バージョン3と4は読み込まない |

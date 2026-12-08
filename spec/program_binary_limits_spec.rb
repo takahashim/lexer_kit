@@ -193,16 +193,26 @@ RSpec.describe "Program binary limits" do
     end
   end
 
-  describe "artifacts of format version 3" do
+  describe "artifacts of format versions 3 and 4" do
     let(:program) { LexerKit.build { token :WORD, /[a-z]+/ }.compile }
 
-    it "are not read any more" do
-      v3 = program.to_binary.dup
-      v3[4, 2] = [3].pack("S>")
-      expect { LexerKit::IR::CompiledProgram.from_binary(v3) }.to raise_error(LexerKit::InvalidBinaryError, /unsupported format version: 3/)
+    [3, 4].each do |version|
+      it "are not read: version #{version}" do
+        old = program.to_binary.dup
+        old[4, 2] = [version].pack("S>")
+        expect { LexerKit::IR::CompiledProgram.from_binary(old) }
+          .to raise_error(LexerKit::InvalidBinaryError, /unsupported format version: #{version}/)
 
-      artifact = LexerKit::Format::LKB1.new(program).send(:encode_container, v3, format_version: 3)
-      expect { LexerKit::Format::LKB1.decode(artifact) }.to raise_error(LexerKit::IntegrityError, /format version: 3/)
+        artifact = LexerKit::Format::LKB1.new(program).send(:encode_container, old, format_version: version)
+        expect { LexerKit::Format::LKB1.decode(artifact) }.to raise_error(LexerKit::IntegrityError, /format version: #{version}/)
+      end
+    end
+
+    it "the native extension refuses a version 4 binary too" do
+      old = program.to_binary.dup
+      old[4, 2] = [4].pack("S>")
+      fresh = LexerKit::IR::Serializer.from_binary(program.to_binary)
+      expect { fresh.load_rust_native(old) }.to raise_error(LexerKit::InvalidBinaryError, /format version/)
     end
   end
 end

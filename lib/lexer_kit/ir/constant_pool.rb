@@ -60,7 +60,7 @@ module LexerKit
         @entries.size
       end
 
-      # Encode to binary (format version 4: entry lengths are u32)
+      # Encode to binary (entry lengths are u32 since format version 4)
       # @return [String]
       # @raise [ArgumentError] if the count or an entry length does not fit its field
       def to_binary

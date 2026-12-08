@@ -2,6 +2,7 @@
 
 require_relative "builder/token_def"
 require_relative "builder/mode_def"
+require_relative "builder/dfa_cache"
 require_relative "builder/compiler"
 require_relative "builder/conflict_detector"
 require_relative "builder/validator"
@@ -168,8 +169,9 @@ module LexerKit
     # @return [IR::CompiledProgram]
     # @raise [BuildError, CompileError] if the definitions are invalid or do not fit the program binary
     def compile
-      Validator.new(self).validate!
-      program = Compiler.new(self).compile
+      dfas = DFACache.new
+      Validator.new(self, dfas: dfas).validate!
+      program = Compiler.new(self, dfas: dfas).compile
       begin
         binary = program.to_binary
       rescue ArgumentError => e

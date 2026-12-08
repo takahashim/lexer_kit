@@ -67,7 +67,7 @@ module LexerKit
         [line, col]
       end
 
-      # Get the content of a specific line (1-based)
+      # Get the content of a specific line (1-based), in the input's encoding
       # @param line [Integer] line number (1-based)
       # @return [String, nil]
       def line_slice(line)
@@ -78,12 +78,12 @@ module LexerKit
         if line < @line_starts.length
           # Not the last line
           end_pos = @line_starts[line]
-          content = @bytes.byteslice(start, end_pos - start)
+          content = @original_string.byteslice(start, end_pos - start)
           # Remove trailing newline
           content.chomp
         else
           # Last line
-          @bytes.byteslice(start, @bytes.bytesize - start)
+          @original_string.byteslice(start, @bytes.bytesize - start)
         end
       end
 
@@ -102,11 +102,11 @@ module LexerKit
         Span.new(start, len)
       end
 
-      # Extract text for a span
+      # Extract text for a span, in the input's encoding (as token_text)
       # @param span [Span]
       # @return [String]
       def text(span)
-        span.slice(@bytes)
+        span.slice(@original_string)
       end
 
       # Get the span covering an entire line (1-based)

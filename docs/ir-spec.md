@@ -365,7 +365,7 @@ CompiledProgram Binary Format:
 +----------------------------------------------+
 | Magic: "LKT1" (4 bytes)                      |
 +----------------------------------------------+
-| Format Version: u16 (current: 4)             |
+| Format Version: u16 (current: 5)             |
 +----------------------------------------------+
 | User Version: u32                            |
 +----------------------------------------------+
@@ -775,7 +775,7 @@ All integers are big-endian. The compiled binary is laid out as:
 
 ```
 magic[4]            = "LKT1"
-format_version      u16  (current: 4)
+format_version      u16  (current: 5)
 user_version        u32
 
 token_names:
@@ -821,8 +821,9 @@ instructions:
 `PUSH_MODE` operands are mode IDs (positions in `mode_names`), and the VM finds a mode's start offset by its position in `modes`.
 A binary whose two lists disagree is rejected by both the Ruby `IR::Serializer` and the Rust `decode_program`.
 
-Only format version 4 is written.
-Both the Ruby reader and the Rust `decode_program` read version 4 only.
+Only format version 5 is written.
+Both the Ruby reader and the Rust `decode_program` read version 5 only.
+Version 5 added `SCAN_UNTIL_MATCH` and `SCAN_UNTIL_UNCLOSED` and changed what scan_until and keywords compile to; a version 4 program would load but run with the old meaning, so it is refused.
 A value that does not fit its field raises `ArgumentError` when encoding.
 
 ### 7.2 LKB1 Binary Container Format
@@ -836,7 +837,7 @@ header_version      u16  (current: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgram format version, current: 4; only 4 is read)
+format_version      u16  (CompiledProgram format version, current: 5; only 5 is read)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -1029,3 +1030,4 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |
 | 1.4 | 2026-12 | Format version 4 (u32 constant lengths), the order of `modes` and `mode_names`, limits of split arguments |
 | 1.5 | 2026-12 | Runtime errors that stop the VM (Section 6.2), checks made when loading (Section 4.7); jump table offsets corrected to u24 |
+| 1.6 | 2026-12 | Format version 5: `SCAN_UNTIL_MATCH`, `SCAN_UNTIL_UNCLOSED`, keywords per mode; versions 3 and 4 are not read |
