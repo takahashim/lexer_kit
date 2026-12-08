@@ -63,5 +63,15 @@ RSpec.describe "Formal spec conformance" do
       # skip action emits nothing; the two runs remain, no token for "s".
       expect(names("asa")).to eq(%i[WORD WORD])
     end
+
+    it "applies the keyword only in the mode it belongs to (<ab> -> CONTENT)" do
+      # KeywordCorrect: KW belongs to default (semantics.ja.md 4.3), so CONTENT in STR stays CONTENT.
+      expect(names("<ab>")).to eq(%i[LANGLE CONTENT RANGLE])
+    end
+
+    it "gives a one-byte INVALID for a byte no rule of the mode matches (>a -> INVALID WORD)" do
+      # ">" is a rule of STR only: in default it is INVALID, one byte (semantics.ja.md 4.1).
+      expect(names(">a")).to eq(%i[INVALID WORD])
+    end
   end
 end

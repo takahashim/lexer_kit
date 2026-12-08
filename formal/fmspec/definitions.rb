@@ -33,7 +33,7 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
   # 定義：alphabet（入力に使うバイト）、modes（モードの列。0 が default）、examples（入力と lex の結果の例）。
   # 通常のモードは rules と keywords を、delimited のモードは delim、escape、skip、inner を持つ。
   # 内側のモード inner は、その delimited のブロックの規則で、ほかから push しない。
-  # known が書いてある定義は、今の実装と違うことが分かっている（docs/semantics.ja.md の 10節）。
+  # 今の実装と違うことが分かっている定義には known を書く（docs/semantics.ja.md の 10節）。今はない。
   DEFINITIONS = {
     # 最長一致、先に並ぶ規則、skip、keyword、INVALID。
     keywords: {

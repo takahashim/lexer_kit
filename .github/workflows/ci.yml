@@ -131,6 +131,40 @@ jobs:
       - name: Run TLA+ model checking
         run: ./formal/tla/check.sh
 
+  # The lexing semantics written in fmspec (formal/fmspec): the specification's own checks, and
+  # conformance of the lexer's `stream` to it over every reachable state of each definition.
+  fmspec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # fmspec (https://github.com/takahashim/fmspec) at a pinned commit.
+      FMSPEC_COMMIT: ab8088b1fb1da54be4181cdf8b1c6112e913110c
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Check out and build fmspec
+        run: |
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/fmspec "$RUNNER_TEMP/fmspec"
+          git -C "$RUNNER_TEMP/fmspec" checkout --quiet "$FMSPEC_COMMIT"
+          gem install --no-document rake
+          (cd "$RUNNER_TEMP/fmspec" && rake compile)
+          echo "FMSPEC_PATH=$RUNNER_TEMP/fmspec" >> "$GITHUB_ENV"
+
+      - name: Check the fmspec specification
+        run: bundle exec rake formal:fmspec
+
+      - name: Test the lexer against the specification
+        run: bundle exec rake formal:conformance
+
   # Miri: memory-safety (UB) verification of the Rust native extension.
   # Runs the safety_test.rs suite of lexer_kit_core under the Miri interpreter.
   # Miri covers the pure-Rust core (VM / DFA / trie / buffer indexing and

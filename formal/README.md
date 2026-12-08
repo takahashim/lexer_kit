@@ -1,9 +1,13 @@
 # LexerKit 形式仕様 (Formal Specifications)
 
-LexerKit の VM 実行モデルの一部を [TLA+](https://lamport.azurewebsites.net/tla/tla.html)
-で形式化し、[TLC モデル検査器](https://github.com/tlaplus/tlaplus) で不変条件を
-網羅的に検証する。IR 仕様書 (`docs/ir-spec.ja.md`) と Rust 実装
-(`crates/lexer_kit_core/`) の間のドリフトを、機械可読な仕様で防ぐことが目的。
+字句解析の意味は `docs/semantics.ja.md` が定める。
+ここには、その意味と実装を機械で照らし合わせるための仕様を置く。
+
+- `fmspec/`：意味の定義そのものを fmspec で書いた仕様と、実装との照合。
+- `tla/`：VM の部品（モードスタック、最長一致、区切りの探索など）を [TLA+](https://lamport.azurewebsites.net/tla/tla.html) で写したモデル。[TLC モデル検査器](https://github.com/tlaplus/tlaplus) で不変条件を網羅的に検証する。
+- Kani の証明（`crates/lexer_kit_core/` の `#[cfg(kani)]`）：実コードの関数単位の正しさとメモリ安全性。
+
+それぞれが何を検証し、何を前提にしているかは、`docs/ir-spec.ja.md` の「検証している範囲」にまとめてある。
 
 ## 実行方法
 
@@ -41,8 +45,11 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 ```
 
 各定義から DSL の定義を作ってコンパイルし、仕様の到達可能な状態と入力の組をすべて覆う操作列で、トークンの列、終わったときのモードの列、閉じていない scan_until を比べる。
-今の実装と違うことが分かっている定義には、`definitions.rb` で `known` の印を付けてある（`docs/semantics.ja.md` の10節）。
-`VERBOSE=1` を付けると、その不一致の例を表示する。
+実装と違うことが分かった定義には、`definitions.rb` で `known` の印を付ける（`docs/semantics.ja.md` の10節）。
+今は印の付いた定義はなく、8つの定義のすべてで実装と一致する。
+`VERBOSE=1` を付けると、印の付いた定義の不一致の例を表示する。
+
+CI の `fmspec` のジョブが、固定した fmspec のコミットで、どちらのタスクも実行する。
 どちらのタスクも、`ONLY=keywords,modes` のように定義の名前を並べると、その定義だけを調べる。
 
 ## 仕様一覧
@@ -86,7 +93,7 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 - `crates/lexer_kit_core/src/opcodes.rs` の `op_emit` / `op_emit_skip`
   (`start = mark; length = pos - mark; mark = pos`)、`reset_pos_to_mark` /
   `op_commit_best` (`pos` は `mark` 以上にしか動かない)
-- `crates/lexer_kit_core/src/vm.rs` の `collect_tokens` (`length > 0` フィルタ)
+- `crates/lexer_kit_core/src/vm.rs` の `lex` (`length > 0` フィルタ)
 - `docs/ir-spec.ja.md` §6.2
 
 検証する不変条件 (`Safety`):
@@ -100,6 +107,9 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 
 ゼロ進捗検出による停止性のモデル。0 バイトしか進まないトークンの無限発行を
 `check_zero_progress` が防ぐことを、時相性質で検査する。
+意味の定義では、1歩ごとに pos が1以上進む（`docs/semantics.ja.md` の5節）。
+したがって、`compile` で作ったプログラムでこのガードが働けば実装の誤りであり、
+ガードは壊れたプログラムや読み込んだ本体に対する保護として働く。
 
 対応実装:
 - `crates/lexer_kit_core/src/opcodes.rs` の `check_zero_progress`
@@ -115,6 +125,9 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 ### `tla/KeywordLookup.tla` — キーワード解決の正しさ
 
 `KEYWORD_LOOKUP` と後続 `EMIT` による pending token の解決・消費のモデル。
+1つのキーワード表の動作を写す。keyword をモードごとに分け、規則が文字列全体に一致する
+keyword だけを表に入れるのはコンパイラ (`compiler.rb` の `keywords_of`) で、このモデルの
+外にある。そちらは `EndToEnd` と、fmspec の照合が検査する。
 
 対応実装:
 - `crates/lexer_kit_core/src/opcodes.rs` の `op_keyword_lookup`
@@ -149,6 +162,8 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 ### `tla/DfaRun.tla` — DFA 実行の決定性・最長一致
 
 `DfaTable::run` の逐次ループ (状態遷移しながら `last_accept` を追跡) のモデル。
+`run` は長さ0の一致も返す。長さ0の一致を候補にしない規則（`docs/semantics.ja.md` の4.1節）は、
+呼び出し側の `op_dfa_run_if_match` と `op_set_match` にあり、このモデルの外にある。
 検査対象は正規表現 `a|abc` の DFA (中間状態 "ab" は非受理)。
 
 対応実装:
@@ -162,20 +177,30 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
   「最長受理接頭辞」と常に一致する。`a|abc` DFA で `abx` の最長受理が `a`(長さ1) に
   戻ること、dead 打ち切り時に `last_accept` を失わないことも網羅検査する。
 
-### `tla/ScanUntil.tla` — デリミタ探索の正しさ
+### `tla/ScanUntil.tla` — 区切りの探索の正しさ
 
 `scan_until` / `scan_until_escape` の逐次アルゴリズムのモデル。
+参照仕様は、`docs/semantics.ja.md` の4.4節の scan をそのまま写したものである。
 
 対応実装:
 - `crates/lexer_kit_core/src/dfa.rs` の `scan_until` / `scan_until_escape`
-- `crates/lexer_kit_core/src/opcodes.rs` の `op_scan_until` / `op_scan_until_escape`
-- `docs/ir-spec.ja.md` §6.2
+- `crates/lexer_kit_core/src/opcodes.rs` の `scan_until_end`（`SCAN_UNTIL_MATCH` / `SCAN_UNTIL_UNCLOSED`）と、
+  `op_scan_until` / `op_scan_until_escape`（delimited のモード）
+
+close と escape の組を、次の形でまとめて検査する。
+- escape なし、単バイトと複数バイトの close
+- close で終わる escape（`\"` 形）。close が重なる組（close `aa`、escape `baa`）を含む
+- close で始まる escape（`{[{]}` 形）、複数バイトの close
+- close で始まり close で終わる escape（`''` 形）。close が重なる組を含む
 
 検証する不変条件 (`Correctness`):
-- **ScanCorrect**: `scan_until` のアルゴリズムは「最初の close 出現位置」仕様と一致。
-- **ScanEscCorrect**: `scan_until_escape` のアルゴリズムは「最初の非エスケープ close
-  出現位置」仕様と一致 (escape が close で終わる形態 = `\"` を検査)。
-- **InBounds**: 返り値は常に入力境界内。
+- **ScanCorrect**: どの組でも、実装のアルゴリズムは4.4節の scan と全入力で一致する。
+- **InBounds**: 見つかった位置は入力の中にあり、そこに close がある。
+
+以前は「最初の、エスケープでない close」を参照仕様にしていた。
+これは close が重なると4.4節と違う（scan はエスケープを飛ばした先から探す）。
+単バイトの close と重ならない escape だけを検査していたので、違いが現れなかった。
+以前の `ScanEscapeCase1.tla` は、このモデルにまとめた。
 
 ### `tla/TrieRun.tla` — trie マッチの最長一致・先勝ち
 
@@ -192,20 +217,6 @@ FMSPEC_PATH=/path/to/fmspec rake formal:conformance
 - **TrieCorrect**: 逐次 best 追跡 (長い/同長なら order 小で更新) が、独立に定義した
   「入力の最長 literal 接頭辞」と長さ・order・action すべてで一致する。`abx` が `ab` で
   行き止まり最長 literal が `a` に戻ることも網羅。
-
-### `tla/ScanEscapeCase1.tla` — エスケープ Case 1・複数バイト close
-
-`scan_until_escape` の Case 1 (escape が close で「始まる」形態、例 `{[{]}`) と
-複数バイト close (例 `{[`) のモデル。`ScanUntil.tla` の Case 2・単バイト close を補完する。
-
-対応実装:
-- `crates/lexer_kit_core/src/dfa.rs` の `scan_until_escape` (Case 1 分岐)
-- `docs/ir-spec.ja.md` §6.2
-
-検証する不変条件 (`Correctness`):
-- **ScanEscCorrect**: close ヒットが escape 列の先頭なら escape 全体を飛ばすアルゴリズムが、
-  「最初の非エスケープ close 出現位置」仕様と全入力で一致する。
-- **InBounds**: 返り値は常に入力境界内。
 
 ### `tla/SwitchByte.tla` — SWITCH_BYTE ディスパッチの健全性
 
@@ -304,20 +315,24 @@ Kani が届く関数はドリフト gap がない (実コードを直接検証)�
 |----------------------------------|-----------|---------------|
 | `opcodes.rs` `op_push_mode`/`op_pop_mode` | `ModeStack`, `ModeEmit`, `EndToEnd` | `push_mode_*`/`pop_mode_*` |
 | `types.rs` `update_best_if_better`, `opcodes.rs` `op_commit_best`/`op_set_match` | `LongestMatch`, `CommitBest` | `update_best_*`, `commit_best_*` |
-| `dfa.rs` `scan_until`/`scan_until_escape` | `ScanUntil`, `ScanEscapeCase1` | `scan_until_*` |
+| `dfa.rs` `scan_until`/`scan_until_escape` | `ScanUntil` | `scan_until_*` |
+| `opcodes.rs` `scan_until_end`/`op_scan_until_match`/`op_scan_until_unclosed` | — (区切りの探索は `ScanUntil`) | — (`scan_until_escape` を通じて `scan_until_*`) |
+| `opcodes.rs` `op_dfa_run_if_match`/`op_set_match` (長さ0の一致を候補にしない) | — | — |
 | `dfa.rs` `DfaTable::run` | `DfaRun` | `dfa_run_is_memory_safe` (安全性のみ) |
 | `trie.rs` `run` | `TrieRun` | `run_is_memory_safe` (安全性のみ) |
 | `opcodes.rs` `op_switch_byte`/`validate_jump` | `SwitchByte` | `switch_byte_*` |
 | `opcodes.rs` `op_keyword_lookup` | `KeywordLookup`, `EndToEnd` | `keyword_lookup_*` |
 | `opcodes.rs` `op_emit`/`op_emit_skip` | `TokenSpans`, `EndToEnd` | `emit_span_*` |
 | `opcodes.rs` `check_zero_progress` | `Progress` | — (多ステップのため TLA+ のみ) |
-| `vm.rs` `step`/`collect_tokens` (実行ループ全体) | `Progress`, `ModeEmit`, `EndToEnd` | — (統合のため TLA+ のみ) |
+| `vm.rs` `step`/`lex` (実行ループ全体、終わりのモードの列と閉じていない scan_until) | `Progress`, `ModeEmit`, `EndToEnd` | — (統合のため TLA+ のみ) |
 
 - **DFA/trie の機能的最長一致**は TLA+ (`DfaRun`/`TrieRun`) が担保し、Kani はメモリ安全性のみ。
 - Kani 欄が「—」または「安全性のみ」の行は、機能面のドリフトを TLA+ 側でしか検出できない。
   該当実装を変えたら対応 `.tla` の不変条件を必ず見直すこと。
 - 実行時の裏付けとして `spec/formal_conformance_spec.rb` が `EndToEnd.tla` の具体例を
   実パイプラインで検証する (実装がドリフトすれば RSpec が落ちる)。
+- Kani 欄と TLA+ 欄がどちらも「—」の行（scan_until の命令、長さ0の一致の除外、終わりの状態）は、
+  fmspec の照合（`rake formal:conformance`）と RSpec、Rust の単体テストが検査する。
 
 ## 設計上の注意
 
@@ -336,11 +351,11 @@ Kani が届く関数はドリフト gap がない (実コードを直接検証)�
     `EMIT_SKIP` と `MARK` が pending を捨てないようにすると `NoStalePending` の違反を検出。
   - `ModeEmit`: EMIT が `mode_sp` を書き換えるとスタック整合性違反を検出。
   - `DfaRun`: `last_accept` 更新を off-by-one (`Len+1`→`Len`) にすると最長一致違反を検出。
-  - `ScanUntil`: エスケープ判定を無視すると非エスケープ出現仕様との不一致を検出。
+  - `ScanUntil`: 参照仕様を「最初の、エスケープでない close」に戻すと、close が重なる組で違反を検出。
+    close で終わる escape で、close ではなく escape の長さだけ飛ばすと違反を検出。
+    escape の2つの形を調べる順を入れ替えても、検査した組（長さ8まで）では反例が出ない。
+    4.4節はこの順を定めているが、結果が順によらない可能性がある（証明はしていない）。
   - `TrieRun`: best 更新を「より長い」から「より短い」に反転すると最長一致違反を検出。
-  - `ScanEscapeCase1`: エスケープ判定を無視すると非エスケープ出現仕様との不一致を検出。
-    (補足: escape=close+1バイトの構成では「close 長だけスキップ」する変異が意味的に
-    等価になり反例が出ない — 余剰バイトが close を再形成できないため。TLC で確認済み。)
   - `SwitchByte`: validate_jump ガードを外すと境界外 ip が生じ `DispatchSound` 違反。
   - `CommitBest`: tie-break を後勝ちに / pos 確定漏れで `CommitCorrect` 違反。
   - `EndToEnd`: tie-break を後勝ちに→`CollisionResolved`、push がモードを積まない→

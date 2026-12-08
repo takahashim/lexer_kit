@@ -1,80 +1,92 @@
 -------------------------------- MODULE ScanUntil -------------------------------
 (*****************************************************************************)
-(* SCAN_UNTIL / SCAN_UNTIL_ESCAPE のデリミタ探索の正しさの形式仕様。        *)
+(* 区切りの探索 (docs/semantics.ja.md 4.4 節の scan) と、実装の逐次アルゴリズム *)
+(* (dfa.rs の scan_until / scan_until_escape) が一致することの形式仕様。       *)
 (*                                                                           *)
-(* 実装の逐次アルゴリズム (memchr で先頭バイトを探し、残りを照合、不一致なら *)
-(* 1 進める) を忠実にモデル化し、独立に定義した宣言的仕様                    *)
-(*   - scan_until:        最初の delim 出現位置 (無ければ末尾)               *)
-(*   - scan_until_escape: 最初の「非エスケープ」delim 出現位置              *)
-(* と全入力で一致することを検査する。マルチバイト照合や escape スキップの    *)
-(* 境界処理はバグの温床であり、宣言仕様との突き合わせで正しさを保証する。    *)
+(* 参照仕様 Scan は 4.4 節の scan(c, e, s, p) をそのまま写したもので、s = 0   *)
+(* (区切りを探す範囲の始め、scan_until では開き区切りの直後) とする。         *)
+(* 実装のモデル ScanEscAlg は、close の最初の出現を探し、escape の2つの形     *)
+(* (close で始まる、close で終わる) を実装と同じ順で調べる。                  *)
+(*                                                                           *)
+(* close と escape の組を複数まとめて検査する。                              *)
+(*   - escape なし (scan_until)、単バイトと複数バイトの close                 *)
+(*   - close で終わる escape (\" 形)、close が重なる場合を含む               *)
+(*   - close で始まる escape ({[{]} 形)、複数バイトの close                  *)
+(*   - close で始まり close で終わる escape ('' 形)、close が重なる場合を含む  *)
+(* 「最初の、エスケープでない close」という定義は、close が重なると 4.4 節と *)
+(* 違う (scan は escape を飛ばした先から探す)。重なる組はその違いを捕まえる。 *)
 (*                                                                           *)
 (* 対応する実装:                                                             *)
-(*   crates/lexer_kit_core/src/dfa.rs  scan_until / scan_until_escape        *)
-(*   crates/lexer_kit_core/src/opcodes.rs  op_scan_until / op_scan_until_escape *)
-(*   docs/ir-spec.ja.md §6.2                                                 *)
-(*                                                                           *)
-(* 注: 本仕様は「escape が close で終わる」形態 (例: close=" escape=\\")の    *)
-(* エスケープを検査する (実装 dfa.rs の Case 2)。単バイト close を用いる。    *)
+(*   crates/lexer_kit_core/src/dfa.rs      scan_until / scan_until_escape      *)
+(*   crates/lexer_kit_core/src/opcodes.rs  scan_until_end (SCAN_UNTIL_MATCH,  *)
+(*       SCAN_UNTIL_UNCLOSED)、op_scan_until / op_scan_until_escape (delimited) *)
 (*****************************************************************************)
 EXTENDS Naturals, Sequences, Integers
 
-Alphabet == {"a", "q", "e"}   \* "q"=close(引用符 " の代役), "e"=escape 前置文字(\ の代役)
-MaxLen == 4
+Alphabet == {"a", "b"}
+MaxLen == 8
+NotFound == -1
 
-\* close デリミタ = <<"q">> (単バイト)。escape 列 = <<"e","q">> (close で終わる, 例: \")
-Close  == << "q" >>
-Escape == << "e", "q" >>
+Configs ==
+  { [c |-> <<"a">>,           e |-> << >>],
+    [c |-> <<"a", "b">>,      e |-> << >>],
+    [c |-> <<"a">>,           e |-> <<"b", "a">>],
+    [c |-> <<"a", "a">>,      e |-> <<"b", "a", "a">>],
+    [c |-> <<"a", "b">>,      e |-> <<"a", "b", "b">>],
+    [c |-> <<"a">>,           e |-> <<"a", "a">>],
+    [c |-> <<"a", "a">>,      e |-> <<"a", "a", "a">>],
+    [c |-> <<"a", "b">>,      e |-> <<"a", "b", "a", "b">>],
+    [c |-> <<"a", "b", "a">>, e |-> <<"a", "b", "a", "b", "a">>],
+    [c |-> <<"a", "a">>,      e |-> <<"a", "a", "b", "a", "a">>],
+    [c |-> <<"a">>,           e |-> <<"a", "b", "a">>] }
 
-\* pos (1-indexed) から delim が完全一致するか
-MatchAt(seq, pos, delim) ==
-    /\ pos >= 1
-    /\ pos + Len(delim) - 1 <= Len(seq)
-    /\ SubSeq(seq, pos, pos + Len(delim) - 1) = delim
+\* seq の 0 始まりの位置 i から d が現れるか
+MatchAt(seq, i, d) ==
+    /\ i >= 0
+    /\ i + Len(d) <= Len(seq)
+    /\ SubSeq(seq, i + 1, i + Len(d)) = d
 
-(*---------- 宣言的な参照仕様 (ground truth) ----------*)
+StartsWith(e, c) == Len(e) >= Len(c) /\ SubSeq(e, 1, Len(c)) = c
+EndsWith(e, c)   == Len(e) >= Len(c) /\ SubSeq(e, Len(e) - Len(c) + 1, Len(e)) = c
 
 MinOf(S) == CHOOSE x \in S : \A y \in S : x <= y
 
-\* scan_until の仕様: 最初の close 出現の開始位置 (0-indexed)。無ければ Len。
-FirstMatchSpec(seq, delim) ==
-    LET hits == { i \in 0..Len(seq) : MatchAt(seq, i + 1, delim) }
-    IN IF hits = {} THEN Len(seq) ELSE MinOf(hits)
+(*---------- 参照仕様: semantics.ja.md 4.4 節の scan(c, e, 0, p) ----------*)
 
-\* scan_until_escape の仕様: 最初の「非エスケープ」close 出現位置 (0-indexed)。
-\* close が escape 列の末尾として現れる場合はエスケープ扱いで飛ばす。
-\* (dfa.rs Case 2: escape.ends_with(close) かつ hit の直前が escape 前置)
-IsEscaped(seq, hit) ==
-    LET prefixLen == Len(Escape) - Len(Close)   \* escape の close 以外の前置長
-    IN /\ prefixLen > 0
-       /\ hit - prefixLen >= 0
-       /\ MatchAt(seq, hit - prefixLen + 1, Escape)
+RECURSIVE Scan(_, _, _, _)
+Scan(seq, c, e, p) ==
+    LET hits == { h \in p..Len(seq) : MatchAt(seq, h, c) }
+    IN IF hits = {} THEN NotFound
+       ELSE LET h == MinOf(hits)
+                q == Len(e) - Len(c)
+            IN IF e # << >> /\ StartsWith(e, c) /\ MatchAt(seq, h, e)
+               THEN Scan(seq, c, e, h + Len(e))
+               ELSE IF e # << >> /\ EndsWith(e, c) /\ h - q >= 0 /\ MatchAt(seq, h - q, e)
+               THEN Scan(seq, c, e, h + Len(c))
+               ELSE h
 
-FirstNonEscapedSpec(seq) ==
-    LET hits == { i \in 0..Len(seq) :
-                    MatchAt(seq, i + 1, Close) /\ ~IsEscaped(seq, i) }
-    IN IF hits = {} THEN Len(seq) ELSE MinOf(hits)
+(*---------- 実装アルゴリズムのモデル (dfa.rs) ----------*)
 
-(*---------- 実装アルゴリズムの忠実なモデル ----------*)
+\* scan_until: pos から close の最初の一致。なければ Len(seq)。
+RECURSIVE FirstHit(_, _, _)
+FirstHit(seq, c, pos) ==
+    IF pos + Len(c) > Len(seq) THEN Len(seq)
+    ELSE IF MatchAt(seq, pos, c) THEN pos
+         ELSE FirstHit(seq, c, pos + 1)
 
-\* scan_until のアルゴリズム: pos から close の最初の一致を線形探索。
-\* (実装は memchr で先頭バイトを探すが、探索結果=最初の一致位置は同一)
-RECURSIVE ScanAlg(_, _)
-ScanAlg(seq, pos) ==   \* pos は 0-indexed の探索開始位置
-    IF pos > Len(seq) - Len(Close) THEN Len(seq)
-    ELSE IF MatchAt(seq, pos + 1, Close) THEN pos
-         ELSE ScanAlg(seq, pos + 1)
-
-\* scan_until_escape のアルゴリズム (dfa.rs Case 2 相当):
-\* close を見つけるたびエスケープか判定し、エスケープなら close の後ろへ進んで継続。
-RECURSIVE ScanEscAlg(_, _)
-ScanEscAlg(seq, pos) ==
-    IF pos > Len(seq) - Len(Close) THEN Len(seq)
-    ELSE LET hit == ScanAlg(seq, pos)
-         IN IF hit >= Len(seq) THEN Len(seq)
-            ELSE IF IsEscaped(seq, hit)
-                 THEN ScanEscAlg(seq, hit + Len(Close))  \* エスケープ: close の後ろへ
-                 ELSE hit                                 \* 非エスケープ: 確定
+\* scan_until_escape: close を見つけるたびに、Case 1 (escape が close で始まる)、
+\* Case 2 (escape が close で終わる) の順に調べる。escape が空なら scan_until と同じ。
+RECURSIVE ScanEscAlg(_, _, _, _)
+ScanEscAlg(seq, c, e, pos) ==
+    IF pos >= Len(seq) THEN NotFound
+    ELSE LET hit == FirstHit(seq, c, pos)
+             q == Len(e) - Len(c)
+         IN IF hit >= Len(seq) THEN NotFound
+            ELSE IF e # << >> /\ StartsWith(e, c) /\ hit + Len(e) <= Len(seq) /\ MatchAt(seq, hit, e)
+            THEN ScanEscAlg(seq, c, e, hit + Len(e))
+            ELSE IF e # << >> /\ Len(e) > Len(c) /\ EndsWith(e, c) /\ hit >= q /\ MatchAt(seq, hit - q, e)
+            THEN ScanEscAlg(seq, c, e, hit + Len(c))
+            ELSE hit
 
 (*---------- 全入力を網羅生成するための状態機械 ----------*)
 
@@ -91,20 +103,17 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK == input \in Seq(Alphabet)
 
-\* [核心1] scan_until のアルゴリズムは「最初の close 出現」仕様と一致する。
-ScanCorrect == ScanAlg(input, 0) = FirstMatchSpec(input, Close)
+\* [核心] どの close と escape の組でも、実装のアルゴリズムは 4.4 節の scan と一致する。
+ScanCorrect == \A cfg \in Configs : ScanEscAlg(input, cfg.c, cfg.e, 0) = Scan(input, cfg.c, cfg.e, 0)
 
-\* [核心2] scan_until_escape のアルゴリズムは「最初の非エスケープ close」仕様と一致する。
-ScanEscCorrect == ScanEscAlg(input, 0) = FirstNonEscapedSpec(input)
-
-\* 返り値は常に入力境界内。
+\* 見つかった位置は入力の中にあり、そこに close がある。
 InBounds ==
-    /\ ScanAlg(input, 0) \in 0..Len(input)
-    /\ ScanEscAlg(input, 0) \in 0..Len(input)
+    \A cfg \in Configs :
+        LET h == Scan(input, cfg.c, cfg.e, 0)
+        IN h = NotFound \/ MatchAt(input, h, cfg.c)
 
 Correctness ==
     /\ TypeOK
     /\ ScanCorrect
-    /\ ScanEscCorrect
     /\ InBounds
 =============================================================================

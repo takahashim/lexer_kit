@@ -11,6 +11,7 @@ This document provides a formal specification for the LexerKit Intermediate Repr
 5. [Binary Format](#5-binary-format)
 6. [Execution Model](#6-execution-model)
 7. [Serialization Format](#7-serialization-format)
+8. [What Is Verified](#8-what-is-verified)
 
 ---
 
@@ -21,6 +22,10 @@ LexerKit compiles lexer definitions into a bytecode-based IR that can be execute
 - Zero allocation: Tokens are returned as `(token_id, start, length)` tuples
 - Deterministic execution: DFA-based matching with no backtracking
 - Portability: Binary format can be loaded by any compatible runtime
+
+The meaning of lexing (which tokens an input gives) is defined in [the lexing semantics](semantics.ja.md).
+This document defines the form of the programs that implement it and the behaviour of the VM.
+Where the two disagree, the lexing semantics is right.
 
 ### 1.1 Design Principles
 
@@ -957,6 +962,46 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 ```
 
+## 8. What Is Verified
+
+The meaning of lexing (which tokens an input gives) is defined in [the lexing semantics](semantics.ja.md).
+This document defines the form of the programs that implement it and the behaviour of the VM.
+The tools below check that the implementation follows the semantics.
+For each tool, this section gives what it verifies and what it assumes (what lies outside it).
+
+### 8.1 The fmspec Specification and Conformance
+
+`formal/fmspec/lexing.rb` writes Part 1 of the semantics in fmspec.
+
+- **Checking the specification** (`rake formal:fmspec`): for the 8 definitions in `formal/fmspec/definitions.rb` and every input of length 4 or less, it checks determinism, totality (tokens are at least one byte, in order of position, and do not overlap), that no token is named for a skip rule, that `default` stays at the bottom of the stack, and that an unclosed scan_until happens only at the end of the input. Each definition's examples are checked too.
+- **Conformance** (`rake formal:conformance`): each definition is written as a DSL definition and compiled, and the result of `stream` (the tokens, the modes left at the end, the unclosed scan_until) is compared with the specification over every reachable pair of state and input.
+- **Assumptions**: the definitions are small, over at most 5 kinds of byte, and inputs have length 4 or less. Patterns are trees of bytes, ranges, concatenation, alternation and repetition, written to the DSL as the matching Regexp or String, so the reading of regular expression syntax (section 6.3 of the semantics) is outside this check.
+- The CI job `fmspec` runs both, with fmspec at a pinned commit.
+
+### 8.2 TLA+ Models
+
+Each model in `formal/tla/` abstracts a part of the VM, and TLC checks every state up to small bounds.
+`formal/README.md` lists the models and their invariants.
+
+- **What is verified**: the bounds of the mode stack (`ModeStack`, `ModeEmit`), longest match and definition order (`LongestMatch`, `CommitBest`, `DfaRun`, `TrieRun`), non-overlapping token spans (`TokenSpans`), halting on zero progress (`Progress`), keyword table lookup (`KeywordLookup`), that the delimiter search equals `scan` of section 4.4 of the semantics (`ScanUntil`), jump table bounds (`SwitchByte`), and a lexer combining them (`EndToEnd`).
+- **Assumptions**: the models are abstractions that do not read the code; their correspondence with it is kept by hand (`formal/README.md`, 保守方針). The `EndToEnd` lexer has only rules that match at least one byte, and no scan_until or delimited. Splitting keywords by mode is done by the compiler, outside the models.
+- The CI job `formal` checks every model.
+
+### 8.3 Kani Proofs
+
+The `#[cfg(kani)]` harnesses in `crates/lexer_kit_core/` check functions of the real code on symbolic inputs (`cargo kani`).
+
+- **What is verified**: `scan_until` and `scan_until_escape` equal a reference (`scan_ref`, `scan` of section 4.4); properties of `SWITCH_BYTE`, `COMMIT_BEST`, `PUSH_MODE`, `POP_MODE`, `KEYWORD_LOOKUP` and `EMIT`; decoding split arguments; memory safety of `DfaTable::run` and `trie::run`.
+- **Assumptions**: input lengths and close/escape pairs are small and fixed per harness. CI does not run them.
+
+### 8.4 Outside Formal Verification
+
+The following are outside formal verification and are checked by RSpec and Rust unit tests.
+
+- Parsing regular expressions and building DFAs (`spec/dfa_spec.rb`, `spec/re2_compatibility_spec.rb`, `spec/property_based_spec.rb`).
+- Serializing and loading the program binary (`spec/serialization_spec.rb`, `spec/program_binary_limits_spec.rb`, unit tests in `format.rs`).
+- The Ruby layer and the native extension boundary (`spec/native_boundary_spec.rb` and others). The boundary rules no type can state are checked by `rake nupur:lint`, and undefined behaviour in the VM core by Miri (the CI job `miri`).
+
 ---
 
 ## Appendix A: Opcode Summary
@@ -1032,3 +1077,4 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | 1.4 | 2026-12 | Format version 4 (u32 constant lengths), the order of `modes` and `mode_names`, limits of split arguments |
 | 1.5 | 2026-12 | Runtime errors that stop the VM (Section 6.2), checks made when loading (Section 4.7); jump table offsets corrected to u24 |
 | 1.6 | 2026-12 | Format version 5: `SCAN_UNTIL_MATCH`, `SCAN_UNTIL_UNCLOSED`, keywords per mode; versions 3 and 4 are not read |
+| 1.7 | 2026-12 | The meaning of lexing moved to `semantics.ja.md`; what is verified (Section 8) |
