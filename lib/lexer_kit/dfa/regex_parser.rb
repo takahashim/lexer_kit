@@ -108,7 +108,11 @@ module LexerKit
         end
 
         # Ruby reads {} and {,} as literal text: refuse them rather than read them as a count.
-        error("{#{@source[(brace_pos + 1)...@pos]}} has no count at position #{brace_pos}") if min.nil? && max.nil?
+        if min.nil? && max.nil?
+          text = @source[brace_pos...@pos]
+          text += "}" if peek == "}"
+          error("#{text} has no count at position #{brace_pos}")
+        end
         expect("}")
         min ||= 0
         greedy = peek != "?"

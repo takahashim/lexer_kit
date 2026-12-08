@@ -90,6 +90,11 @@ RSpec.describe LexerKit do
       ["あい\n".encode("Shift_JIS"), "あい\n".b].each do |input|
         expect(diag.render(LexerKit::Core::Source.new(input), color: false).lines[1]).to eq(" 1 | あい\n")
       end
+      invalid = LexerKit::Core::Source.new("あい\xFF @@")
+      bad = LexerKit::Core::Diagnostic.new(level: :error, message: "bad", span: LexerKit::Core::Span.new(8, 2))
+      output = bad.render(invalid, color: false)
+      expect(output).to be_valid_encoding
+      expect(output.lines.last).to eq("   |     ^~")
       utf16 = LexerKit::Core::Source.new("ab".encode("UTF-16LE"))
       expect(diag.render(utf16, color: false)).to include(" 1 | ab")
     end

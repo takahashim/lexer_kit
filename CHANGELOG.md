@@ -15,7 +15,7 @@ The behavior follows the definition of the lexing semantics in `docs/semantics.j
 - `scan_until` no longer adds tokens and modes of its own to `token_names` and `mode_names`.
 - `Builder#keywords` (a Hash of every keyword to its name) is removed, since keywords now belong to modes. Read `builder.mode_defs[mode].keywords`, an Array of `Builder::KeywordDef` with `name` and `value`.
 - The text of a token from `tokenize` is a String in the encoding of the input, as `stream` gives it. It was BINARY before. A token that starts or ends inside a character gives a String that is not `valid_encoding?`. `Core::Source#text` and `#line_slice` also give the input's encoding, and a diagnostic places its caret by characters.
-- `compile` and `CompiledProgram.from_binary` return a frozen program, already loaded into the native extension. One program may be used from several threads at once. Before, the program was loaded on its first use, and two threads using it first at the same time both loaded it.
+- `compile` and `CompiledProgram.from_binary` return a frozen program, already loaded into the native extension. One program may be used from several threads at once. Before, the returned program was not frozen, so its native program could be reloaded while another thread was lexing with it.
 - The program binary is format version 5, with two new instructions, `SCAN_UNTIL_MATCH` and `SCAN_UNTIL_UNCLOSED`. Binaries of versions 3 and 4 (lexer_kit 0.7 and earlier) are no longer read: a version 4 program would run with the old meaning of `scan_until` and keywords. Compile the definition again. lexer_kit 0.7 and earlier cannot load version 5 binaries.
 
 ### Added

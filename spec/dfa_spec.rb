@@ -76,8 +76,9 @@ RSpec.describe LexerKit::DFA do
     end
 
     it "refuses a count quantifier with no count, which Ruby reads as literal text" do
-      %w[a{} a{,}].each do |pattern|
-        expect { LexerKit::DFA::RegexParser.new(pattern).parse }.to raise_error(LexerKit::ParseError, /has no count/)
+      { "a{}" => "{}", "a{,}" => "{,}", "a{x}" => "{", "a{" => "{" }.each do |pattern, quoted|
+        expect { LexerKit::DFA::RegexParser.new(pattern).parse }
+          .to raise_error(LexerKit::ParseError, /\A#{Regexp.escape(quoted)} has no count/)
       end
       expect(LexerKit::DFA::RegexParser.new("a{,2}").parse).to have_attributes(min: 0, max: 2)
     end

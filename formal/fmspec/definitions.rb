@@ -328,7 +328,14 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
 
         mode[:rules].each { |rule| @numbers[rule] = @numbers.size }
       end
-      @keyword = -1
+      # keyword は、Flattener の kws と同じくモードの番号の順に番号を付ける。DSL では内側のモードを
+      # delimited のブロックに書くので、書く順序がモードの番号の順と違うことがある。
+      @keyword_numbers = {}
+      @modes.each_with_index do |mode, m|
+        next if mode[:delim]
+
+        mode[:keywords].each_index { |k| @keyword_numbers[[m, k]] = @keyword_numbers.size }
+      end
     end
 
     def run
@@ -348,7 +355,7 @@ module LexingDefinitions # rubocop:disable Metrics/ModuleLength -- 定義の表�
         "delimited :D#{index}, #{args(options)} do\n#{body(mode[:inner])}\nend"
       else
         lines = mode[:rules].map { |rule| rule_line(RULE.merge(rule), @numbers.fetch(rule)) }
-        lines += mode[:keywords].map { |w| "keyword :K#{@keyword += 1}, #{w.inspect}" }
+        lines += mode[:keywords].each_with_index.map { |w, k| "keyword :K#{@keyword_numbers.fetch([index, k])}, #{w.inspect}" }
         lines.join("\n")
       end
     end
