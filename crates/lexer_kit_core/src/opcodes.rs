@@ -1186,3 +1186,59 @@ mod kani_proofs {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{scan_config, scan_until_end};
+
+    #[test]
+    fn scan_until_token_runs_through_the_close() {
+        assert_eq!(
+            scan_until_end(b"/* a */x", b"/*", b"*/", b""),
+            Some((7, true))
+        );
+        assert_eq!(scan_until_end(b"\"\"", b"\"", b"\"", b""), Some((2, true)));
+        assert_eq!(scan_until_end(b"x/* a */", b"/*", b"*/", b""), None);
+    }
+
+    #[test]
+    fn scan_until_token_without_its_close_runs_to_the_end() {
+        assert_eq!(scan_until_end(b"/* a", b"/*", b"*/", b""), Some((4, false)));
+        assert_eq!(scan_until_end(b"/*", b"/*", b"*/", b""), Some((2, false)));
+    }
+
+    #[test]
+    fn scan_until_skips_escapes() {
+        // An escape that ends with the close
+        assert_eq!(
+            scan_until_end(b"\"a\\\"b\" c", b"\"", b"\"", b"\\\""),
+            Some((6, true))
+        );
+        assert_eq!(
+            scan_until_end(b"\"\\\"", b"\"", b"\"", b"\\\""),
+            Some((3, false))
+        );
+        // An escape that starts with the close
+        assert_eq!(
+            scan_until_end(b"'it''s' a", b"'", b"'", b"''"),
+            Some((7, true))
+        );
+    }
+
+    #[test]
+    fn scan_config_reads_the_three_delimiters() {
+        let config = [&[0, 1, 0, 2, 0, 3][..], b"'", b"*/", b"\\*/"].concat();
+        assert_eq!(
+            scan_config(&config),
+            Some((&b"'"[..], &b"*/"[..], &b"\\*/"[..]))
+        );
+    }
+
+    #[test]
+    fn scan_config_rejects_bad_configs() {
+        assert_eq!(scan_config(&[0, 1, 0, 1]), None);
+        assert_eq!(scan_config(&[0, 0, 0, 1, 0, 0, b'x']), None);
+        assert_eq!(scan_config(&[0, 1, 0, 0, 0, 0, b'x']), None);
+        assert_eq!(scan_config(&[0, 1, 0, 1, 0, 0, b'x']), None);
+    }
+}
