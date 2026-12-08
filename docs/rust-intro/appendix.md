@@ -580,7 +580,7 @@ fn call_dangerous() {
 RustはC ABI互換のライブラリ (`cdylib`) を生成できるため、他の言語からRustのコードを呼び出すための強力なツールとなります。
 Rubyとの連携では、RubyのC APIを写した低レベルなバインディングの `rb-sys` の上に、安全なAPIを提供する層を重ねて使うのが一般的です。
 その層としてよく使われるのは `magnus` クレートです。
-LexerKitは、Makiriというプロジェクトから `vendor/nupur` に写した **Nupur** を使っています。
+LexerKitは、`vendor/nupur` に写した **Nupur** を使っています。
 
 ### `rb-sys`: 低レベルなC APIバインディング
 

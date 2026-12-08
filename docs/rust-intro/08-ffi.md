@@ -71,7 +71,7 @@ CRubyには **GVL**（Global VM Lock）があり、Rubyのオブジェクトに�
 
 LexerKitの拡張ライブラリは、rb-sysを直接呼びません。
 **Nupur** という層を通してRubyとやりとりします。
-NupurはMakiriというプロジェクトのRubyバインディング層で、LexerKitはそのコピーを `vendor/nupur` に置いています。
+NupurはRubyバインディング層で、LexerKitはそのコピーを `vendor/nupur` に置いています。
 
 層の構成は次のとおりです。
 
@@ -101,7 +101,7 @@ Nupurは8.1節の約束の多くを、型で表しています。
 
 型で表せない約束もあります。
 たとえば、Rubyの値を `Vec` に入れないことや、GVLを手放した処理の中でRubyを呼ばないことです。
-これらはMakiriのlint（`nupur_lints`）で検査します。
+これらはNupurのlint（`nupur_lints`）で検査します。
 LexerKitでは `rake nupur:lint` で実行できます。
 
 詳しい説明は [vendor/nupur/README.ja.md](../../vendor/nupur/README.ja.md) にあります。

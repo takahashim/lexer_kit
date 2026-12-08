@@ -6,6 +6,7 @@ The behavior follows the definition of the lexing semantics in `docs/semantics.j
 
 ### Changed
 
+- The copy of Nupur is v0.20.0, taken from its own repository (https://github.com/takahashim/nupur) instead of Makiri.
 - A keyword belongs to the mode it is written in, and renames only tokens of that mode. A keyword written outside any `mode` belongs to `default`. Before, every keyword applied to the tokens of every mode, so the contents of a string mode could become a keyword.
 - `delimited` needs a block, which defines its inner mode `<name>_inner`. The blockless form and the `pop:` option are removed: write a `scan_until`, or push a mode of your own.
 - `compile` raises `LexerKit::BuildError` for more definitions: a keyword given twice in one mode, a keyword with the name of a token, an empty keyword, a keyword that no token of a Regexp pattern in its mode matches whole, a pattern that matches only the empty string or nothing, a token with both `push:` and `pop:`, a `mode` named as the inner mode of a `delimited`, two `delimited` of one name (even in different modes, which shared one inner mode before), tokens of one name with different `meta`, a Regexp whose encoding is not UTF-8, US-ASCII or BINARY, an empty `close:` or `delimiter:`, and an `escape:` that is not longer than its delimiter or neither starts nor ends with it.

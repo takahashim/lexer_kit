@@ -158,4 +158,4 @@ JSON benchmark (600KB input, project benchmark script):
 ## License
 
 MIT License.
-The native extension includes Nupur from [Makiri](https://github.com/takahashim/makiri) in `vendor/nupur`, under the Apache License 2.0 (`vendor/nupur/LICENSE`, `vendor/nupur/NOTICE`).
+The native extension includes [Nupur](https://github.com/takahashim/nupur) in `vendor/nupur`, under the Apache License 2.0 (`vendor/nupur/LICENSE`).

@@ -38,7 +38,7 @@
 | **Runner** | Ruby側でLexStreamをラップする高レベルAPI |
 | **RustHandle** | 本体（`IR::Serializer` のバイト列）からRust側で読み込んだCompiledProgramを包むRubyオブジェクト |
 | **TokenBuffer** | トークンを連続メモリに格納するバッファ（`lexer_kit_core`） |
-| **Nupur** | Ruby拡張のバインディング層。Makiriの一部を `vendor/nupur` に写して使う |
+| **Nupur** | Ruby拡張のバインディング層。`vendor/nupur` に写して使う |
 
 ---
 
@@ -1185,7 +1185,7 @@ let tokens = if input.len() < GVL_RELEASE_MIN_BYTES {
 
 - 短い入力は、コピーせずに `with_bytes` で読みます。GVL を手放して取り戻す費用が、字句解析の費用を上回るからです。
 - 長い入力をコピーするのは、GVL を解放している間に、ほかのスレッドが文字列を変更できるからです。文字列をロックする方法（`with_locked_bytes`）もありますが、呼び出し側の文字列への変更が `RuntimeError` になるので採っていません。
-- `with_bytes` と `without_gvl` に渡すクロージャは `Send` でなければなりません。Rubyの値も GVL のトークン（`&Ruby`）も `Send` ではないので、クロージャの中ではRubyのコードを実行できません。型で表せない残りの規則は、Makiri の `nupur_lints`（`rake nupur:lint`）が検査します。
+- `with_bytes` と `without_gvl` に渡すクロージャは `Send` でなければなりません。Rubyの値も GVL のトークン（`&Ruby`）も `Send` ではないので、クロージャの中ではRubyのコードを実行できません。型で表せない残りの規則は、Nupur の `nupur_lints`（`rake nupur:lint`）が検査します。
 
 ---
 

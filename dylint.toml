@@ -1,0 +1,5 @@
+# What nupur_lints is told about the extension (rake nupur:lint).
+[nupur_lints]
+extension = "lexer_kit_rust"
+# The VM core depends on no Ruby, and runs with the GVL released.
+ruby_free = ["lexer_kit_core"]

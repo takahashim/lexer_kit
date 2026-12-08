@@ -1,7 +1,7 @@
 //! LexerKit's Ruby native extension: runs compiled lexer programs on `lexer_kit_core`'s VM.
 //!
-//! Everything that touches Ruby goes through Nupur (vendor/nupur, a copy of Makiri's binding
-//! layer). Two kinds of objects are wrapped, and neither payload holds a Ruby value:
+//! Everything that touches Ruby goes through Nupur (vendor/nupur, a copy of the Ruby binding
+//! layer at https://github.com/takahashim/nupur). Two kinds of objects are wrapped, and neither payload holds a Ruby value:
 //!
 //! - `LexerKit::IR::RustHandle`: a program decoded from its binary (`IR::Serializer`). A
 //!   `CompiledProgram` keeps its handle in a hidden instance variable.
@@ -182,7 +182,15 @@ fn check(ruby: &Ruby) -> Result<(), Error> {
 
 /// The exception class `LexerKit::<name>`, which lib/lexer_kit/errors.rb defines.
 fn ruby_error(ruby: &Ruby, lexer_kit: RModule, name: &str) -> Result<ExceptionClass, Error> {
-    ExceptionClass::from_value(lexer_kit.const_get(ruby, name)?).ok_or_else(|| {
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            runs_callers_ruby,
+            reason = "at init, a constant lib/lexer_kit/errors.rb has already defined: no autoload runs"
+        )
+    )]
+    let class = lexer_kit.const_get(ruby, name)?;
+    ExceptionClass::from_value(class).ok_or_else(|| {
         Error::new(
             Builtin::TypeError,
             format_args!("LexerKit::{name} is not an exception class"),
@@ -202,13 +210,20 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     PROGRAM_CLASS.set(handle)?;
 
     // Included into CompiledProgram, defined in Ruby (lib/lexer_kit/ir) before the extension is loaded.
-    let program = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
-        .ok_or_else(|| {
-            Error::new(
-                Builtin::TypeError,
-                "LexerKit::IR::CompiledProgram is not a class",
-            )
-        })?;
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            runs_callers_ruby,
+            reason = "at init, a class lib/lexer_kit/ir has already defined: no autoload runs"
+        )
+    )]
+    let program = ir.const_get(ruby, "CompiledProgram")?;
+    let program = nupur::rb::RClass::from_value(program).ok_or_else(|| {
+        Error::new(
+            Builtin::TypeError,
+            "LexerKit::IR::CompiledProgram is not a class",
+        )
+    })?;
     let rust_native = ir.define_module("RustNative")?;
     rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
     rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;

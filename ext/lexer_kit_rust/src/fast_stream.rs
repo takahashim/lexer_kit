@@ -40,7 +40,7 @@ static STREAM_CLASS: RbConst<DataClass> = RbConst::new();
 pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<Value, Error> {
     // The buffer keeps positions as i32. Checked on the input, not only on the tokens: tokens
     // that all start before 2 GiB would let a longer input through (docs/semantics.ja.md 9).
-    if input.len() > i32::MAX as usize {
+    if i32::try_from(input.len()).is_err() {
         return Err(Error::new(
             &crate::VM_ERROR,
             "the input of a stream must be smaller than 2 GiB",

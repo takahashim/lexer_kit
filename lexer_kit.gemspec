@@ -11,7 +11,7 @@ Gem::Specification.new do |spec|
   spec.summary = "A high-performance lexer toolkit for Ruby"
   spec.description = "LexerKit is a high performance lexer toolkit for Ruby"
   spec.homepage = "https://github.com/takahashim/lexer_kit"
-  # vendor/nupur (a copy of Makiri's Nupur, built into the extension) is Apache-2.0
+  # vendor/nupur (a copy of Nupur, built into the extension) is Apache-2.0
   spec.licenses = ["MIT", "Apache-2.0"]
   spec.required_ruby_version = ">= 3.3.0"
 
