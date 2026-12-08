@@ -618,7 +618,7 @@ RSpec.describe LexerKit::DFA do
 
     it "still reads an escaped punctuation character or non-ASCII character as itself" do
       expect(lex(Regexp.new("\\.\\-\\["), ".-[")).to eq([[:T, ".-["]])
-      expect(lex(Regexp.new("\\あ"), "あ")).to eq([[:T, "あ".b]])
+      expect(lex(Regexp.new("\\あ"), "あ")).to eq([[:T, "あ"]])
     end
 
     it "reads an empty alternative and an empty group as the empty sequence" do

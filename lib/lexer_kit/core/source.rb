@@ -17,6 +17,13 @@ module LexerKit
         @line_starts = nil
       end
 
+      # The bytes [start, start + len) as a String in the input's encoding (docs/semantics.ja.md 7).
+      # A boundary inside a character gives a String whose encoding is not valid.
+      # @return [String]
+      def token_text(start, len)
+        @original_string.byteslice(start, len)
+      end
+
       # Length in bytes
       # @return [Integer]
       def length

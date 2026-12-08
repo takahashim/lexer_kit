@@ -29,8 +29,7 @@
 //! (jump targets, table ids); the VM checks those when it runs them.
 //!
 //! Only format version 4 is read. Version 3 wrote constant lengths as u16 and
-//! truncated longer constants; the Ruby side still reads version 3 artifacts
-//! and hands the extension a version 4 binary.
+//! truncated longer constants; neither side reads it.
 
 use std::fmt;
 

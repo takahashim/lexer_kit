@@ -176,7 +176,7 @@ module LexerKit
         raise LexerKit::CompileError, e.message
       end
       program.load_rust_native(binary) if LexerKit.native?
-      program
+      program.freeze
     end
 
     # Check for pattern conflicts

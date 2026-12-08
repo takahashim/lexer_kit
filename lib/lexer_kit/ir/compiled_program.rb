@@ -168,11 +168,10 @@ module LexerKit
       # @raise [TypeError] if input is not a String
       def tokenize(input, filename: nil)
         check_input!(input)
-        bytes = input.b
-        source = Core::Source.new(bytes, filename: filename)
+        source = Core::Source.new(input, filename: filename)
 
         # Straight from the flat Array: a yield per token would cost as much as making the Token.
-        flat = native_tokens(bytes)
+        flat = native_tokens(source.bytes)
         tokens = []
         i = 0
         n = flat.size
@@ -196,7 +195,7 @@ module LexerKit
       def load_native!
         return self unless LexerKit.native?
 
-        load_rust_native(to_binary)
+        ensure_rust_native!
         self
       end
 
@@ -206,11 +205,11 @@ module LexerKit
         Serializer.to_binary(self)
       end
 
-      # Decode from binary. The program is ready to lex, so it may be frozen.
+      # Decode from binary. The program is loaded into the native extension and frozen.
       # @param bytes [String]
       # @return [CompiledProgram]
       def self.from_binary(bytes)
-        Serializer.from_binary(bytes).load_native!
+        Serializer.from_binary(bytes).load_native!.freeze
       end
 
       # Loads the native program first: a frozen program cannot store it later.

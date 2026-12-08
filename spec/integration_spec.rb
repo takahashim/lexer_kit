@@ -246,4 +246,21 @@ RSpec.describe "Integration Tests" do
       expect(tokens.map(&:first)).to eq([:LBRACE, :NAME, :RBRACE])
     end
   end
+
+  # docs/semantics.ja.md 7
+  describe "the text of a token" do
+    let(:program) { LexerKit.build { token :BYTE, /./ }.compile }
+
+    it "is in the encoding of the input, from tokenize and from a stream" do
+      input = "\u3042".encode("Shift_JIS")
+      texts = program.tokenize(input).map(&:text)
+      expect(texts.map(&:encoding).uniq).to eq([Encoding::Shift_JIS])
+      expect(texts.join).to eq(input)
+      expect(program.stream(input).text.encoding).to eq(Encoding::Shift_JIS)
+    end
+
+    it "is not a valid String when the token ends inside a character" do
+      expect(program.tokenize("\u3042").first.text).not_to be_valid_encoding
+    end
+  end
 end

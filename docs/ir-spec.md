@@ -472,6 +472,7 @@ ConstantPool Binary Format:
 
 Format version 3 wrote `len` as u16.
 A constant longer than 65,535 bytes (such as the trie of many literals) kept only the low 16 bits of its length and was corrupted when read back.
+Version 3 is no longer read.
 
 ---
 
@@ -821,8 +822,7 @@ instructions:
 A binary whose two lists disagree is rejected by both the Ruby `IR::Serializer` and the Rust `decode_program`.
 
 Only format version 4 is written.
-The Ruby reader reads versions 3 and 4 (version 3 has u16 constant lengths).
-The Rust `decode_program` reads version 4 only; the native extension receives the version 4 binary that Ruby re-encodes.
+Both the Ruby reader and the Rust `decode_program` read version 4 only.
 A value that does not fit its field raises `ArgumentError` when encoding.
 
 ### 7.2 LKB1 Binary Container Format
@@ -836,7 +836,7 @@ header_version      u16  (current: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgram format version, current: 4; 3 and 4 are read)
+format_version      u16  (CompiledProgram format version, current: 4; only 4 is read)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -1012,7 +1012,7 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 |-------|-------------------|
 | Mode stack depth | 64 |
 | Token name and mode name length | 65535 bytes |
-| Constant string length | 4294967295 bytes (65535 bytes in format version 3) |
+| Constant string length | 4294967295 bytes |
 | DFA states | 65535 |
 | Instructions | 16777215 (24-bit); jump targets in the lower 14 bits limit it to about 16,000 in practice (Section 3.1.1) |
 | Tokens besides keywords | 1016 (Section 3.1.1) |

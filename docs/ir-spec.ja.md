@@ -483,6 +483,7 @@ ConstantPool バイナリフォーマット:
 
 フォーマットバージョン3では `len` が u16 でした。
 65,535バイトを超える定数（多数のリテラルから作るTrieなど）は、長さの下位16ビットだけが書かれ、読み戻すと壊れていました。
+フォーマットバージョン3は、もう読み込みません。
 
 ---
 
@@ -848,7 +849,7 @@ header_version      u16  (現在: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgramの形式, 現在: 4。読み込みは3と4)
+format_version      u16  (CompiledProgramの形式, 現在: 4。読み込みも4だけ)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -1016,7 +1017,7 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 |------|--------|
 | モードスタック深度 | 64 |
 | トークン名長、モード名長 | 65535バイト |
-| 定数文字列長 | 4294967295バイト（フォーマットバージョン3では65535バイト） |
+| 定数文字列長 | 4294967295バイト |
 | DFA状態数 | 65535 |
 | 命令数 | 16777215 (24ビット)。ただしジャンプ先が下位14ビットに入る命令があるため、実際には約16,000命令（3.1.1節） |
 | keyword を除くトークン数 | 1016（3.1.1節） |

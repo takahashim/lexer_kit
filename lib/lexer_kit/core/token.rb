@@ -31,7 +31,7 @@ module LexerKit
       # Get the token text
       # @return [String]
       def text
-        @source.bytes.byteslice(@start, @len)
+        @source.token_text(@start, @len)
       end
 
       # Get the line number (1-based, lazily computed)

@@ -11,9 +11,8 @@ module LexerKit
       # v3: added token_meta
       # v4: constant lengths are u32 (v3 wrote u16 and truncated longer constants)
       FORMAT_VERSION = 4
-      # Versions decode reads. Version 3 is read so that artifacts made by lexer_kit 0.6
-      # and earlier keep working; encode writes FORMAT_VERSION only.
-      READABLE_FORMAT_VERSIONS = [3, 4].freeze
+      # Versions decode reads. Version 3 (lexer_kit 0.6 and earlier) is no longer read.
+      READABLE_FORMAT_VERSIONS = [FORMAT_VERSION].freeze
 
       # Encode a CompiledProgram to binary format.
       # @param program [CompiledProgram]
@@ -134,7 +133,7 @@ module LexerKit
         # Constant pool
         pool_len = read_uint32
         pool_bytes = read_bytes(pool_len)
-        constant_pool, consumed = ConstantPool.from_binary(pool_bytes, format_version: format_version)
+        constant_pool, consumed = ConstantPool.from_binary(pool_bytes)
         raise ArgumentError, "trailing bytes after the constant pool" unless consumed == pool_bytes.bytesize
 
         # DFA tables

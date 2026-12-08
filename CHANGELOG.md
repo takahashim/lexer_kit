@@ -13,6 +13,9 @@ The behavior follows the definition of the lexing semantics in `docs/semantics.j
 - A `scan_until` token runs from its open delimiter through its close, both included, and is given even when the contents are empty. It competes with the other tokens by the length of the whole token, so `/* a */` is a comment even beside a token of `/[*\/]+/`. Before, the token was only the contents, none was given for empty contents, and the open delimiter alone competed with the other tokens.
 - `scan_until` no longer adds tokens and modes of its own to `token_names` and `mode_names`.
 - The program binary has two new instructions, `SCAN_UNTIL_MATCH` and `SCAN_UNTIL_UNCLOSED`.
+- The text of a token from `tokenize` is a String in the encoding of the input, as `stream` gives it. It was BINARY before. A token that starts or ends inside a character gives a String that is not `valid_encoding?`.
+- `compile` and `CompiledProgram.from_binary` return a frozen program, already loaded into the native extension. One program may be used from several threads at once. Before, the program was loaded on its first use, and two threads using it first at the same time both loaded it.
+- Program binaries of format version 3 (lexer_kit 0.6 and earlier) are no longer read. Compile the definition again to get a version 4 binary.
 
 ### Added
 
