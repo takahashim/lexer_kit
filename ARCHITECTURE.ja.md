@@ -62,7 +62,7 @@ line/columnは派生情報とする。
 ## Ruby拡張との境界
 
 VMはRubyに依存しないcrate `crates/lexer_kit_core` にある。
-Ruby拡張 `ext/lexer_kit_rust` はNupur（Makiriのバインディング層を `vendor/nupur` にコピーしたもの）で書かれ、`lexer_kit_core` を呼ぶ。
+Ruby拡張 `ext/lexer_kit_rust` はNupur（Rubyのバインディング層を `vendor/nupur` にコピーしたもの）で書かれ、`lexer_kit_core` を呼ぶ。
 
 ### 入口
 

@@ -3,15 +3,15 @@
 module LexerKit
   module IR
     # KeywordTable maps keyword strings to token IDs.
-    # Used for efficient O(1) keyword lookup after identifier match.
+    # Used for keyword lookup after identifier match.
     #
-    # Keywords must be UTF-8 encoded strings. This is consistent with
-    # LexerKit's token specification which requires UTF-8 encoding.
+    # Keywords are compared as bytes and may be Strings in any encoding. A keyword
+    # that is not valid UTF-8 is decoded from the binary as BINARY.
     class KeywordTable
       attr_reader :base_token_id, :keywords
 
       # @param base_token_id [Integer] identifier token ID (used when not a keyword)
-      # @param keywords [Hash{String => Integer}] UTF-8 keyword string → token ID
+      # @param keywords [Hash{String => Integer}] keyword string → token ID
       def initialize(base_token_id:, keywords:)
         validate_base_token_id(base_token_id)
         validate_keywords(keywords)
@@ -95,6 +95,7 @@ module LexerKit
           raise LexerKit::InvalidBinaryError, "Unexpected end of data while reading keyword" if pos + key_len + 2 > bytes.bytesize
 
           key = bytes.byteslice(pos, key_len).force_encoding(Encoding::UTF_8)
+          key.force_encoding(Encoding::BINARY) unless key.valid_encoding?
           pos += key_len
 
           token_id = bytes.byteslice(pos, 2)&.unpack1("S>")
@@ -136,17 +137,10 @@ module LexerKit
           raise ArgumentError, "keyword must be a String, got: #{keyword.inspect}"
         end
 
-        if keyword.empty?
-          raise ArgumentError, "keyword must not be empty"
-        end
+        # A keyword is compared as bytes (docs/semantics.ja.md 4.3), so any encoding will do.
+        return unless keyword.empty?
 
-        unless keyword.encoding == Encoding::UTF_8 || keyword.encoding == Encoding::US_ASCII
-          raise ArgumentError, "keyword must be UTF-8 encoded, got: #{keyword.encoding}"
-        end
-
-        return if keyword.valid_encoding?
-
-        raise ArgumentError, "keyword contains invalid UTF-8 byte sequence"
+        raise ArgumentError, "keyword must not be empty"
       end
 
       def validate_token_id(token_id)

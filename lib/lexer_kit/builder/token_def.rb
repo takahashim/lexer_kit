@@ -2,9 +2,12 @@
 
 module LexerKit
   class Builder
+    # A keyword of a mode: the string value (bytes) names a match of the mode's Regexp tokens.
+    KeywordDef = Data.define(:name, :value, :location)
+
     # TokenDef represents a token definition from the DSL.
     class TokenDef
-      attr_reader :name, :pattern, :skip, :push, :pop, :location, :meta, :delimited, :delimiter, :escape
+      attr_reader :name, :pattern, :skip, :push, :pop, :location, :meta, :delimited, :delimiter, :escape, :scan_open
       attr_accessor :inner_mode, :token_id
 
       def initialize(
@@ -17,6 +20,7 @@ module LexerKit
         delimiter: nil,
         escape: nil,
         meta: nil,
+        scan_open: nil,
         location: nil
       )
         @name = name
@@ -28,6 +32,7 @@ module LexerKit
         @delimiter = delimiter
         @escape = escape
         @meta = meta
+        @scan_open = scan_open # the open delimiter of a scan_until; its close is the delimiter
         @inner_mode = nil
         @token_id = nil
         @location = location
@@ -41,6 +46,11 @@ module LexerKit
       # Check if pattern is a regex
       def regex?
         @pattern.is_a?(Regexp) || @pattern.is_a?(LexerKit::RegexAstProvider)
+      end
+
+      # Check if this is a scan_until token, from its open delimiter through its close
+      def scan?
+        !@scan_open.nil?
       end
 
       # Check if this is a delimited token (like TEXT in templates)

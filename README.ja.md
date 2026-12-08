@@ -158,4 +158,4 @@ JSONベンチマーク（600KB入力、同梱ベンチマークスクリプト�
 ## ライセンス
 
 MIT License。
-拡張には、[Makiri](https://github.com/takahashim/makiri) の Nupur を `vendor/nupur` に写して組み込んでいます。Nupur のライセンスは Apache License 2.0 です（`vendor/nupur/LICENSE`、`vendor/nupur/NOTICE`）。
+拡張には、[Nupur](https://github.com/takahashim/nupur) を `vendor/nupur` に写して組み込んでいます。Nupur のライセンスは Apache License 2.0 です（`vendor/nupur/LICENSE`）。

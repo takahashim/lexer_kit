@@ -27,6 +27,21 @@ module LexerKit
     def len      = @stream.len
     def input    = @stream.input
 
+    # The modes still open at the end of the input: the names of the mode stack, current mode
+    # last, without the default mode at its bottom (docs/semantics.ja.md 5). Empty if every mode
+    # pushed was popped.
+    # @return [Array<Symbol>]
+    def end_modes
+      @stream.end_mode_ids.map { |id| @program.mode_names.fetch(id) }
+    end
+
+    # The name of the scan_until whose close the input ended before, or nil.
+    # @return [Symbol, nil]
+    def unclosed
+      id = @stream.unclosed_token_id
+      id && @program.token_name(id)
+    end
+
     # Advance to next token, returns self for chaining
     def advance
       @stream.advance

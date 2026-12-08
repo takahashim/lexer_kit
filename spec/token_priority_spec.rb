@@ -91,4 +91,21 @@ RSpec.describe "Token priority" do
       expect(tokens.first.text).to eq("!!")
     end
   end
+
+  # docs/semantics.ja.md 4.1: a match of length 0 is no match.
+  describe "a pattern that can match the empty string" do
+    it "gives INVALID where it matches only the empty string" do
+      program = LexerKit.build { token :A, /a*(bc)?/ }.compile
+      expect(program.tokenize("bd").map { |t| [t.name, t.start, t.len] }).to eq([[:INVALID, 0, 1], [:INVALID, 1, 1]])
+      expect(program.tokenize("abc").map(&:name)).to eq([:A])
+    end
+
+    it "loses to a longer match of another token" do
+      program = LexerKit.build do
+        token :A, /a*(bc)?/
+        token :B, "b"
+      end.compile
+      expect(program.tokenize("bd").map(&:name)).to eq(%i[B INVALID])
+    end
+  end
 end

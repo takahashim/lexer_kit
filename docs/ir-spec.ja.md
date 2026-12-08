@@ -13,6 +13,7 @@ Version: 1.0
 5. [バイナリフォーマット](#5-バイナリフォーマット)
 6. [実行モデル](#6-実行モデル)
 7. [シリアライズフォーマット](#7-シリアライズフォーマット)
+8. [検証している範囲](#8-検証している範囲)
 
 ---
 
@@ -25,6 +26,10 @@ IRの設計目標は以下のとおりです。
 - ゼロアロケーション: トークンは `(token_id, start, length)` のタプルで返却
 - 決定的実行: DFAベースのマッチングでバックトラックなし
 - 移植性: バイナリフォーマットは任意の互換ランタイムでロード可能
+
+字句解析の意味（どの入力からどのトークンの列が出るか）は、[字句解析の意味](semantics.ja.md)が定める。
+この文書は、その意味を実現するプログラムの形と VM の動作を定める。
+2つが食い違うときは、[字句解析の意味](semantics.ja.md)が正しいものとする。
 
 ### 1.1 設計原則
 
@@ -93,7 +98,7 @@ CompiledProgramは以下の図のように構成されています。
 一部の命令は24ビット引数を2つの符号なしフィールドに分割します。
 
 - 10+14分割: 上位10ビット（0-1023）、下位14ビット（0-16383）。
-  使用命令: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`.
+  使用命令: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`, `SCAN_UNTIL_UNCLOSED`.
 - 8+8分割: 上位8ビット（min byte）、下位8ビット（max byte）。
   使用命令: `MATCH_RANGE`（`arg = (min << 8) | max`）。
 
@@ -102,7 +107,8 @@ CompiledProgramは以下の図のように構成されています。
 
 | 欄 | 上限 | 定義への影響 |
 |----|------|-------------|
-| `EMIT_AND_JUMP` のトークンID（上位10ビット） | 1023 | ユーザーのトークンIDは8から定義順に付くので、keyword を除くトークンは1016個まで |
+| `EMIT_AND_JUMP`、`SCAN_UNTIL_UNCLOSED` のトークンID（上位10ビット） | 1023 | ユーザーのトークンIDは8から定義順に付くので、keyword を除くトークンは1016個まで |
+| `SCAN_UNTIL_UNCLOSED` の定数ID（下位14ビット） | 16383 | scan_until の設定は、先頭から16,384個の定数に収まらなければならない |
 | `DFA_RUN_IF_MATCH` のDFAテーブルID（上位10ビット） | 1023 | 異なる正規表現は1024個まで |
 | `MATCH_LITERAL_OR_JUMP`、`LITERAL_TRIE_COMMIT` の定数ID（上位10ビット） | 1023 | 定数は1024個まで |
 | `SET_MATCH` の定義順（上位10ビット） | 1023 | 1つのモードのトークンは1024個まで |
@@ -130,6 +136,8 @@ CompiledProgramは以下の図のように構成されています。
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | エスケープを考慮してデリミタまでスキャン |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | 範囲内の1バイトをマッチ |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | 失敗時ジャンプ先埋め込み型リテラルマッチ |
+| `SCAN_UNTIL_MATCH` | `0x17` | config_id | scan_until の候補。開き区切りから、閉じ区切りの後か EOF まで |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | (token_id << 14) \| config_id | 選んだ scan_until が閉じていなければ記録する |
 
 `SCAN_UNTIL`: デリミタ文字列（定数プールから取得）が見つかるまで入力をスキャン。デリミタ直前まで位置を進める。デリミタが見つからない場合はEOFまで進む。
 
@@ -140,6 +148,16 @@ CompiledProgramは以下の図のように構成されています。
 `MATCH_RANGE`: 指定範囲内の1バイトをマッチ。結果に応じて`failed`と`last_match_len`を設定。`arg = (min_byte << 8) | max_byte`。任意のバイトをマッチする場合: `arg = 0x00FF`。
 
 `MATCH_LITERAL_OR_JUMP`: 単一候補リテラル用の最適化命令。引数に定数ID（10bit、最大1024）と失敗時ジャンプ先（14bit、最大16384）をエンコード。成功時は位置を進めて次の命令へ、失敗時は`fail_target`へ直接ジャンプ。
+
+`SCAN_UNTIL_MATCH`: scan_until の規則を、`DFA_RUN` と同じく最長一致の候補にする。
+定数プールの設定は `[u16 open_len][u16 close_len][u16 escape_len][open][close][escape]` である。
+現在位置で開き区切りが一致すれば、その後から閉じ区切りを探し（`SCAN_UNTIL_ESCAPE` と同じエスケープの規則）、閉じ区切りの後まで、見つからなければ EOF まで位置を進め、`last_match_len` をその長さにする。
+開き区切りが一致しなければ `failed` を立て、`last_match_len` を0にする。
+続く `SET_MATCH` が候補として登録する。
+
+`SCAN_UNTIL_UNCLOSED`: scan_until の規則が選ばれた後に実行する。
+位置が EOF で、`mark` から始まるトークンの閉じ区切りが見つかっていなければ、token_id を閉じていない scan_until として記録する。
+記録は、字句解析の結果の一部として `stream` から読める。
 
 #### 制御フロー操作
 
@@ -364,7 +382,7 @@ CompiledProgram バイナリフォーマット:
 +----------------------------------------------+
 | マジック: "LKT1" (4バイト)                   |
 +----------------------------------------------+
-| フォーマットバージョン: u16 (現在: 4)        |
+| フォーマットバージョン: u16 (現在: 5)        |
 +----------------------------------------------+
 | ユーザーバージョン: u32                      |
 +----------------------------------------------+
@@ -471,6 +489,7 @@ ConstantPool バイナリフォーマット:
 
 フォーマットバージョン3では `len` が u16 でした。
 65,535バイトを超える定数（多数のリテラルから作るTrieなど）は、長さの下位16ビットだけが書かれ、読み戻すと壊れていました。
+フォーマットバージョン3は、もう読み込みません。
 
 ---
 
@@ -774,7 +793,7 @@ function execute(program, input):
 
 ```
 magic[4]            = "LKT1"
-format_version      u16  (現在: 4)
+format_version      u16  (現在: 5)
 user_version        u32
 
 token_names:
@@ -820,9 +839,10 @@ instructions:
 `PUSH_MODE` の引数はモードID（`mode_names` での位置）で、VM はモードの開始位置を `modes` での位置で引くからである。
 2つの並びが食い違う本体は、Ruby の `IR::Serializer` と Rust の `decode_program` のどちらでも読み込みの誤りになる。
 
-書き出すのはフォーマットバージョン4だけである。
-Ruby の読み込みはバージョン3と4を読む（バージョン3では定数プールの `len` が u16）。
-Rust の `decode_program` はバージョン4だけを読み、ネイティブ拡張には Ruby が書き直したバージョン4の本体を渡す。
+書き出すのはフォーマットバージョン5だけである。
+Ruby の読み込みも Rust の `decode_program` も、バージョン5だけを読む。
+バージョン5で、`SCAN_UNTIL_MATCH` と `SCAN_UNTIL_UNCLOSED` を足し、scan_until と keyword のコンパイルの結果を変えた。
+バージョン4のプログラムは、読み込めても古い意味で動くので、読み込まない。
 各フィールドに収まらない値は、書き出しの時点で `ArgumentError` になる。
 
 ### 7.2 LKB1バイナリコンテナフォーマット
@@ -836,7 +856,7 @@ header_version      u16  (現在: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgramの形式, 現在: 4。読み込みは3と4)
+format_version      u16  (CompiledProgramの形式, 現在: 5。読み込みも5だけ)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -947,6 +967,46 @@ LexerKit.load_lexer(File.expand_path("lexers/json.lkb1", __dir__))
 LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 ```
 
+## 8. 検証している範囲
+
+字句解析の意味（どの入力からどのトークンの列が出るか）は、[字句解析の意味](semantics.ja.md)が定める。
+この文書は、その意味を実現するプログラムの形と VM の動作を定める。
+実装が意味の定義に従っていることは、次の道具で確かめる。
+道具ごとに、検証している性質と、前提（検証の外にあるもの）を書く。
+
+### 8.1 fmspec の仕様と照合
+
+`formal/fmspec/lexing.rb` は、意味の定義の第1部を fmspec で書いた仕様である。
+
+- **仕様の検査**（`rake formal:fmspec`）：`formal/fmspec/definitions.rb` の8つの定義について、長さ4以下のすべての入力で、決定性、全域性（トークンは1バイト以上で、位置の順に並び、重ならない）、skip の規則の名前のトークンを出さないこと、stack の底が `default` であること、閉じていない scan_until が入力の終わりでだけ起きることを検査する。定義ごとに書いた例とも照らす。
+- **実装との照合**（`rake formal:conformance`）：各定義から DSL の定義を作ってコンパイルし、`stream` の結果（トークンの列、終わりのモードの列、閉じていない scan_until）を仕様と比べる。仕様の到達可能な状態と入力の組を、すべて覆う。
+- **前提**：定義は5種類以下のバイトを使う小さなもので、入力は長さ4以下である。パターンは、バイト、範囲、連接、選択、繰り返しの木で書き、DSL には対応する Regexp か String として書き出す。そのため、正規表現の構文の解釈（意味の定義の6.3節）は、この照合の外にある。
+- CI の `fmspec` のジョブが、固定した fmspec のコミットで、どちらも実行する。
+
+### 8.2 TLA+ のモデル
+
+`formal/tla/` の各モデルは、VM の部品を写し、TLC で小さな上限のすべての状態を調べる。
+モデルと検証する不変条件の一覧は `formal/README.md` にある。
+
+- **検証している性質**：モードスタックの範囲（`ModeStack`、`ModeEmit`）、最長一致と定義順（`LongestMatch`、`CommitBest`、`DfaRun`、`TrieRun`）、トークンの範囲が重ならないこと（`TokenSpans`）、ゼロ進捗の停止（`Progress`）、キーワード表の解決（`KeywordLookup`）、区切りの探索が意味の定義の4.4節の scan と一致すること（`ScanUntil`）、ジャンプ表の範囲（`SwitchByte`）、それらを組み合わせた字句解析器（`EndToEnd`）。
+- **前提**：モデルは実装のコードを読まない抽象で、実装との対応は手で保つ（`formal/README.md` の「保守方針」）。`EndToEnd` の字句解析器は、どの規則も1バイト以上に一致し、scan_until と delimited を含まない。keyword をモードごとに分けるのはコンパイラで、モデルの外にある。
+- CI の `formal` のジョブが、すべてのモデルを検査する。
+
+### 8.3 Kani の証明
+
+`crates/lexer_kit_core/` の `#[cfg(kani)]` のハーネスは、実コードの関数を、記号的な入力の上で検査する（`cargo kani`）。
+
+- **検証している性質**：`scan_until` と `scan_until_escape` が参照（4.4節の scan を写した `scan_ref`）と一致すること、`SWITCH_BYTE`、`COMMIT_BEST`、`PUSH_MODE`、`POP_MODE`、`KEYWORD_LOOKUP`、`EMIT` の各命令の性質、分割引数の復号、`DfaTable::run` と `trie::run` のメモリ安全性。
+- **前提**：入力の長さと close、escape の組は、ハーネスごとに小さく固定している。CI では実行しない。
+
+### 8.4 検証の外にあるもの
+
+次のものは、形式的な検証の外にあり、RSpec と Rust の単体テストで確かめる。
+
+- 正規表現の構文解析と DFA の構築（`spec/dfa_spec.rb`、`spec/re2_compatibility_spec.rb`、`spec/property_based_spec.rb`）。
+- 本体のシリアライズと読み込み（`spec/serialization_spec.rb`、`spec/program_binary_limits_spec.rb`、`format.rs` の単体テスト）。
+- Ruby の層とネイティブ拡張の境界（`spec/native_boundary_spec.rb` など）。境界の規則のうち型で表せないものは `rake nupur:lint` が、VM の中核の未定義動作は Miri（CI の `miri` のジョブ）が検査する。
+
 ---
 
 ## 付録A: オペコード一覧
@@ -960,6 +1020,8 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 | `SCAN_UNTIL_ESCAPE` | `0x13` | リテラル | エスケープ付きデリミタをスキャン |
 | `MATCH_RANGE` | `0x14` | リテラル | バイト範囲をマッチ |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | リテラル | 失敗時ジャンプ先埋め込みリテラルマッチ |
+| `SCAN_UNTIL_MATCH` | `0x17` | リテラル | scan_until の候補 |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | リテラル | 閉じていない scan_until の記録 |
 | `LITERAL_TRIE_RUN` | `0x46` | トークン | リテラルTrieを実行 |
 | `SWITCH_BYTE` | `0x20` | 制御 | バイト値で分岐 |
 | `JUMP` | `0x21` | 制御 | 無条件ジャンプ |
@@ -1002,7 +1064,7 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 |------|--------|
 | モードスタック深度 | 64 |
 | トークン名長、モード名長 | 65535バイト |
-| 定数文字列長 | 4294967295バイト（フォーマットバージョン3では65535バイト） |
+| 定数文字列長 | 4294967295バイト |
 | DFA状態数 | 65535 |
 | 命令数 | 16777215 (24ビット)。ただしジャンプ先が下位14ビットに入る命令があるため、実際には約16,000命令（3.1.1節） |
 | keyword を除くトークン数 | 1016（3.1.1節） |
@@ -1019,3 +1081,5 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 | 1.3 | 2026-01 | トークンID予約（1.2節）とトークンフィルタリング仕様を追加 |
 | 1.4 | 2026-12 | フォーマットバージョン4（定数長を u32 に）、`modes` と `mode_names` の順序の条件、分割引数の上限を追加 |
 | 1.5 | 2026-12 | 実行時エラーによる停止（6.2節）、読み込み時の検査（4.7節）を追加。ジャンプテーブルの幅を u24 に訂正 |
+| 1.6 | 2026-12 | フォーマットバージョン5（`SCAN_UNTIL_MATCH`、`SCAN_UNTIL_UNCLOSED`、モードごとの keyword）。バージョン3と4は読み込まない |
+| 1.7 | 2026-12 | 字句解析の意味を `semantics.ja.md` に移し、検証している範囲（8節）を追加 |

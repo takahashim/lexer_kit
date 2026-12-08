@@ -60,17 +60,19 @@ module LexerKit
           gutter_width = line_num_str.length
 
           # Line number gutter
+          shown = printable(line_content)
           lines << if color
-                     " #{BLUE}#{line_num_str} |#{RESET} #{line_content}"
+                     " #{BLUE}#{line_num_str} |#{RESET} #{shown}"
                    else
-                     " #{line_num_str} | #{line_content}"
+                     " #{line_num_str} | #{shown}"
                    end
 
-          # Caret line
-          highlight_len = [@span.len, line_content.length - col + 1].min
-          highlight_len = 1 if highlight_len < 1
+          # Caret line. col is a byte column: count the characters before it and under the span,
+          # as the line is shown.
+          highlighted = line_content.byteslice(col - 1, [@span.len, line_content.bytesize - col + 1].min) || ""
+          highlight_len = [char_count(highlighted), 1].max
           carets = "^" + ("~" * (highlight_len - 1)) # rubocop:disable Style/StringConcatenation
-          padding = " " * (col - 1)
+          padding = " " * char_count(line_content.byteslice(0, col - 1) || "")
 
           lines << if color
                      " #{' ' * gutter_width} #{BLUE}|#{RESET} #{padding}#{LEVEL_COLORS[@level]}#{carets}#{RESET}"
@@ -97,6 +99,25 @@ module LexerKit
 
       def inspect
         "#<LexerKit::Core::Diagnostic #{@level} #{@span}: #{@message.inspect}>"
+      end
+
+      private
+
+      # The characters of text as it is shown: an invalid byte is one replacement character.
+      def char_count(text)
+        printable(text).length
+      end
+
+      # The line as valid UTF-8, so that it joins the UTF-8 header and notes. A line in another
+      # encoding (UTF-16, Shift_JIS, or BINARY such as a DSL file read with binread) beside a
+      # non-ASCII message would raise Encoding::CompatibilityError. Invalid bytes are replaced,
+      # also in a UTF-8 line, so that the result is a valid String and carets count what is shown.
+      def printable(line)
+        return line.scrub if line.encoding == Encoding::UTF_8
+        return line if line.ascii_only?
+        return line.dup.force_encoding(Encoding::UTF_8).scrub if line.encoding == Encoding::BINARY
+
+        line.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
       end
     end
   end

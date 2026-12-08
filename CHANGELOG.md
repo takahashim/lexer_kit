@@ -2,8 +2,31 @@
 
 ## Unreleased
 
+The behavior follows the definition of the lexing semantics in `docs/semantics.ja.md`. Several changes break definitions or results that worked before.
+
+### Changed
+
+- The copy of Nupur is v0.20.0, taken from its own repository (https://github.com/takahashim/nupur) instead of Makiri.
+- A keyword belongs to the mode it is written in, and renames only tokens of that mode. A keyword written outside any `mode` belongs to `default`. Before, every keyword applied to the tokens of every mode, so the contents of a string mode could become a keyword.
+- `delimited` needs a block, which defines its inner mode `<name>_inner`. The blockless form and the `pop:` option are removed: write a `scan_until`, or push a mode of your own.
+- `compile` raises `LexerKit::BuildError` for more definitions: a keyword given twice in one mode, a keyword with the name of a token, an empty keyword, a keyword that no token of a Regexp pattern in its mode matches whole, a pattern that matches only the empty string or nothing, a token with both `push:` and `pop:`, a `mode` named as the inner mode of a `delimited`, two `delimited` of one name (even in different modes, which shared one inner mode before), tokens of one name with different `meta`, a Regexp whose encoding is not UTF-8, US-ASCII or BINARY, an empty `close:` or `delimiter:`, and an `escape:` that is not longer than its delimiter or neither starts nor ends with it.
+- A keyword is compared as bytes, and may be a String in any encoding.
+- A regex count quantifier with no count, `{}` or `{,}`, raises `LexerKit::ParseError`. Ruby reads these as literal text; `{,}` was read as `*` before.
+- A `scan_until` token runs from its open delimiter through its close, both included, and is given even when the contents are empty. It competes with the other tokens by the length of the whole token, so `/* a */` is a comment even beside a token of `/[*\/]+/`. Before, the token was only the contents, none was given for empty contents, and the open delimiter alone competed with the other tokens.
+- `scan_until` no longer adds tokens and modes of its own to `token_names` and `mode_names`.
+- `Builder#keywords` (a Hash of every keyword to its name) is removed, since keywords now belong to modes. Read `builder.mode_defs[mode].keywords`, an Array of `Builder::KeywordDef` with `name` and `value`.
+- The text of a token from `tokenize` is a String in the encoding of the input, as `stream` gives it. It was BINARY before. A token that starts or ends inside a character gives a String that is not `valid_encoding?`. `Core::Source#text` and `#line_slice` also give the input's encoding, and a diagnostic places its caret by characters.
+- `compile` and `CompiledProgram.from_binary` return a frozen program, already loaded into the native extension. One program may be used from several threads at once. Before, the returned program was not frozen, so its native program could be reloaded while another thread was lexing with it.
+- The program binary is format version 5, with two new instructions, `SCAN_UNTIL_MATCH` and `SCAN_UNTIL_UNCLOSED`. Binaries of versions 3 and 4 (lexer_kit 0.7 and earlier) are no longer read: a version 4 program would run with the old meaning of `scan_until` and keywords. Compile the definition again. lexer_kit 0.7 and earlier cannot load version 5 binaries.
+
+### Added
+
+- `stream` tells the state at the end of the input: `Runner#end_modes` gives the modes still pushed, and `Runner#unclosed` the name of the `scan_until` whose close the input ended before.
+- An input to `stream` of 2 GiB or more raises `LexerKit::VMError` instead of `RuntimeError`.
+
 ### Fixed
 
+- A pattern that can match the empty string, when it is the only token for the next byte, now matches nothing where it matches only the empty string, and the byte becomes `INVALID`. Before, lexing failed with `VMError` (no progress).
 - An empty alternative or an empty group in a regex matches the empty sequence, as in Ruby. `/(a|)b/` matched nothing at `b`, and `/()a/` matched nothing at all.
 - `tokenize` and `lowlevel_each` raise `TypeError` for an input that is not a String, as `stream` does and as documented. They raised `NoMethodError` before.
 

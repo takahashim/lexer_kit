@@ -11,6 +11,7 @@ This document provides a formal specification for the LexerKit Intermediate Repr
 5. [Binary Format](#5-binary-format)
 6. [Execution Model](#6-execution-model)
 7. [Serialization Format](#7-serialization-format)
+8. [What Is Verified](#8-what-is-verified)
 
 ---
 
@@ -21,6 +22,10 @@ LexerKit compiles lexer definitions into a bytecode-based IR that can be execute
 - Zero allocation: Tokens are returned as `(token_id, start, length)` tuples
 - Deterministic execution: DFA-based matching with no backtracking
 - Portability: Binary format can be loaded by any compatible runtime
+
+The meaning of lexing (which tokens an input gives) is defined in [the lexing semantics](semantics.ja.md).
+This document defines the form of the programs that implement it and the behaviour of the VM.
+Where the two disagree, the lexing semantics is right.
 
 ### 1.1 Design Principles
 
@@ -86,7 +91,7 @@ Each instruction is 4 bytes: 1 byte opcode + 3 bytes argument (big-endian, unsig
 Some opcodes split the 24-bit argument into two unsigned fields:
 
 - 10+14 split: upper 10 bits (0-1023), lower 14 bits (0-16383).
-  Used by: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`.
+  Used by: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`, `SCAN_UNTIL_UNCLOSED`.
 - 8+8 split: upper 8 bits (min byte), lower 8 bits (max byte).
   Used by: `MATCH_RANGE` (`arg = (min << 8) | max`).
 
@@ -95,7 +100,8 @@ The 10+14 fields put these limits on a lexer definition:
 
 | Field | Maximum | Effect on definitions |
 |-------|---------|-----------------------|
-| Token ID of `EMIT_AND_JUMP` (upper 10 bits) | 1023 | User token IDs start at 8 in definition order, so at most 1016 tokens besides keywords |
+| Token ID of `EMIT_AND_JUMP`, `SCAN_UNTIL_UNCLOSED` (upper 10 bits) | 1023 | User token IDs start at 8 in definition order, so at most 1016 tokens besides keywords |
+| Constant ID of `SCAN_UNTIL_UNCLOSED` (lower 14 bits) | 16383 | The config of a scan_until must be among the first 16,384 constants |
 | DFA table ID of `DFA_RUN_IF_MATCH` (upper 10 bits) | 1023 | At most 1024 distinct regular expressions |
 | Constant ID of `MATCH_LITERAL_OR_JUMP`, `LITERAL_TRIE_COMMIT` (upper 10 bits) | 1023 | At most 1024 constants |
 | Definition order of `SET_MATCH` (upper 10 bits) | 1023 | At most 1024 tokens in one mode |
@@ -123,6 +129,8 @@ The 10+14 fields put these limits on a lexer definition:
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | Scan until delimiter, skipping escape sequences |
 | `MATCH_RANGE` | `0x14` | (min << 8) \| max | Match single byte in range [min, max] |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
+| `SCAN_UNTIL_MATCH` | `0x17` | config_id | scan_until candidate, from the open through the close or EOF |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | (token_id << 14) \| config_id | Record the chosen scan_until if the input ended before its close |
 
 `SCAN_UNTIL`: Scans input until the delimiter string (from constant pool) is found. Advances position to just before the delimiter. If delimiter not found, advances to EOF.
 
@@ -133,6 +141,10 @@ The 10+14 fields put these limits on a lexer definition:
 `MATCH_RANGE`: Matches a single byte if it falls within the specified range. Sets `failed` and `last_match_len` accordingly. `arg = (min_byte << 8) | max_byte`. For matching any byte: `arg = 0x00FF`.
 
 `MATCH_LITERAL_OR_JUMP`: Optimized literal match for single-candidate tokens. The argument encodes the constant pool ID (10 bits, max 1024) and fail target offset (14 bits, max 16384). On success, advances position and moves to next instruction. On failure, jumps directly to `fail_target`.
+
+`SCAN_UNTIL_MATCH`: Makes a scan_until rule a longest-match candidate, as `DFA_RUN` does. The constant pool entry is `[u16 open_len][u16 close_len][u16 escape_len][open][close][escape]`. If the open delimiter matches at the current position, it searches for the close after it (with the escape rules of `SCAN_UNTIL_ESCAPE`) and advances past the close, or to EOF if there is none, setting `last_match_len` to the length. Otherwise it sets `failed` and `last_match_len` to 0. The following `SET_MATCH` registers the candidate.
+
+`SCAN_UNTIL_UNCLOSED`: Runs after a scan_until rule is chosen. If the position is at EOF and the token starting at `mark` found no close delimiter, it records the token_id as the unclosed scan_until, which `stream` reports with the end of lexing.
 
 #### Control Flow Operations
 
@@ -359,7 +371,7 @@ CompiledProgram Binary Format:
 +----------------------------------------------+
 | Magic: "LKT1" (4 bytes)                      |
 +----------------------------------------------+
-| Format Version: u16 (current: 4)             |
+| Format Version: u16 (current: 5)             |
 +----------------------------------------------+
 | User Version: u32                            |
 +----------------------------------------------+
@@ -466,6 +478,7 @@ ConstantPool Binary Format:
 
 Format version 3 wrote `len` as u16.
 A constant longer than 65,535 bytes (such as the trie of many literals) kept only the low 16 bits of its length and was corrupted when read back.
+Version 3 is no longer read.
 
 ---
 
@@ -768,7 +781,7 @@ All integers are big-endian. The compiled binary is laid out as:
 
 ```
 magic[4]            = "LKT1"
-format_version      u16  (current: 4)
+format_version      u16  (current: 5)
 user_version        u32
 
 token_names:
@@ -814,9 +827,9 @@ instructions:
 `PUSH_MODE` operands are mode IDs (positions in `mode_names`), and the VM finds a mode's start offset by its position in `modes`.
 A binary whose two lists disagree is rejected by both the Ruby `IR::Serializer` and the Rust `decode_program`.
 
-Only format version 4 is written.
-The Ruby reader reads versions 3 and 4 (version 3 has u16 constant lengths).
-The Rust `decode_program` reads version 4 only; the native extension receives the version 4 binary that Ruby re-encodes.
+Only format version 5 is written.
+Both the Ruby reader and the Rust `decode_program` read version 5 only.
+Version 5 added `SCAN_UNTIL_MATCH` and `SCAN_UNTIL_UNCLOSED` and changed what scan_until and keywords compile to; a version 4 program would load but run with the old meaning, so it is refused.
 A value that does not fit its field raises `ArgumentError` when encoding.
 
 ### 7.2 LKB1 Binary Container Format
@@ -830,7 +843,7 @@ header_version      u16  (current: 4)
 flags               u16
 header_len          u32
 payload_len         u32
-format_version      u16  (CompiledProgram format version, current: 4; 3 and 4 are read)
+format_version      u16  (CompiledProgram format version, current: 5; only 5 is read)
 reserved            u16  (0)
 sha256              bytes[32]  (payload hash)
 meta_tlv            [type: u16, len: u16, value: bytes] * n
@@ -949,6 +962,46 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkt1", __dir__))
 LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 ```
 
+## 8. What Is Verified
+
+The meaning of lexing (which tokens an input gives) is defined in [the lexing semantics](semantics.ja.md).
+This document defines the form of the programs that implement it and the behaviour of the VM.
+The tools below check that the implementation follows the semantics.
+For each tool, this section gives what it verifies and what it assumes (what lies outside it).
+
+### 8.1 The fmspec Specification and Conformance
+
+`formal/fmspec/lexing.rb` writes Part 1 of the semantics in fmspec.
+
+- **Checking the specification** (`rake formal:fmspec`): for the 8 definitions in `formal/fmspec/definitions.rb` and every input of length 4 or less, it checks determinism, totality (tokens are at least one byte, in order of position, and do not overlap), that no token is named for a skip rule, that `default` stays at the bottom of the stack, and that an unclosed scan_until happens only at the end of the input. Each definition's examples are checked too.
+- **Conformance** (`rake formal:conformance`): each definition is written as a DSL definition and compiled, and the result of `stream` (the tokens, the modes left at the end, the unclosed scan_until) is compared with the specification over every reachable pair of state and input.
+- **Assumptions**: the definitions are small, over at most 5 kinds of byte, and inputs have length 4 or less. Patterns are trees of bytes, ranges, concatenation, alternation and repetition, written to the DSL as the matching Regexp or String, so the reading of regular expression syntax (section 6.3 of the semantics) is outside this check.
+- The CI job `fmspec` runs both, with fmspec at a pinned commit.
+
+### 8.2 TLA+ Models
+
+Each model in `formal/tla/` abstracts a part of the VM, and TLC checks every state up to small bounds.
+`formal/README.md` lists the models and their invariants.
+
+- **What is verified**: the bounds of the mode stack (`ModeStack`, `ModeEmit`), longest match and definition order (`LongestMatch`, `CommitBest`, `DfaRun`, `TrieRun`), non-overlapping token spans (`TokenSpans`), halting on zero progress (`Progress`), keyword table lookup (`KeywordLookup`), that the delimiter search equals `scan` of section 4.4 of the semantics (`ScanUntil`), jump table bounds (`SwitchByte`), and a lexer combining them (`EndToEnd`).
+- **Assumptions**: the models are abstractions that do not read the code; their correspondence with it is kept by hand (`formal/README.md`, 保守方針). The `EndToEnd` lexer has only rules that match at least one byte, and no scan_until or delimited. Splitting keywords by mode is done by the compiler, outside the models.
+- The CI job `formal` checks every model.
+
+### 8.3 Kani Proofs
+
+The `#[cfg(kani)]` harnesses in `crates/lexer_kit_core/` check functions of the real code on symbolic inputs (`cargo kani`).
+
+- **What is verified**: `scan_until` and `scan_until_escape` equal a reference (`scan_ref`, `scan` of section 4.4); properties of `SWITCH_BYTE`, `COMMIT_BEST`, `PUSH_MODE`, `POP_MODE`, `KEYWORD_LOOKUP` and `EMIT`; decoding split arguments; memory safety of `DfaTable::run` and `trie::run`.
+- **Assumptions**: input lengths and close/escape pairs are small and fixed per harness. CI does not run them.
+
+### 8.4 Outside Formal Verification
+
+The following are outside formal verification and are checked by RSpec and Rust unit tests.
+
+- Parsing regular expressions and building DFAs (`spec/dfa_spec.rb`, `spec/re2_compatibility_spec.rb`, `spec/property_based_spec.rb`).
+- Serializing and loading the program binary (`spec/serialization_spec.rb`, `spec/program_binary_limits_spec.rb`, unit tests in `format.rs`).
+- The Ruby layer and the native extension boundary (`spec/native_boundary_spec.rb` and others). The boundary rules no type can state are checked by `rake nupur:lint`, and undefined behaviour in the VM core by Miri (the CI job `miri`).
+
 ---
 
 ## Appendix A: Opcode Summary
@@ -962,6 +1015,8 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | `SCAN_UNTIL_ESCAPE` | `0x13` | Literal | Scan until delimiter with escape |
 | `MATCH_RANGE` | `0x14` | Literal | Match byte range |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | Literal | Match literal with embedded fail target |
+| `SCAN_UNTIL_MATCH` | `0x17` | Literal | scan_until candidate |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | Literal | Record an unclosed scan_until |
 | `LITERAL_TRIE_RUN` | `0x46` | Token | Run literal trie |
 | `SWITCH_BYTE` | `0x20` | Control | Branch on byte value |
 | `JUMP` | `0x21` | Control | Unconditional jump |
@@ -1004,7 +1059,7 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 |-------|-------------------|
 | Mode stack depth | 64 |
 | Token name and mode name length | 65535 bytes |
-| Constant string length | 4294967295 bytes (65535 bytes in format version 3) |
+| Constant string length | 4294967295 bytes |
 | DFA states | 65535 |
 | Instructions | 16777215 (24-bit); jump targets in the lower 14 bits limit it to about 16,000 in practice (Section 3.1.1) |
 | Tokens besides keywords | 1016 (Section 3.1.1) |
@@ -1021,3 +1076,5 @@ LexerKit.load_lexer(File.expand_path("../../data/lexers/json.lkb1", __dir__))
 | 1.3 | 2026-01 | Added token ID reservation (Section 1.2) and token filtering specification |
 | 1.4 | 2026-12 | Format version 4 (u32 constant lengths), the order of `modes` and `mode_names`, limits of split arguments |
 | 1.5 | 2026-12 | Runtime errors that stop the VM (Section 6.2), checks made when loading (Section 4.7); jump table offsets corrected to u24 |
+| 1.6 | 2026-12 | Format version 5: `SCAN_UNTIL_MATCH`, `SCAN_UNTIL_UNCLOSED`, keywords per mode; versions 3 and 4 are not read |
+| 1.7 | 2026-12 | The meaning of lexing moved to `semantics.ja.md`; what is verified (Section 8) |

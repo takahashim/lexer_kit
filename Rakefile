@@ -23,6 +23,20 @@ task :formal do
   sh "./formal/tla/check.sh"
 end
 
+namespace :formal do
+  desc "Check the fmspec specification of the lexing semantics (needs FMSPEC_PATH, a checkout of fmspec)"
+  task :fmspec do
+    fmspec = ENV.fetch("FMSPEC_PATH") { abort "Set FMSPEC_PATH to a checkout of fmspec (with its extension compiled)." }
+    ruby "-I", File.join(fmspec, "lib"), "formal/fmspec/check.rb"
+  end
+
+  desc "Test the lexer against the fmspec specification of the lexing semantics (needs FMSPEC_PATH)"
+  task conformance: :compile do
+    fmspec = ENV.fetch("FMSPEC_PATH") { abort "Set FMSPEC_PATH to a checkout of fmspec (with its extension compiled)." }
+    ruby "-I", "lib", "-I", File.join(fmspec, "lib"), "formal/fmspec/conformance.rb"
+  end
+end
+
 task default: %i[compile spec]
 
 # rustfmt and clippy cover our own crates. The copy of Nupur (vendor/nupur) is never edited, so it is not linted here.

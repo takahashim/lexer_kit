@@ -66,13 +66,15 @@ RSpec.describe "Native extension boundary" do
       expect { program.lowlevel_each("ab") { raise IOError, "from the block" } }.to raise_error(IOError, "from the block")
     end
 
-    it "may lex again and reload the program inside the block" do
+    it "may lex again and reload a program inside the block" do
       inner = []
+      other = LexerKit::IR::Serializer.from_binary(program.to_binary) # not frozen, so it can be reloaded
       program.lowlevel_each("ab 12") do |_, start, _|
-        program.load_rust_native(program.to_binary)
+        other.load_rust_native(program.to_binary)
         program.lowlevel_each("cd") { |id, *| inner << [start, program.token_name(id)] }
+        other.lowlevel_each("cd") { |id, *| inner << [start, other.token_name(id)] }
       end
-      expect(inner).to eq([[0, :WORD], [3, :WORD]])
+      expect(inner).to eq([[0, :WORD], [0, :WORD], [3, :WORD], [3, :WORD]])
     end
 
     it "returns an Enumerator without a block" do
@@ -122,6 +124,18 @@ RSpec.describe "Native extension boundary" do
   end
 
   describe "the program handle" do
+    it "is loaded before compile and from_binary return the program frozen" do
+      expect(program).to be_frozen
+      expect(program.rust_native_loaded?).to be(true)
+      loaded = LexerKit::IR::CompiledProgram.from_binary(program.to_binary)
+      expect([loaded.frozen?, loaded.rust_native_loaded?]).to eq([true, true])
+    end
+
+    it "lexes from several threads at once" do
+      results = Array.new(8) { |i| Thread.new { program.tokenize("ab #{i}" * 100).size } }.map(&:value)
+      expect(results).to all(eq(200))
+    end
+
     it "is loaded on first use" do
       fresh = LexerKit::IR::Serializer.from_binary(program.to_binary)
       expect(fresh.rust_native_loaded?).to be(false)

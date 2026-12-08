@@ -142,8 +142,8 @@ def assign_token_ids
     token_def.token_id = id
   end
 
-  # キーワード
-  @builder.keywords.each_value do |name|
+  # キーワード（各モードの keyword）
+  @builder.mode_defs.each_value.flat_map(&:keywords).each do |keyword|
     # ...
   end
 end
@@ -427,13 +427,12 @@ define_keywords :if, :else, :while
 
 ### 生成されるバイトコード
 
-キーワードのどれかにマッチする正規表現トークンに、`KEYWORD_LOOKUP` を付けます。
+同じモードのキーワードのうち、文字列全体に一致するものがある正規表現トークンに、`KEYWORD_LOOKUP` を付けます。
+表には、そのトークンが文字列全体に一致するキーワードだけを入れます。
 
 ```ruby
-if should_attach_keywords?(token_def)
-  table_id = build_keyword_table(token_def)
-  emit(IR::Opcode::KEYWORD_LOOKUP, table_id)
-end
+keywords = keywords_of(token_def, mode_def)
+emit(IR::Opcode::KEYWORD_LOOKUP, build_keyword_table(token_def, keywords)) if keywords.any?
 ```
 
 ### KeywordTableの構造
@@ -469,12 +468,12 @@ EOFでは `HALT` します。
 
 ### delimited モード
 
-特定のデリミタまでの内容を1つのトークンとして扱います。
+特定のデリミタまでの内容を1つのトークンとして扱い、デリミタの後はブロックで定義した内側のモード（`名前_inner`）に入ります。
 delimitedトークンを置いたモードには、ほかのトークンを置けません。
 
 ```ruby
-mode :string do
-  delimited :STRING, delimiter: '"', pop: true
+delimited :TEXT, delimiter: "{{" do
+  token :CLOSE, "}}", pop: true
 end
 ```
 
@@ -485,9 +484,8 @@ SCAN_UNTIL delimiter          # escape: があれば SCAN_UNTIL_ESCAPE config
 EMIT token_id or EMIT_SKIP
 JUMP_IF_EOF eof_label
 MATCH_LITERAL delimiter
-PUSH_MODE inner + JUMP start  # ブロックで内側のモードを定義した場合
-  or POP_MODE                 # pop: true の場合
-  or JUMP start               # それ以外
+PUSH_MODE inner
+JUMP start
 eof_label:
 HALT
 ```

@@ -26,6 +26,20 @@ RSpec.describe LexerKit do
       expect(src.line_slice(3)).to eq("foo")
     end
 
+    it "gives line content and span text in the input's encoding, as Token#text" do
+      src = LexerKit::Core::Source.new("ab あい\ncd")
+      expect(src.line_slice(1)).to eq("ab あい")
+      expect(src.text(LexerKit::Core::Span.new(3, 3))).to eq("あ")
+      sjis = LexerKit::Core::Source.new("あ\nい".encode("Shift_JIS"))
+      expect(sjis.line_slice(2)).to eq("い".encode("Shift_JIS"))
+    end
+
+    it "places the caret of a diagnostic by characters" do
+      src = LexerKit::Core::Source.new("ab あい @@ cd")
+      token = LexerKit::Core::Token.new(id: 1, name: :INVALID, start: 10, len: 2, source: src)
+      expect(token.render_diagnostic("bad", color: false).lines.last).to eq("   |       ^~")
+    end
+
     it "does not freeze the caller's String" do
       input = +"a b"
       LexerKit::Core::Source.new(input)
@@ -68,6 +82,21 @@ RSpec.describe LexerKit do
       expect(output).to include("unexpected character")
       expect(output).to include("world")
       expect(output).to include("^~~")
+    end
+
+    it "shows a line in another encoding as UTF-8 beside a non-ASCII message" do
+      span = LexerKit::Core::Span.new(0, 2)
+      diag = LexerKit::Core::Diagnostic.new(level: :error, message: "不正", span: span)
+      ["あい\n".encode("Shift_JIS"), "あい\n".b].each do |input|
+        expect(diag.render(LexerKit::Core::Source.new(input), color: false).lines[1]).to eq(" 1 | あい\n")
+      end
+      invalid = LexerKit::Core::Source.new("あい\xFF @@")
+      bad = LexerKit::Core::Diagnostic.new(level: :error, message: "bad", span: LexerKit::Core::Span.new(8, 2))
+      output = bad.render(invalid, color: false)
+      expect(output).to be_valid_encoding
+      expect(output.lines.last).to eq("   |     ^~")
+      utf16 = LexerKit::Core::Source.new("ab".encode("UTF-16LE"))
+      expect(diag.render(utf16, color: false)).to include(" 1 | ab")
     end
   end
 

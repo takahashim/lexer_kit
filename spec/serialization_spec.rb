@@ -419,6 +419,7 @@ RSpec.describe "Serialization" do
         token :NUM, /[0-9]+/
         token :ARROW, "->"
         token :WS, /\s+/, skip: true
+        token :IDENT, /[a-z]+/
         keyword :IF, "if"
         token :OPEN, "(", push: :inner, meta: { kind: "paren" }
         mode :inner do

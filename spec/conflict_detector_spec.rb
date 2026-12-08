@@ -157,6 +157,15 @@ RSpec.describe LexerKit::Builder::ConflictDetector do
       expect { builder.check_conflicts }.not_to raise_error
     end
 
+    it "skips a scan_until token, which has no pattern" do
+      builder = LexerKit.build do
+        token :WORD, /[a-z]+/
+        token :SLASH, "/"
+        scan_until :COMMENT, open: "/*", close: "*/"
+      end
+      expect(builder.check_conflicts).to be_empty
+    end
+
     it "compares a literal with a utf8_range token as regexes" do
       builder = LexerKit.build do
         token :LP, "("

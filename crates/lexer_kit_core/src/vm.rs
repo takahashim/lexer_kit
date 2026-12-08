@@ -100,6 +100,22 @@ pub fn collect_tokens(
     prog: &CompiledProgram,
     bytes: &[u8],
 ) -> Result<Vec<(u16, usize, usize)>, &'static str> {
+    lex(prog, bytes).map(|lexed| lexed.tokens)
+}
+
+/// The result of lexing a whole input (docs/semantics.ja.md 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lexed {
+    /// (token ID, start, length) of each token
+    pub tokens: Vec<(u16, usize, usize)>,
+    /// The mode IDs of the mode stack at the end, without the default mode at the bottom
+    pub end_modes: Vec<u16>,
+    /// The token ID of the scan_until the input ended inside, if any
+    pub unclosed: Option<u16>,
+}
+
+/// Lex the whole input: the tokens, and the state at the end of the input.
+pub fn lex(prog: &CompiledProgram, bytes: &[u8]) -> Result<Lexed, &'static str> {
     let mut vm = VmState::new(prog, bytes);
     let mut tokens = Vec::new();
 
@@ -124,7 +140,11 @@ pub fn collect_tokens(
         }
     }
 
-    Ok(tokens)
+    Ok(Lexed {
+        tokens,
+        end_modes: vm.end_modes(),
+        unclosed: vm.unclosed,
+    })
 }
 
 /// Token iterator for streaming tokenization

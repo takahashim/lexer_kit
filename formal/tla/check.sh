@@ -25,7 +25,7 @@ fi
 specs=("$@")
 if [ ${#specs[@]} -eq 0 ]; then
   specs=(ModeStack LongestMatch TokenSpans Progress KeywordLookup ModeEmit \
-         DfaRun ScanUntil TrieRun ScanEscapeCase1 SwitchByte CommitBest EndToEnd)
+         DfaRun ScanUntil TrieRun SwitchByte CommitBest EndToEnd)
 fi
 
 cd "$DIR"

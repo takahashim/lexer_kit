@@ -1,7 +1,7 @@
 //! LexerKit's Ruby native extension: runs compiled lexer programs on `lexer_kit_core`'s VM.
 //!
-//! Everything that touches Ruby goes through Nupur (vendor/nupur, a copy of Makiri's binding
-//! layer). Two kinds of objects are wrapped, and neither payload holds a Ruby value:
+//! Everything that touches Ruby goes through Nupur (vendor/nupur, a copy of the Ruby binding
+//! layer at https://github.com/takahashim/nupur). Two kinds of objects are wrapped, and neither payload holds a Ruby value:
 //!
 //! - `LexerKit::IR::RustHandle`: a program decoded from its binary (`IR::Serializer`). A
 //!   `CompiledProgram` keeps its handle in a hidden instance variable.
@@ -42,7 +42,7 @@ static PROGRAM: TypedType<ProgramBox> = TypedType::base(c"LexerKit::IR::RustHand
 static PROGRAM_CLASS: RbConst<DataClass> = RbConst::new();
 
 /// `LexerKit::VMError`, defined in Ruby: the VM stopped on an error.
-static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
+pub(crate) static VM_ERROR: RbConst<ExceptionClass> = RbConst::new();
 /// `LexerKit::InvalidBinaryError`, defined in Ruby: the program binary did not decode.
 static INVALID_BINARY: RbConst<ExceptionClass> = RbConst::new();
 
@@ -74,20 +74,16 @@ fn program_handle(ruby: &Ruby, program: Value) -> Result<Typed<ProgramBox, 0>, E
 /// cost more than lexing it.
 const GVL_RELEASE_MIN_BYTES: usize = 64 * 1024;
 
-/// The tokens of `input` as (token ID, start, length).
-pub(crate) fn lex(
-    ruby: &Ruby,
-    prog: &CompiledProgram,
-    input: RString,
-) -> Result<Vec<(u16, usize, usize)>, Error> {
-    let tokens = if input.len() < GVL_RELEASE_MIN_BYTES {
-        input.with_bytes(|bytes| vm::collect_tokens(prog, bytes))
+/// The tokens of `input` as (token ID, start, length), and the state at its end.
+pub(crate) fn lex(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Result<vm::Lexed, Error> {
+    let lexed = if input.len() < GVL_RELEASE_MIN_BYTES {
+        input.with_bytes(|bytes| vm::lex(prog, bytes))
     } else {
         // A copy, not a loan: with the GVL released, another thread could change the String.
         let bytes = nupur::string::read_bytes(input)?;
-        nupur::gvl::without_gvl(ruby, move || vm::collect_tokens(prog, &bytes))?
+        nupur::gvl::without_gvl(ruby, move || vm::lex(prog, &bytes))?
     };
-    tokens.map_err(|e| Error::new(&VM_ERROR, e))
+    lexed.map_err(|e| Error::new(&VM_ERROR, e))
 }
 
 /// `CompiledProgram#load_rust_native(binary)`: decodes the program binary and keeps the result
@@ -122,7 +118,7 @@ const FLAT_CHUNK: usize = 3 * 64;
 fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Error> {
     let bytes = string_arg(bytes)?;
     let handle = program_handle(ruby, this)?;
-    let tokens = lex(ruby, &handle.data().prog, bytes)?;
+    let tokens = lex(ruby, &handle.data().prog, bytes)?.tokens;
 
     let flat = nupur::build::ary(ruby, tokens.len().saturating_mul(3))?;
     // On the stack, where the GC sees the values until they are in the Array.
@@ -150,7 +146,7 @@ fn lex_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<RArray, Err
 fn each_rust_native(ruby: &Ruby, this: Value, bytes: Value) -> Result<(), Error> {
     let bytes = string_arg(bytes)?;
     let handle = program_handle(ruby, this)?;
-    let tokens = lex(ruby, &handle.data().prog, bytes)?;
+    let tokens = lex(ruby, &handle.data().prog, bytes)?.tokens;
     drop(handle);
     for (token_id, start, length) in tokens {
         let vals = [
@@ -186,7 +182,15 @@ fn check(ruby: &Ruby) -> Result<(), Error> {
 
 /// The exception class `LexerKit::<name>`, which lib/lexer_kit/errors.rb defines.
 fn ruby_error(ruby: &Ruby, lexer_kit: RModule, name: &str) -> Result<ExceptionClass, Error> {
-    ExceptionClass::from_value(lexer_kit.const_get(ruby, name)?).ok_or_else(|| {
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            runs_callers_ruby,
+            reason = "at init, a constant lib/lexer_kit/errors.rb has already defined: no autoload runs"
+        )
+    )]
+    let class = lexer_kit.const_get(ruby, name)?;
+    ExceptionClass::from_value(class).ok_or_else(|| {
         Error::new(
             Builtin::TypeError,
             format_args!("LexerKit::{name} is not an exception class"),
@@ -206,13 +210,20 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     PROGRAM_CLASS.set(handle)?;
 
     // Included into CompiledProgram, defined in Ruby (lib/lexer_kit/ir) before the extension is loaded.
-    let program = nupur::rb::RClass::from_value(ir.const_get(ruby, "CompiledProgram")?)
-        .ok_or_else(|| {
-            Error::new(
-                Builtin::TypeError,
-                "LexerKit::IR::CompiledProgram is not a class",
-            )
-        })?;
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            runs_callers_ruby,
+            reason = "at init, a class lib/lexer_kit/ir has already defined: no autoload runs"
+        )
+    )]
+    let program = ir.const_get(ruby, "CompiledProgram")?;
+    let program = nupur::rb::RClass::from_value(program).ok_or_else(|| {
+        Error::new(
+            Builtin::TypeError,
+            "LexerKit::IR::CompiledProgram is not a class",
+        )
+    })?;
     let rust_native = ir.define_module("RustNative")?;
     rust_native.define_method("load_rust_native", method!(load_rust_native, 1))?;
     rust_native.define_method("rust_native_loaded?", method!(rust_native_loaded, 0))?;

@@ -66,7 +66,7 @@ ext/lexer_kit_rust/src/      # Ruby拡張（lexer_kit_coreを呼ぶ層）
 ├── lib.rs           # エントリポイント（Nupurを通してRubyにクラスとメソッドを定義）
 └── fast_stream.rs   # LexStream実装
 
-vendor/nupur/                # Rubyバインディング層（Makiriからのコピー、rb-sysの上に構築）
+vendor/nupur/                # Rubyバインディング層（Nupurのコピー、rb-sysの上に構築）
 ```
 
 ### 外部リソース

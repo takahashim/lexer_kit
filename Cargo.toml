@@ -3,13 +3,17 @@
 members = [
     "crates/lexer_kit_core",
     "ext/lexer_kit_rust",
-    # The Ruby binding layer: a copy of Makiri's Nupur (rakelib/nupur.rake). Never edit it here.
+    # The Ruby binding layer: a copy of Nupur (rakelib/nupur.rake). Never edit it here.
     "vendor/nupur",
     "vendor/nupur/sys",
 ]
 # The crates that build without Ruby's headers: what `cargo build` and `cargo test` build by default.
 default-members = ["crates/lexer_kit_core"]
 resolver = "2"
+
+# nupur_lints, fetched by cargo-dylint at the commit rakelib/nupur.rake pins (rake nupur:lint).
+[workspace.metadata.dylint]
+libraries = [{ git = "https://github.com/takahashim/nupur", rev = "1f5cda3b9bf5f7092d474363ec0d31f3abdf0fd7", pattern = "lints/nupur_lints" }]
 
 # The lint settings Nupur assumes (vendor/nupur/README.md). Nupur and the extension use them
 # through `[lints] workspace = true`.

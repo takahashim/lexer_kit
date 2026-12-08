@@ -47,7 +47,7 @@ jobs:
       - name: Run RuboCop
         run: bundle exec rubocop
 
-      # The copy of Nupur matches vendor/nupur.sha256 (rakelib/nupur.rake). No Makiri checkout needed.
+      # The copy of Nupur matches vendor/nupur.sha256 (rakelib/nupur.rake). No Nupur checkout needed.
       - name: Check the copy of Nupur
         run: bundle exec rake nupur:check
 
@@ -72,7 +72,7 @@ jobs:
       - name: Run rustfmt and clippy
         run: bundle exec rake rust:lint
 
-  # The copy of Nupur against Makiri's pinned commit, and Makiri's nupur_lints over the extension
+  # The copy of Nupur against its pinned commit, and Nupur's nupur_lints over the extension
   # (rules the types cannot express: no Ruby while the GVL is released, no Ruby value on the heap).
   nupur:
     runs-on: ubuntu-latest
@@ -89,19 +89,19 @@ jobs:
           ruby-version: '3.4'
           bundler-cache: true
 
-      - name: Check out Makiri at the pinned commit
+      - name: Check out Nupur at the pinned commit
         run: |
           commit=$(ruby -e 'puts File.read("rakelib/nupur.rake")[/^NUPUR_COMMIT = "(\h+)"/, 1]')
-          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/makiri "$RUNNER_TEMP/makiri"
-          git -C "$RUNNER_TEMP/makiri" checkout --quiet "$commit"
-          echo "MAKIRI=$RUNNER_TEMP/makiri" >> "$GITHUB_ENV"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/nupur "$RUNNER_TEMP/nupur"
+          git -C "$RUNNER_TEMP/nupur" checkout --quiet "$commit"
+          echo "NUPUR=$RUNNER_TEMP/nupur" >> "$GITHUB_ENV"
           # The nightly nupur_lints pins, with the components a rustc plugin needs.
-          (cd "$RUNNER_TEMP/makiri/ext/makiri/rust/lints" && rustup toolchain install)
+          (cd "$RUNNER_TEMP/nupur/lints" && rustup toolchain install)
 
       - name: Install cargo-dylint
-        run: cargo install --locked cargo-dylint dylint-link
+        run: cargo install --locked cargo-dylint@6.3.0 dylint-link@6.3.0
 
-      - name: Check the copy of Nupur against Makiri
+      - name: Check the copy of Nupur against its pinned commit
         run: bundle exec rake nupur:upstream
 
       - name: Run nupur_lints
@@ -130,6 +130,40 @@ jobs:
 
       - name: Run TLA+ model checking
         run: ./formal/tla/check.sh
+
+  # The lexing semantics written in fmspec (formal/fmspec): the specification's own checks, and
+  # conformance of the lexer's `stream` to it over every reachable state of each definition.
+  fmspec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # fmspec (https://github.com/takahashim/fmspec) at a pinned commit.
+      FMSPEC_COMMIT: ab8088b1fb1da54be4181cdf8b1c6112e913110c
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Check out and build fmspec
+        run: |
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/takahashim/fmspec "$RUNNER_TEMP/fmspec"
+          git -C "$RUNNER_TEMP/fmspec" checkout --quiet "$FMSPEC_COMMIT"
+          gem install --no-document rake
+          (cd "$RUNNER_TEMP/fmspec" && rake compile)
+          echo "FMSPEC_PATH=$RUNNER_TEMP/fmspec" >> "$GITHUB_ENV"
+
+      - name: Check the fmspec specification
+        run: bundle exec rake formal:fmspec
+
+      - name: Test the lexer against the specification
+        run: bundle exec rake formal:conformance
 
   # Miri: memory-safety (UB) verification of the Rust native extension.
   # Runs the safety_test.rs suite of lexer_kit_core under the Miri interpreter.

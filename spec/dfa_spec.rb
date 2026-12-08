@@ -75,6 +75,14 @@ RSpec.describe LexerKit::DFA do
       expect(ast).to be_a(LexerKit::DFA::RegexAST::Quantifier)
     end
 
+    it "refuses a count quantifier with no count, which Ruby reads as literal text" do
+      { "a{}" => "{}", "a{,}" => "{,}", "a{x}" => "{", "a{" => "{" }.each do |pattern, quoted|
+        expect { LexerKit::DFA::RegexParser.new(pattern).parse }
+          .to raise_error(LexerKit::ParseError, /\A#{Regexp.escape(quoted)} has no count/)
+      end
+      expect(LexerKit::DFA::RegexParser.new("a{,2}").parse).to have_attributes(min: 0, max: 2)
+    end
+
     it "raises error for unsupported group extensions" do
       parser = LexerKit::DFA::RegexParser.new("(?=abc)")
       expect { parser.parse }.to raise_error(LexerKit::ParseError, /unsupported group extension/)
@@ -618,7 +626,7 @@ RSpec.describe LexerKit::DFA do
 
     it "still reads an escaped punctuation character or non-ASCII character as itself" do
       expect(lex(Regexp.new("\\.\\-\\["), ".-[")).to eq([[:T, ".-["]])
-      expect(lex(Regexp.new("\\あ"), "あ")).to eq([[:T, "あ".b]])
+      expect(lex(Regexp.new("\\あ"), "あ")).to eq([[:T, "あ"]])
     end
 
     it "reads an empty alternative and an empty group as the empty sequence" do

@@ -38,14 +38,6 @@ RSpec.describe "Program binary limits" do
       expect(restored.add("ab")).to eq(0)
     end
 
-    it "reads the u16 entry lengths of format version 3" do
-      v3 = "#{[1, 2].pack('S>S>')}hi"
-      pool, consumed = LexerKit::IR::ConstantPool.from_binary(v3, format_version: 3)
-
-      expect(pool.entries).to eq(["hi"])
-      expect(consumed).to eq(v3.bytesize)
-    end
-
     it "compiles and runs literals whose trie is longer than 65,535 bytes" do
       # Same first byte, so all 400 literals share one trie of about 96 KB.
       literals = (0...400).map { |i| "t#{format('%03d', i)}#{'q' * 12};" }
@@ -201,55 +193,26 @@ RSpec.describe "Program binary limits" do
     end
   end
 
-  describe "artifacts of format version 3" do
-    # The binary lexer_kit 0.6 wrote: format version 3, constant lengths as u16.
-    def downgrade_to_v3(binary)
-      pos = 10 # magic, format version, user version
-      2.times do # token names, mode names
-        count = binary.byteslice(pos, 2).unpack1("S>")
-        pos += 2
-        count.times { pos += 2 + binary.byteslice(pos, 2).unpack1("S>") }
+  describe "artifacts of format versions 3 and 4" do
+    let(:program) { LexerKit.build { token :WORD, /[a-z]+/ }.compile }
+
+    [3, 4].each do |version|
+      it "are not read: version #{version}" do
+        old = program.to_binary.dup
+        old[4, 2] = [version].pack("S>")
+        expect { LexerKit::IR::CompiledProgram.from_binary(old) }
+          .to raise_error(LexerKit::InvalidBinaryError, /unsupported format version: #{version}/)
+
+        artifact = LexerKit::Format::LKB1.new(program).send(:encode_container, old, format_version: version)
+        expect { LexerKit::Format::LKB1.decode(artifact) }.to raise_error(LexerKit::IntegrityError, /format version: #{version}/)
       end
-      count = binary.byteslice(pos, 2).unpack1("S>")
-      pos += 2
-      count.times { pos += 2 + binary.byteslice(pos, 2).unpack1("S>") + 4 }
-
-      pool_len = binary.byteslice(pos, 4).unpack1("L>")
-      pool, = LexerKit::IR::ConstantPool.from_binary(binary.byteslice(pos + 4, pool_len))
-      v3_pool = [pool.size].pack("S>") + pool.entries.map { |e| [e.bytesize].pack("S>") + e }.join
-
-      binary.byteslice(0, 4) + [3].pack("S>") + binary.byteslice(6, pos - 6) +
-        [v3_pool.bytesize].pack("L>") + v3_pool + binary.byteslice((pos + 4 + pool_len)..)
     end
 
-    let(:program) do
-      LexerKit.build do
-        token :WORD, /[a-z]+/
-        keyword :IF, "if"
-        token :LT, "<", push: :str
-        token :SPACE, " ", skip: true
-        mode :str do
-          token :CONTENT, /[a-z]+/
-          token :GT, ">", pop: true
-        end
-      end.compile
-    end
-
-    it "reads a version 3 binary and writes it back as version 4" do
-      v3 = downgrade_to_v3(program.to_binary)
-      expect(v3.byteslice(4, 2).unpack1("S>")).to eq(3)
-
-      restored = LexerKit::IR::CompiledProgram.from_binary(v3)
-
-      expect(restored.to_binary).to eq(program.to_binary)
-      expect(names(restored.load_native!, "if ab<cd>")).to eq(%i[IF WORD LT CONTENT GT])
-    end
-
-    it "loads an LKB1 artifact whose payload is version 3" do
-      v3 = downgrade_to_v3(program.to_binary)
-      artifact = LexerKit::Format::LKB1.new(program).send(:encode_container, v3, format_version: 3)
-
-      expect(names(LexerKit::Format::LKB1.decode(artifact).program, "if ab")).to eq(%i[IF WORD])
+    it "the native extension refuses a version 4 binary too" do
+      old = program.to_binary.dup
+      old[4, 2] = [4].pack("S>")
+      fresh = LexerKit::IR::Serializer.from_binary(program.to_binary)
+      expect { fresh.load_rust_native(old) }.to raise_error(LexerKit::InvalidBinaryError, /format version/)
     end
   end
 end

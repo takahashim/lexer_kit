@@ -25,6 +25,8 @@ For full behavior and execution details, see `docs/ir-spec.md`.
 | `SCAN_UNTIL_ESCAPE` | `0x13` | config_id | Scan until delimiter with escape |
 | `MATCH_RANGE` | `0x14` | (lo << 8) \| hi | Match byte range |
 | `MATCH_LITERAL_OR_JUMP` | `0x16` | (const_id << 14) \| fail_target | Match literal with embedded fail target |
+| `SCAN_UNTIL_MATCH` | `0x17` | config_id | scan_until candidate, from the open through the close |
+| `SCAN_UNTIL_UNCLOSED` | `0x18` | (token_id << 14) \| config_id | Record an unclosed scan_until |
 | `SWITCH_BYTE` | `0x20` | table_id | Branch on current byte |
 | `JUMP` | `0x21` | offset | Unconditional jump |
 | `JUMP_IF_EOF` | `0x24` | offset | Jump at EOF |

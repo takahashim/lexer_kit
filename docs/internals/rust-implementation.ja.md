@@ -38,7 +38,7 @@
 | **Runner** | Ruby側でLexStreamをラップする高レベルAPI |
 | **RustHandle** | 本体（`IR::Serializer` のバイト列）からRust側で読み込んだCompiledProgramを包むRubyオブジェクト |
 | **TokenBuffer** | トークンを連続メモリに格納するバッファ（`lexer_kit_core`） |
-| **Nupur** | Ruby拡張のバインディング層。Makiriの一部を `vendor/nupur` に写して使う |
+| **Nupur** | Ruby拡張のバインディング層。`vendor/nupur` に写して使う |
 
 ---
 
@@ -1003,7 +1003,7 @@ fn op_push_mode(vm: &mut VmState, arg: u32) -> VmResult {
 - 各セクションの長さが入力に収まり、セクションをちょうど読み切ること
 - 入力が本体の終わりで終わること（末尾の余分なバイトは誤り）
 - `modes` の名前が `mode_names` と同じ順序で並ぶこと（モードの番号の食い違いは誤り）
-- 版が 4 であること（版 3 の成果物は Ruby 側で読み、版 4 にしてから拡張に渡す）
+- 版が 5 であること（版 3 と版 4 の成果物は、Ruby 側も読まない）
 
 命令の引数（ジャンプ先、表の番号）は読み込みの時点では検査しません。
 VM が実行時に検査します。
@@ -1185,7 +1185,7 @@ let tokens = if input.len() < GVL_RELEASE_MIN_BYTES {
 
 - 短い入力は、コピーせずに `with_bytes` で読みます。GVL を手放して取り戻す費用が、字句解析の費用を上回るからです。
 - 長い入力をコピーするのは、GVL を解放している間に、ほかのスレッドが文字列を変更できるからです。文字列をロックする方法（`with_locked_bytes`）もありますが、呼び出し側の文字列への変更が `RuntimeError` になるので採っていません。
-- `with_bytes` と `without_gvl` に渡すクロージャは `Send` でなければなりません。Rubyの値も GVL のトークン（`&Ruby`）も `Send` ではないので、クロージャの中ではRubyのコードを実行できません。型で表せない残りの規則は、Makiri の `nupur_lints`（`rake nupur:lint`）が検査します。
+- `with_bytes` と `without_gvl` に渡すクロージャは `Send` でなければなりません。Rubyの値も GVL のトークン（`&Ruby`）も `Send` ではないので、クロージャの中ではRubyのコードを実行できません。型で表せない残りの規則は、Nupur の `nupur_lints`（`rake nupur:lint`）が検査します。
 
 ---
 

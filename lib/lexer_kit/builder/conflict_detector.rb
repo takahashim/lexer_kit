@@ -40,8 +40,9 @@ module LexerKit
       def check_pair(token1, token2)
         # Skip if both have the same name (same token defined multiple times is ok)
         return if token1.name == token2.name
-        # A delimited token has no pattern: it scans its whole mode
-        return if token1.delimited? || token2.delimited?
+        # A delimited token has no pattern: it scans its whole mode. A scan_until token has none
+        # either: it scans from its open to its close.
+        return if token1.delimited? || token2.delimited? || token1.scan? || token2.scan?
 
         pattern1 = token1.pattern
         pattern2 = token2.pattern

@@ -60,7 +60,7 @@ module LexerKit
         @entries.size
       end
 
-      # Encode to binary (format version 4: entry lengths are u32)
+      # Encode to binary (entry lengths are u32 since format version 4)
       # @return [String]
       # @raise [ArgumentError] if the count or an entry length does not fit its field
       def to_binary
@@ -83,11 +83,9 @@ module LexerKit
       # Entries keep their positions: constant IDs in the instructions refer to them, so
       # duplicates are kept as separate entries (as `add_uninterned` and `replace` make them).
       # @param bytes [String]
-      # @param format_version [Integer] 3 (u16 entry lengths) or 4 (u32 entry lengths)
       # @return [Array(ConstantPool, Integer)] [pool, bytes_consumed]
       # @raise [ArgumentError] if the data is truncated
-      def self.from_binary(bytes, format_version: Serializer::FORMAT_VERSION)
-        length_format, length_size = format_version >= 4 ? ["L>", 4] : ["S>", 2]
+      def self.from_binary(bytes)
         pos = 0
 
         count = read(bytes, pos, 2).unpack1("S>")
@@ -95,8 +93,8 @@ module LexerKit
 
         pool = new
         count.times do
-          len = read(bytes, pos, length_size).unpack1(length_format)
-          pos += length_size
+          len = read(bytes, pos, 4).unpack1("L>")
+          pos += 4
 
           pool.append_decoded(read(bytes, pos, len))
           pos += len

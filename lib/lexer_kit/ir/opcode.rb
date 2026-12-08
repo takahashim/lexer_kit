@@ -22,6 +22,12 @@ module LexerKit
       # On success: advance position, move to next instruction
       # On failure: jump directly to fail_target
       MATCH_LITERAL_OR_JUMP = 0x16
+      # A scan_until candidate, from its open through its close or the end of the input, like DFA_RUN.
+      # arg = const_id of [u16 open_len][u16 close_len][u16 escape_len][open][close][escape]
+      SCAN_UNTIL_MATCH = 0x17
+      # Record the scan_until token just chosen as unclosed if the input ended before its close.
+      # Argument encoding: (token_id << 14) | const_id of the config (10+14 bits)
+      SCAN_UNTIL_UNCLOSED = 0x18
 
       # Branch/control operations
       SWITCH_BYTE     = 0x20  # Branch on next byte, arg = jump_table_id
@@ -66,6 +72,8 @@ module LexerKit
         SCAN_UNTIL => "SCAN_UNTIL",
         MATCH_LITERAL => "MATCH_LITERAL",
         SCAN_UNTIL_ESCAPE => "SCAN_UNTIL_ESCAPE",
+        SCAN_UNTIL_MATCH => "SCAN_UNTIL_MATCH",
+        SCAN_UNTIL_UNCLOSED => "SCAN_UNTIL_UNCLOSED",
         MATCH_RANGE => "MATCH_RANGE",
         MATCH_LITERAL_OR_JUMP => "MATCH_LITERAL_OR_JUMP",
         SWITCH_BYTE => "SWITCH_BYTE",
