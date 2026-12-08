@@ -316,7 +316,7 @@ ASCII 以外の文字には効かない。
   keyword の表は文字列からの写像なので、1つの文字列に2つの名前を対応させられない。
 - delimited のほかに規則を持つモードと、delimited を2つ持つモード。
 - ブロックのない `delimited`。
-- delimited が作る内側のモードと同じ名前の `mode`（`delimited :T` に対する `mode :T_inner`）。
+- delimited が作る内側のモードと同じ名前の `mode`（`delimited :T` に対する `mode :T_inner`）と、同じ名前の `delimited` を2つ書くこと（内側のモードの名前が重なる）。
 - 6.3節のエンコーディングでない Regexp と、書けない構文。
 - `meta` の異なる、同じ名前の `token`。
 - 定義の上限（DSL リファレンスの「定義の上限」）を超える定義。

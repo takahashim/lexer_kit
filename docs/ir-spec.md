@@ -86,7 +86,7 @@ Each instruction is 4 bytes: 1 byte opcode + 3 bytes argument (big-endian, unsig
 Some opcodes split the 24-bit argument into two unsigned fields:
 
 - 10+14 split: upper 10 bits (0-1023), lower 14 bits (0-16383).
-  Used by: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`.
+  Used by: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`, `SCAN_UNTIL_UNCLOSED`.
 - 8+8 split: upper 8 bits (min byte), lower 8 bits (max byte).
   Used by: `MATCH_RANGE` (`arg = (min << 8) | max`).
 
@@ -95,7 +95,8 @@ The 10+14 fields put these limits on a lexer definition:
 
 | Field | Maximum | Effect on definitions |
 |-------|---------|-----------------------|
-| Token ID of `EMIT_AND_JUMP` (upper 10 bits) | 1023 | User token IDs start at 8 in definition order, so at most 1016 tokens besides keywords |
+| Token ID of `EMIT_AND_JUMP`, `SCAN_UNTIL_UNCLOSED` (upper 10 bits) | 1023 | User token IDs start at 8 in definition order, so at most 1016 tokens besides keywords |
+| Constant ID of `SCAN_UNTIL_UNCLOSED` (lower 14 bits) | 16383 | The config of a scan_until must be among the first 16,384 constants |
 | DFA table ID of `DFA_RUN_IF_MATCH` (upper 10 bits) | 1023 | At most 1024 distinct regular expressions |
 | Constant ID of `MATCH_LITERAL_OR_JUMP`, `LITERAL_TRIE_COMMIT` (upper 10 bits) | 1023 | At most 1024 constants |
 | Definition order of `SET_MATCH` (upper 10 bits) | 1023 | At most 1024 tokens in one mode |

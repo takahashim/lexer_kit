@@ -83,6 +83,16 @@ RSpec.describe LexerKit do
       expect(output).to include("world")
       expect(output).to include("^~~")
     end
+
+    it "shows a line in another encoding as UTF-8 beside a non-ASCII message" do
+      span = LexerKit::Core::Span.new(0, 2)
+      diag = LexerKit::Core::Diagnostic.new(level: :error, message: "不正", span: span)
+      ["あい\n".encode("Shift_JIS"), "あい\n".b].each do |input|
+        expect(diag.render(LexerKit::Core::Source.new(input), color: false).lines[1]).to eq(" 1 | あい\n")
+      end
+      utf16 = LexerKit::Core::Source.new("ab".encode("UTF-16LE"))
+      expect(diag.render(utf16, color: false)).to include(" 1 | ab")
+    end
   end
 
   describe "Builder DSL" do

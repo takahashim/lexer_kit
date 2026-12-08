@@ -93,7 +93,7 @@ CompiledProgramは以下の図のように構成されています。
 一部の命令は24ビット引数を2つの符号なしフィールドに分割します。
 
 - 10+14分割: 上位10ビット（0-1023）、下位14ビット（0-16383）。
-  使用命令: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`.
+  使用命令: `DFA_RUN_IF_MATCH`, `MATCH_LITERAL_OR_JUMP`, `SET_MATCH`, `EMIT_AND_JUMP`, `LITERAL_TRIE_COMMIT`, `SCAN_UNTIL_UNCLOSED`.
 - 8+8分割: 上位8ビット（min byte）、下位8ビット（max byte）。
   使用命令: `MATCH_RANGE`（`arg = (min << 8) | max`）。
 
@@ -102,7 +102,8 @@ CompiledProgramは以下の図のように構成されています。
 
 | 欄 | 上限 | 定義への影響 |
 |----|------|-------------|
-| `EMIT_AND_JUMP` のトークンID（上位10ビット） | 1023 | ユーザーのトークンIDは8から定義順に付くので、keyword を除くトークンは1016個まで |
+| `EMIT_AND_JUMP`、`SCAN_UNTIL_UNCLOSED` のトークンID（上位10ビット） | 1023 | ユーザーのトークンIDは8から定義順に付くので、keyword を除くトークンは1016個まで |
+| `SCAN_UNTIL_UNCLOSED` の定数ID（下位14ビット） | 16383 | scan_until の設定は、先頭から16,384個の定数に収まらなければならない |
 | `DFA_RUN_IF_MATCH` のDFAテーブルID（上位10ビット） | 1023 | 異なる正規表現は1024個まで |
 | `MATCH_LITERAL_OR_JUMP`、`LITERAL_TRIE_COMMIT` の定数ID（上位10ビット） | 1023 | 定数は1024個まで |
 | `SET_MATCH` の定義順（上位10ビット） | 1023 | 1つのモードのトークンは1024個まで |
