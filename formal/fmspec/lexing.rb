@@ -4,13 +4,13 @@
 #
 # 定義（パターン、規則、モード、keyword）は定数の表で与える。
 # 表は formal/fmspec/definitions.rb で作り、Model#with で定義ごとに差し替える。
-# 入力は、load で読み込む。候補は、定義が使うバイトの上の長さ4以下のすべての列である。
+# 入力は、load で読み込む。候補は、定義が使うバイトの上の長さ N（definitions.rb）以下のすべての列である。
 # 実装との照合（formal/fmspec/conformance.rb）では、load と finish の後の result を、実装の結果と比べる。
 # 各節との対応は、コメントの「§」で示す。
 #
 # 名前の番号と「なし」を表す値は、definitions.rb の定数と同じである。
 # 規則は 0 から 7、keyword は 8 から 10、delimited のテキストは 11 + モードの番号、INVALID は 15。
-# push の 4 は push なし、scan と find の 5 は「見つからない」、unclosed の 8 は「なし」。
+# push の 4 は push なし、scan と find の N + 1 は「見つからない」、unclosed の 8 は「なし」。
 require "fmspec"
 
 # fmspec の式は Ruby のメソッドを呼べないので、between? に書き換えない。
@@ -23,6 +23,10 @@ LexingSpec = Fmspec.define(:lexing) do
   n = LexingDefinitions::N
   last = n - 1
   not_found = n + 1
+  # stack の長さの上限。default に加えて、1バイト以上進む1歩ごとに高々1つ積む。
+  stack_max = n + 1
+  # candidate と chosen は n と not_found を数で書くので、N を変えたらそちらも直す。
+  raise "N を変えたら、candidate と chosen の 4 と 5 を直す" unless n == 4
 
   # §2 パターン：ε、バイトの範囲、連接、選択、繰り返し。子の節点の番号は親より小さい。
   kind = enum(:kind, :eps, :set, :cat, :alt, :star)
@@ -48,7 +52,7 @@ LexingSpec = Fmspec.define(:lexing) do
   constant :pool, list_of(int(0..255), max: 16), default[:pool]
   constant :inputs, list_of(bytes, max: 800), LexingDefinitions.inputs(:keywords)
   # 入力の例と、lex の結果（トークンの列、終わったときの stack、閉じていない scan_until）。
-  example = record(inp: bytes, out: list_of(token, max: n), stack: list_of(int(0..3), max: 5), unclosed: int(0..8))
+  example = record(inp: bytes, out: list_of(token, max: n), stack: list_of(int(0..3), max: stack_max), unclosed: int(0..8))
   constant :examples, list_of(example, max: 8), default[:examples]
 
   # §2 input[i, j) が、表の r 番目の節点の言語に属する。j <= |input| で呼ぶ。
@@ -136,13 +140,13 @@ LexingSpec = Fmspec.define(:lexing) do
   state :loaded, bool, initial: false
   state :inp, bytes, initial: []
   state :pos, int(0..n), initial: 0
-  state :stack, list_of(int(0..3), max: 5), initial: [0]
+  state :stack, list_of(int(0..3), max: stack_max), initial: [0]
   state :out, list_of(token, max: n), initial: []
   state :unclosed, int(0..8), initial: 8
   # 字句解析が終わったか（§5）と、そのときのトークンの列。
   state :done, bool, initial: false
   state :result, list_of(token, max: n), initial: []
-  state :result_stack, list_of(int(0..3), max: 5), initial: [0]
+  state :result_stack, list_of(int(0..3), max: stack_max), initial: [0]
   state :result_unclosed, int(0..8), initial: 8
 
   # §1 入力を読み込む。w は、入力の候補 inputs の番号である。
