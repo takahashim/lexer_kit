@@ -48,7 +48,7 @@ LexingDefinitions::DEFINITIONS.each do |name, definition|
   next if ENV["ONLY"] && !ENV["ONLY"].split(",").include?(name.to_s)
 
   inputs = LexingDefinitions.inputs(name)
-  model = LexingSpec.with(**LexingDefinitions.tables(name), inputs: inputs)
+  model = LexingSpec.with(**LexingDefinitions.tables(name), INPUTS: inputs)
   program = compile_definition(name)
   binding = model.bind do
     setup { LexContext.new(name, program, inputs) }

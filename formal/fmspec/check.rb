@@ -11,7 +11,7 @@ failed = false
 LexingDefinitions::DEFINITIONS.each_key do |name|
   next if ENV["ONLY"] && !ENV["ONLY"].split(",").include?(name.to_s)
 
-  tables = LexingDefinitions.tables(name).merge(inputs: LexingDefinitions.inputs(name))
+  tables = LexingDefinitions.tables(name).merge(INPUTS: LexingDefinitions.inputs(name))
   started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   result = LexingSpec.with(**tables).check(deadlock: true)
   elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
