@@ -10,6 +10,7 @@
 ### Changed
 
 - `Runner#line_col` is computed in Rust, from a table of line starts made once per stream. It no longer builds `Core::Source`'s line index, which scanned the input in Ruby: lexing a template and asking the position of each token takes about a sixth of the time it did.
+- `Runner#text`, `#token_name`, `#error?` and `#peek_token_name` call the native stream fewer times: `Runner` keeps the input String, which is frozen.
 
 ## v0.8.0
 

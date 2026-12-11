@@ -9,7 +9,7 @@ module LexerKit
   #
   # Created via CompiledProgram#stream(input, filename:).
   class Runner
-    attr_reader :program, :stream
+    attr_reader :program, :stream, :input
 
     # What a column of #line_col and #line_col_at counts (docs/dsl_reference.ja.md)
     COLUMN_UNITS = { byte: 0, char: 1 }.freeze
@@ -22,6 +22,8 @@ module LexerKit
     def initialize(program, lex_stream, filename: nil, column: :byte)
       @program = program
       @stream = lex_stream
+      # Frozen (CompiledProgram#stream), so the stream's input for good: one native call fewer per #text
+      @input = lex_stream.input
       @filename = filename
       @column = column
       @column_unit = COLUMN_UNITS.fetch(column) do
@@ -35,7 +37,6 @@ module LexerKit
     def token_id = @stream.token_id
     def start    = @stream.start
     def len      = @stream.len
-    def input    = @stream.input
 
     # The modes still open at the end of the input: the names of the mode stack, current mode
     # last, without the default mode at its bottom (docs/semantics.ja.md 5). Empty if every mode
@@ -60,26 +61,21 @@ module LexerKit
 
     # Token name lookup (via program for correctness)
     def token_name(id = nil)
-      id ||= token_id
+      id ||= @stream.token_id
       return nil if id.nil? || id < 0
 
       @program.token_name(id)
     end
 
-    # Text extraction
+    # The current token's text, in the input's encoding, or nil at the end.
     def text
-      return nil if eof?
-
-      s = start
-      l = len
-      return nil if s.nil? || l.nil?
-
-      input.byteslice(s, l)
+      s = @stream.start # nil at the end
+      s && @input.byteslice(s, @stream.len)
     end
 
     # Error detection (uses constant, no @program needed)
     def error?(id = nil)
-      id ||= token_id
+      id ||= @stream.token_id
       return false if id.nil? || id < 0
 
       id == LexerKit::INVALID_TOKEN_ID
@@ -127,7 +123,7 @@ module LexerKit
     def peek_len(n = 1)      = @stream.peek_len(n)
 
     def peek_token_name(n = 1)
-      id = peek_token_id(n)
+      id = @stream.peek_token_id(n)
       return nil if id.nil? || id < 0
 
       @program.token_name(id)
@@ -138,7 +134,7 @@ module LexerKit
       l = peek_len(n)
       return nil if s.nil? || l.nil?
 
-      input.byteslice(s, l)
+      @input.byteslice(s, l)
     end
   end
 end
