@@ -616,8 +616,14 @@ RSpec.describe LexerKit::DFA do
       expect(lex(/[\s,]+/, " ,\t")).to eq([[:T, " ,\t"]])
     end
 
+    it "reads \\b as backspace only inside a character class" do
+      expect(lex(/[\b]/, "\b")).to eq([[:T, "\b"]])
+      expect { LexerKit.build { token :T, /\b/ }.compile }
+        .to raise_error(LexerKit::ParseError, /unsupported escape \\b/)
+    end
+
     it "rejects syntax it would otherwise read as something else" do
-      [/\h/, /\A/, /a\z/, /\Z/, /\B/, /\p{L}/, Regexp.new("(a)\\1"), /^a/, /a$/,
+      [/\h/, /\A/, /a\z/, /\Z/, /\b/, /\B/, /\p{L}/, Regexp.new("(a)\\1"), /^a/, /a$/,
        /[[:alpha:]]/, Regexp.new("[a[b]]"), /[a&&b]/, Regexp.new("[\\D]"), /a/x, /a/m].each do |pattern|
         expect { LexerKit.build { token :T, pattern }.compile }
           .to raise_error(LexerKit::ParseError), "expected #{pattern.inspect} to be rejected"

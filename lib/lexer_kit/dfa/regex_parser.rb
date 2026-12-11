@@ -291,9 +291,6 @@ module LexerKit
         when "0"
           advance
           Literal.new(byte: 0x00, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x00, bytes: [0x00])) # null
-        when "b"
-          advance
-          Literal.new(byte: 0x08, meta: meta_for_span(start_pos, @pos, literal_text: @source[start_pos...@pos], codepoint: 0x08, bytes: [0x08])) # backspace
         when "x"
           advance
           hex = consume_hex_digits(2)
@@ -326,8 +323,9 @@ module LexerKit
         end
       end
 
-      # A letter or digit escape that is not listed above: an anchor (\A, \z), a backreference
-      # (\1), \h, \p{...} and so on. Reading it as the plain character would change the pattern.
+      # A letter or digit escape that is not listed above: an anchor (\A, \z), a word boundary
+      # (\b outside a character class, \B), a backreference (\1), \h, \p{...} and so on.
+      # Reading it as the plain character would change the pattern.
       def unsupported_escape!
         error("unsupported escape \\#{peek} at position #{@pos}")
       end
