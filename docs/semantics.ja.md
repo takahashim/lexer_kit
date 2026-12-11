@@ -241,6 +241,9 @@ lex は、次の性質を持つ。
   各範囲は、開始が終了以下でなければならず、サロゲートを除くスカラー値を少なくとも1つ含まなければならない。さもなくば `LexerKit.utf8_range` の呼び出しで `BuildError` になる。
 - **Regexp のパターン**：6.3節のとおりに写す。
   `keyword` は真にする。
+- **`LexerKit::RegexAstProvider` を含むパターン**：`to_ast` の返す AST（第2部のノード）を中核のパターンとして扱う。
+  `keyword` は偽にする。
+  AST のノードの値（`Literal` のバイトは nil か 0〜255、`CharClass` の範囲は 0〜255 内で開始以下、量指定子の回数は 0 以上）は範囲内でなければならない。さもなくば `LexerKit::ParseError` になる。
 
 ### 6.3 正規表現
 

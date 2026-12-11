@@ -629,6 +629,36 @@ RSpec.describe LexerKit::DFA do
       expect(tokens.map { |t| [t.name, t.text.bytes] }).to eq([[:T, [0x82]]])
     end
 
+    def provider_with(ast)
+      provider = Object.new
+      provider.define_singleton_method(:to_ast) { ast }
+      provider.extend(LexerKit::RegexAstProvider)
+      provider
+    end
+
+    it "accepts a RegexAstProvider whose AST is well-formed" do
+      ast = LexerKit::DFA::RegexAST::Literal.new(byte: 0x61, meta: nil)
+      expect(lex(provider_with(ast), "a")).to eq([[:T, "a"]])
+    end
+
+    it "rejects a RegexAstProvider whose AST is malformed" do
+      literal = LexerKit::DFA::RegexAST::Literal
+      char_class = LexerKit::DFA::RegexAST::CharClass
+      quantifier = LexerKit::DFA::RegexAST::Quantifier
+      bad_asts = [
+        literal.new(byte: 999, meta: nil),
+        char_class.new(ranges: [[10, 5]], negated: false, meta: nil),
+        char_class.new(ranges: [[0, 300]], negated: false, meta: nil),
+        quantifier.new(child: literal.new(byte: 0x61, meta: nil), min: 3, max: 2, greedy: true, meta: nil),
+        "a"
+      ]
+      bad_asts.each do |ast|
+        pattern = provider_with(ast)
+        expect { LexerKit.build { token :T, pattern }.compile }
+          .to raise_error(LexerKit::ParseError, /invalid pattern AST/), "expected #{ast.inspect} to be rejected"
+      end
+    end
+
     it "rejects syntax it would otherwise read as something else" do
       [/\h/, /\A/, /a\z/, /\Z/, /\b/, /\B/, /\p{L}/, Regexp.new("(a)\\1"), /^a/, /a$/,
        /[[:alpha:]]/, Regexp.new("[a[b]]"), /[a&&b]/, Regexp.new("[\\D]"), /a/x, /a/m].each do |pattern|
