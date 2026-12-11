@@ -153,7 +153,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<CompiledProgram, DecodeError> {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|b| Instruction::from_bytes(b))
+        .map(Instruction::from_bytes)
         .collect();
 
     r.finish("trailing bytes after the program")?;

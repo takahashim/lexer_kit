@@ -48,7 +48,7 @@ impl Instruction {
     }
 
     /// Create instruction from bytes
-    pub fn from_bytes(bytes: &[u8]) -> Self {
+    pub fn from_bytes(bytes: &[u8; 4]) -> Self {
         Self {
             opcode: bytes[0],
             arg_hi: bytes[1],

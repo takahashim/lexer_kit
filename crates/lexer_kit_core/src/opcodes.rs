@@ -203,10 +203,7 @@ pub fn execute(vm: &mut VmState, opcode: u8, arg: u32) -> (VmResult, Option<Emit
             (VmResult::Continue, None)
         }
         OP_EMIT_AND_JUMP => op_emit_and_jump(vm, arg),
-        OP_KEYWORD_LOOKUP => {
-            op_keyword_lookup(vm, arg);
-            (VmResult::Continue, None)
-        }
+        OP_KEYWORD_LOOKUP => (op_keyword_lookup(vm, arg), None),
         OP_LITERAL_TRIE_RUN => {
             op_literal_trie_run(vm, arg);
             (VmResult::Continue, None)
@@ -507,8 +504,9 @@ fn op_match_range(vm: &mut VmState, arg: u32) {
 fn op_switch_byte(vm: &mut VmState, arg: u32) -> VmResult {
     let jt_id = arg as usize;
     if jt_id >= vm.prog.jump_tables.len() {
-        vm.ip += 1;
-        return VmResult::Continue;
+        // Falling through would run the handler of whatever follows, for any byte.
+        vm.error = Some("invalid program: jump table out of range");
+        return VmResult::Halt;
     }
 
     let jt = &vm.prog.jump_tables[jt_id];
@@ -676,11 +674,12 @@ fn op_emit_skip_and_jump(vm: &mut VmState, arg: u32) -> VmResult {
 }
 
 /// OP_KEYWORD_LOOKUP: Look up matched text in keyword table
-fn op_keyword_lookup(vm: &mut VmState, arg: u32) {
+fn op_keyword_lookup(vm: &mut VmState, arg: u32) -> VmResult {
     let kt_id = arg as usize;
     if kt_id >= vm.prog.keyword_tables.len() {
-        vm.ip += 1;
-        return;
+        // Skipping the lookup would emit keywords under the base token without an error.
+        vm.error = Some("invalid program: keyword table out of range");
+        return VmResult::Halt;
     }
 
     let kt = &vm.prog.keyword_tables[kt_id];
@@ -701,6 +700,7 @@ fn op_keyword_lookup(vm: &mut VmState, arg: u32) {
     }
 
     vm.ip += 1;
+    VmResult::Continue
 }
 
 /// OP_LITERAL_TRIE_RUN: Run literal trie with integrated best-match update
