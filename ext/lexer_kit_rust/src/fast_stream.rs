@@ -28,9 +28,16 @@ pub(crate) struct StreamBox {
     /// The line starts of the input, made by the first `line_col` or `line_col_at`. Borrowed
     /// only inside one method, as `buffer`.
     lines: RefCell<Option<LineMap>>,
-    /// The line map's heap bytes, reported to the GC when it is made: memory Ruby does not
-    /// allocate, which would otherwise never count towards a collection.
-    lines_external: External,
+    /// The heap bytes of the buffer, `end_modes` and the line map, reported to the GC: memory
+    /// Ruby does not allocate, which would otherwise never count towards a collection.
+    external: External,
+}
+
+impl StreamBox {
+    /// The bytes held outside Ruby's heap, with `lines` bytes of line map.
+    fn outside(&self, lines: usize) -> usize {
+        self.heap_bytes + self.end_modes.capacity() * 2 + lines
+    }
 }
 
 impl Payload for StreamBox {
@@ -39,11 +46,11 @@ impl Payload for StreamBox {
             .lines
             .try_borrow()
             .map_or(0, |m| m.as_ref().map_or(0, LineMap::heap_bytes));
-        std::mem::size_of::<Self>() + self.heap_bytes + self.end_modes.capacity() * 2 + lines
+        std::mem::size_of::<Self>() + self.outside(lines)
     }
 
     fn reported_external(&self) -> usize {
-        self.lines_external.reported()
+        self.external.reported()
     }
 }
 
@@ -72,11 +79,15 @@ pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Res
             end_modes: lexed.end_modes,
             unclosed: lexed.unclosed,
             lines: RefCell::new(None),
-            lines_external: External::new(),
+            external: External::new(),
         },
         roots: [input],
     };
-    Ok(STREAM.wrap(ruby, birth)?.value())
+    let stream = STREAM.wrap(ruby, birth)?;
+    // Once the object owns the payload, so that its free gives the report back.
+    let data = stream.data();
+    data.external.report(ruby, data.outside(0));
+    Ok(stream.value())
 }
 
 fn stream(this: Value) -> Result<Typed<StreamBox, 1>, Error> {
@@ -127,7 +138,8 @@ fn locate(ruby: &Ruby, this: Value, offset: usize, unit: ColumnUnit) -> Result<R
     };
     // After the borrow: a report may run a collection, which reads `memsize`. A no-op once the
     // map's size has been reported.
-    stream.data().lines_external.report(ruby, heap);
+    let data = stream.data();
+    data.external.report(ruby, data.outside(heap));
     nupur::build::ary_from(ruby, &[line.into_value(ruby)?, column.into_value(ruby)?])
 }
 
