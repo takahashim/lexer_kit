@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `stream(input, column: :char)` counts the columns of `Runner#line_col` in UTF-8 characters instead of bytes. The input must be UTF-8 or US-ASCII. The default, `column: :byte`, counts bytes as before.
+- `Runner#line_col_at(byte_offset)` gives the line and column of any byte offset in the input, its end included.
+
+### Changed
+
+- `Runner#line_col` is computed in Rust, from a table of line starts made once per stream. It no longer builds `Core::Source`'s line index, which scanned the input in Ruby: lexing a template and asking the position of each token takes about a sixth of the time it did.
+
 ## v0.8.0
 
 The behavior follows the definition of the lexing semantics in `docs/semantics.ja.md`. Several changes break definitions or results that worked before.

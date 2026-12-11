@@ -11,12 +11,22 @@ module LexerKit
   class Runner
     attr_reader :program, :stream
 
+    # What a column of #line_col and #line_col_at counts (docs/dsl_reference.ja.md)
+    COLUMN_UNITS = { byte: 0, char: 1 }.freeze
+
+    # @return [Symbol] :byte or :char
+    attr_reader :column
+
     # @api private
     # Use CompiledProgram#stream instead
-    def initialize(program, lex_stream, filename: nil)
+    def initialize(program, lex_stream, filename: nil, column: :byte)
       @program = program
       @stream = lex_stream
       @filename = filename
+      @column = column
+      @column_unit = COLUMN_UNITS.fetch(column) do
+        raise ArgumentError, "column must be :byte or :char, not #{column.inspect}"
+      end
       @source = nil # lazy
     end
 
@@ -95,15 +105,20 @@ module LexerKit
       )
     end
 
-    # Line/col for current position
+    # The line and column (from 1) where the current token starts, or nil at the end.
+    # The column counts bytes or characters, as `column:` of CompiledProgram#stream.
+    # @return [Array(Integer, Integer), nil]
     def line_col
-      return nil if eof?
+      @stream.line_col(@column_unit)
+    end
 
-      s = start
-      return nil if s.nil?
-
-      @source ||= Core::Source.new(input, filename: @filename)
-      @source.line_col(s)
+    # The line and column (from 1) of a byte offset in the input, from 0 to its bytesize.
+    # The offset of the end of the input gives the position after its last character.
+    # @param byte_offset [Integer]
+    # @return [Array(Integer, Integer)]
+    # @raise [IndexError] if the offset is outside the input
+    def line_col_at(byte_offset)
+      @stream.line_col_at(byte_offset, @column_unit)
     end
 
     # Peek operations (delegate to stream)

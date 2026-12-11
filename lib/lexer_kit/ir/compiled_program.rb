@@ -147,17 +147,27 @@ module LexerKit
       # Returns a Runner that wraps the underlying LexStream.
       # @param input [String] input string
       # @param filename [String, nil] optional filename for diagnostics
+      # @param column [Symbol] what a column of Runner#line_col counts: :byte, or :char for
+      #   UTF-8 characters (the input must then be UTF-8 or US-ASCII)
       # @return [Runner]
       # @raise [TypeError] if input is not a String
+      # @raise [ArgumentError] if column is not :byte or :char, or is :char for another encoding
       # @raise [NativeExtensionError] if Rust extension is not loaded
-      def stream(input, filename: nil)
+      def stream(input, filename: nil, column: :byte)
         check_input!(input)
+        unless Runner::COLUMN_UNITS.key?(column)
+          raise ArgumentError, "column must be :byte or :char, not #{column.inspect}"
+        end
+        if column == :char && ![Encoding::UTF_8, Encoding::US_ASCII].include?(input.encoding)
+          raise ArgumentError, "column: :char needs a UTF-8 or US-ASCII input, not #{input.encoding}"
+        end
+
         LexerKit.require_native!
 
         ensure_rust_native!
         # The stream keeps its input: a copy, so a later change to the caller's String cannot change its tokens
         lex_stream = create_rust_stream(input.frozen? ? input : input.dup.freeze)
-        Runner.new(self, lex_stream, filename: filename)
+        Runner.new(self, lex_stream, filename: filename, column: column)
       end
 
       # Tokenize input and return array of Token objects

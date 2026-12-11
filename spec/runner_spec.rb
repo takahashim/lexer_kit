@@ -100,6 +100,74 @@ RSpec.describe LexerKit::Runner do
       r.advance
       expect(r.line_col).to be_nil
     end
+
+    let(:words) do
+      LexerKit.build do
+        token :WORD, /[^ \r\n]+/
+        token :SPACE, /[ \r\n]+/, skip: true
+      end.compile.load_native!
+    end
+
+    it "counts bytes by default, and characters with column: :char" do
+      input = "日本 ab\nあい cd"
+      r = words.stream(input)
+      r.advance
+      expect(r.line_col).to eq([1, 8])
+      r = words.stream(input, column: :char)
+      expect(r.column).to eq(:char)
+      r.advance
+      expect(r.line_col).to eq([1, 4])
+      r.advance
+      r.advance # cd
+      expect(r.line_col).to eq([2, 4])
+    end
+
+    it "agrees with Core::Source in bytes, and with String#length in characters" do
+      input = +"x αβ y\r\nγ\n\n δ ε zz\n"
+      input << ("é w " * 50)
+      bytes = words.stream(input)
+      chars = words.stream(input, column: :char)
+      source = LexerKit::Core::Source.new(input)
+      until bytes.eof?
+        expect(bytes.line_col).to eq(source.line_col(bytes.start))
+        line, col = chars.line_col
+        before = input.byteslice(0, chars.start)
+        expect(line).to eq(before.count("\n") + 1)
+        expect(col).to eq(before.split("\n", -1).last.to_s.length + 1)
+        bytes.advance
+        chars.advance
+      end
+    end
+
+    it "rejects another column unit, and :char for an encoding that is not UTF-8" do
+      expect { program.stream("a", column: :chars) }.to raise_error(ArgumentError, /:byte or :char/)
+      expect { program.stream("a".encode("UTF-16LE"), column: :char) }.to raise_error(ArgumentError, /UTF-16LE/)
+      expect { program.stream("a".b, column: :char) }.to raise_error(ArgumentError, /ASCII-8BIT|BINARY/)
+      expect(program.stream("a".b).line_col).to eq([1, 1])
+    end
+  end
+
+  describe "#line_col_at" do
+    it "gives the position of any byte offset, the end of the input included" do
+      input = "ab\nあい"
+      r = program.stream(input, column: :char)
+      expect(r.line_col_at(0)).to eq([1, 1])
+      expect(r.line_col_at(3)).to eq([2, 1])
+      expect(r.line_col_at(input.bytesize)).to eq([2, 3])
+      expect(program.stream(input).line_col_at(input.bytesize)).to eq([2, 7])
+    end
+
+    it "works after the end of the tokens" do
+      r = program.stream("1\n")
+      r.advance until r.eof?
+      expect(r.line_col_at(2)).to eq([2, 1])
+    end
+
+    it "raises IndexError outside the input" do
+      r = program.stream("ab")
+      expect { r.line_col_at(3) }.to raise_error(IndexError)
+      expect { r.line_col_at(-1) }.to raise_error(IndexError)
+    end
   end
 
   describe "peek operations" do
