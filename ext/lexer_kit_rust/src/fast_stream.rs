@@ -13,7 +13,7 @@ use nupur::rb::{
     prelude::*, Builtin, DataClass, Error, IntoValue, RArray, RModule, RString, RbConst, Ruby,
     Value,
 };
-use nupur::typed::{Birth, Payload, Typed, TypedType};
+use nupur::typed::{Birth, External, Payload, Typed, TypedType};
 use std::cell::RefCell;
 
 pub(crate) struct StreamBox {
@@ -28,6 +28,9 @@ pub(crate) struct StreamBox {
     /// The line starts of the input, made by the first `line_col` or `line_col_at`. Borrowed
     /// only inside one method, as `buffer`.
     lines: RefCell<Option<LineMap>>,
+    /// The line map's heap bytes, reported to the GC when it is made: memory Ruby does not
+    /// allocate, which would otherwise never count towards a collection.
+    lines_external: External,
 }
 
 impl Payload for StreamBox {
@@ -37,6 +40,10 @@ impl Payload for StreamBox {
             .try_borrow()
             .map_or(0, |m| m.as_ref().map_or(0, LineMap::heap_bytes));
         std::mem::size_of::<Self>() + self.heap_bytes + self.end_modes.capacity() * 2 + lines
+    }
+
+    fn reported_external(&self) -> usize {
+        self.lines_external.reported()
     }
 }
 
@@ -65,6 +72,7 @@ pub(crate) fn create(ruby: &Ruby, prog: &CompiledProgram, input: RString) -> Res
             end_modes: lexed.end_modes,
             unclosed: lexed.unclosed,
             lines: RefCell::new(None),
+            lines_external: External::new(),
         },
         roots: [input],
     };
@@ -107,16 +115,19 @@ fn locate(ruby: &Ruby, this: Value, offset: usize, unit: ColumnUnit) -> Result<R
     let stream = stream(this)?;
     // The input is frozen (`CompiledProgram#stream`), so its bytes are those the tokens came from.
     let input = string_arg(stream.root::<0>())?;
-    let (line, column) = {
+    let (line, column, heap) = {
         let mut lines = stream.data().lines.borrow_mut();
         // A plain `&mut` into the cell, which the closure that reads the bytes may take.
         let lines: &mut Option<LineMap> = &mut lines;
         input.with_bytes(|bytes| {
-            lines
-                .get_or_insert_with(|| LineMap::new(bytes))
-                .line_col(bytes, offset, unit)
+            let map = lines.get_or_insert_with(|| LineMap::new(bytes));
+            let (line, column) = map.line_col(bytes, offset, unit);
+            (line, column, map.heap_bytes())
         })
     };
+    // After the borrow: a report may run a collection, which reads `memsize`. A no-op once the
+    // map's size has been reported.
+    stream.data().lines_external.report(ruby, heap);
     nupur::build::ary_from(ruby, &[line.into_value(ruby)?, column.into_value(ruby)?])
 }
 

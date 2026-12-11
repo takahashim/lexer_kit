@@ -648,7 +648,8 @@ tokens = lexer.tokenize(input, filename: "source.txt")  # ファイル名付き
 ### lowlevel_each — トークンIDと位置だけを受け取る
 
 ブロックに、トークンごとに `token_id, start, len` の3つの整数を渡します。
-`Token` も `Runner` も作らないので、もっとも速い方法です。
+`Token` も `Runner` も作らないので、速い方法です。
+すべてのトークンを読むなら、ブロックを呼ばない `lowlevel_all` のほうが速く済みます。
 
 ```ruby
 lexer.lowlevel_each(input) do |token_id, start, len|
@@ -678,7 +679,8 @@ while i < flat.size
 end
 ```
 
-行と列が要るときは、そのトークンの `start` から、必要になったときに求めてください（`stream` の `line_col_at`、または `Core::Source#line_col`）。
+行と列が要るときは、そのトークンの `start` から、必要になったときに `Core::Source#line_col` で求めてください（列はバイトです）。
+`stream` の `line_col_at` でも求められますが、`stream` は入力をもう一度字句解析します。
 
 ### stream と tokenize の選択
 
