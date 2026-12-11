@@ -35,13 +35,25 @@ impl DfaTable {
             return None;
         }
 
+        // A table built by hand may list fewer accept entries than states: a missing one does not
+        // accept.
+        let accepts = |state: u16| {
+            self.accept_tokens
+                .get(state as usize)
+                .is_some_and(|&token| token != DFA_NO_ACCEPT)
+        };
+
         // Check if start state is accepting (handles zero-length matches like "a*")
-        if self.accept_tokens[state as usize] != DFA_NO_ACCEPT {
+        if accepts(state) {
             last_accept = Some(DfaMatch { length: 0 });
         }
 
         for (i, &byte) in bytes.iter().enumerate() {
             let cls = self.byte_class[byte as usize];
+            // A class at or past class_count would read the next state's row.
+            if u16::from(cls) >= self.class_count {
+                break;
+            }
             let idx = (state as usize) * (self.class_count as usize) + (cls as usize);
 
             if idx >= self.transitions.len() {
@@ -55,7 +67,7 @@ impl DfaTable {
             }
 
             // Check if accepting state
-            if self.accept_tokens[state as usize] != DFA_NO_ACCEPT {
+            if accepts(state) {
                 last_accept = Some(DfaMatch { length: i + 1 });
             }
         }
@@ -380,6 +392,23 @@ mod tests {
     }
 
     use super::*;
+
+    /// A table built by hand with fewer accept entries than states, or a byte class past
+    /// class_count, ends the run instead of panicking or reading another state's row.
+    #[test]
+    fn test_malformed_table_does_not_panic() {
+        let mut dfa = DfaTable::new();
+        dfa.state_count = 3;
+        dfa.class_count = 2;
+        dfa.byte_class[b'a' as usize] = 1;
+        dfa.byte_class[b'b' as usize] = 5;
+        dfa.transitions = vec![0, 0, 0, 2, 0, 2];
+        dfa.accept_tokens = vec![DFA_NO_ACCEPT];
+        assert!(dfa.run(b"aa").is_none());
+
+        dfa.accept_tokens = vec![DFA_NO_ACCEPT, DFA_NO_ACCEPT, 8];
+        assert_eq!(dfa.run(b"aab").map(|m| m.length), Some(2));
+    }
 
     #[test]
     fn test_scan_until_single_byte() {

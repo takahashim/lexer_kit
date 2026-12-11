@@ -77,33 +77,34 @@ impl TokenBuffer {
         }
     }
 
+    /// The index of the token `n` ahead, if there is one. Checked, so a huge `n` is past the
+    /// end instead of wrapping around to an earlier token.
+    #[inline(always)]
+    fn peek_index(&self, n: usize) -> Option<usize> {
+        self.index.checked_add(n).filter(|&i| i < self.count)
+    }
+
     #[inline(always)]
     pub fn peek_token_id(&self, n: usize) -> i32 {
-        let i = self.index + n;
-        if i >= self.count {
-            -1
-        } else {
-            self.data[i * STRIDE]
+        match self.peek_index(n) {
+            Some(i) => self.data[i * STRIDE],
+            None => -1,
         }
     }
 
     #[inline(always)]
     pub fn peek_start(&self, n: usize) -> i32 {
-        let i = self.index + n;
-        if i >= self.count {
-            -1
-        } else {
-            self.data[i * STRIDE + 1]
+        match self.peek_index(n) {
+            Some(i) => self.data[i * STRIDE + 1],
+            None => -1,
         }
     }
 
     #[inline(always)]
     pub fn peek_len(&self, n: usize) -> i32 {
-        let i = self.index + n;
-        if i >= self.count {
-            -1
-        } else {
-            self.data[i * STRIDE + 2]
+        match self.peek_index(n) {
+            Some(i) => self.data[i * STRIDE + 2],
+            None => -1,
         }
     }
 

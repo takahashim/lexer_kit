@@ -161,6 +161,12 @@ impl<'a> TokenIterator<'a> {
             done: false,
         }
     }
+
+    /// The runtime error that ended the iteration, if any. `None` after the last token means
+    /// the input was lexed to its end; `Some` means the tokens so far are only a prefix.
+    pub fn error(&self) -> Option<&'static str> {
+        self.vm.error
+    }
 }
 
 impl<'a> Iterator for TokenIterator<'a> {
@@ -388,6 +394,16 @@ mod tests {
     }
 
     #[test]
+    fn test_missing_jump_or_keyword_table_is_an_error() {
+        for opcode in [opcodes::OP_SWITCH_BYTE, opcodes::OP_KEYWORD_LOOKUP] {
+            let mut prog = CompiledProgram::new();
+            prog.instructions = vec![ins(opcode, 0), ins(opcodes::OP_HALT, 0)];
+            prog.modes.push(Mode { start_offset: 0 });
+            assert!(collect_tokens(&prog, b"x").is_err(), "opcode {opcode:#x}");
+        }
+    }
+
+    #[test]
     fn test_unknown_opcode_is_an_error() {
         let mut prog = CompiledProgram::new();
         prog.instructions = vec![ins(0xEE, 0)];
@@ -427,6 +443,21 @@ mod tests {
         ];
         prog.modes.push(Mode { start_offset: 0 });
         assert!(collect_tokens(&prog, b"a").is_err());
+    }
+
+    #[test]
+    fn test_token_iterator_reports_a_runtime_error() {
+        let mut prog = CompiledProgram::new();
+        prog.instructions = vec![ins(opcodes::OP_JUMP, 99)];
+        prog.modes.push(Mode { start_offset: 0 });
+        let mut iter = TokenIterator::new(&prog, b"x");
+        assert_eq!(iter.next(), None);
+        assert!(iter.error().is_some());
+
+        let prog = create_simple_program();
+        let mut iter = TokenIterator::new(&prog, b"a");
+        assert_eq!(iter.by_ref().count(), 1);
+        assert_eq!(iter.error(), None);
     }
 
     #[test]

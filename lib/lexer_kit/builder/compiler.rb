@@ -27,7 +27,7 @@ module LexerKit
         @pending_literal_trie_commit = []
         @pending_trie_entries = []
         @dfa_ids = {}.compare_by_identity # DFA table => its ID in @dfa_tables
-        @keyword_cache = {}  # token_def => table_id (cache for keyword tables)
+        @keyword_cache = {}  # [base token ID, keywords] => keyword table ID
         @scan_configs = {}   # token_def => const_id of its scan_until config
       end
 
@@ -404,18 +404,13 @@ module LexerKit
         mode_def.keywords.select { |keyword| dfa.match?(keyword.value.b) }
       end
 
+      # The ID of the keyword table, added on first use. The cache is keyed by the table's
+      # contents, not by the token: the keywords depend on the mode as well (keywords_of).
       def build_keyword_table(token_def, keywords)
-        # Cache keyword table by token_def to avoid duplicates
-        return @keyword_cache[token_def] if @keyword_cache.key?(token_def)
-
-        table_id = @keyword_tables.size
+        base_token_id = @token_ids[token_def.name]
         keywords_hash = keywords.to_h { |keyword| [keyword.value, @token_ids[keyword.name]] }
-        @keyword_tables << IR::KeywordTable.new(
-          base_token_id: @token_ids[token_def.name],
-          keywords: keywords_hash
-        )
-        @keyword_cache[token_def] = table_id
-        table_id
+        @keyword_cache[[base_token_id, keywords_hash]] ||=
+          (@keyword_tables << IR::KeywordTable.new(base_token_id: base_token_id, keywords: keywords_hash)).size - 1
       end
 
       # The ID of the pattern's DFA table, added on first use. The cache gives one table per pattern.
