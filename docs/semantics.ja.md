@@ -347,6 +347,7 @@ CRLF の行では、LF で行が変わるので、行の数は正しく数えら
 
 - **tokenize**：lex のトークンの列を、Token の Array として返す。
 - **lowlevel_each**：lex のトークンごとに、トークン ID、開始位置、長さをブロックに渡す。
+- **lex_flat**：lex のトークンの、トークン ID、開始位置、長さを順に並べた、整数の平らな Array を返す。
 - **stream**：lex のトークンを、先頭から1つずつ読む Runner を返す。
   終端のモードの列と、閉じていない scan_until を、それぞれ読める。
 

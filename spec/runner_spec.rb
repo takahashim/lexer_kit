@@ -167,6 +167,8 @@ RSpec.describe LexerKit::Runner do
       r = program.stream("ab")
       expect { r.line_col_at(3) }.to raise_error(IndexError)
       expect { r.line_col_at(-1) }.to raise_error(IndexError)
+      expect { r.line_col_at(2**70) }.to raise_error(IndexError)
+      expect { r.line_col_at(-(2**70)) }.to raise_error(IndexError)
     end
   end
 

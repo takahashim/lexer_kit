@@ -28,7 +28,8 @@ pub struct LineMap {
     /// Offsets where lines start: 0, then one past each LF.
     line_starts: Vec<usize>,
     /// The last `Char` answer, as (offset, line index, column). A later offset on the same line
-    /// counts on from it, so reading the tokens of a long line in order takes linear time.
+    /// counts on from it, so reading the tokens of a long line in order takes linear time; an
+    /// earlier one nearer to it than to the line start counts back from it.
     cursor: Option<(usize, usize, usize)>,
 }
 
@@ -67,6 +68,19 @@ impl LineMap {
                         if line == index && line_start <= at && at <= offset =>
                     {
                         column + count_chars(&bytes[at..offset])
+                    }
+                    // Back on the same line, nearer the cursor than the line start (a lookahead
+                    // asked before the current token): counts down from the cursor. Saturating,
+                    // so other bytes give a wrong column but no panic.
+                    Some((at, line, column))
+                        if line == index
+                            && offset < at
+                            && at <= bytes.len()
+                            && at - offset < offset - line_start =>
+                    {
+                        column
+                            .saturating_sub(count_chars(&bytes[offset..at]))
+                            .max(1)
                     }
                     _ => count_chars(&bytes[line_start..offset]) + 1,
                 };
@@ -138,5 +152,21 @@ mod tests {
         let mut map = LineMap::new(b"a\nbcdef");
         assert_eq!(map.line_col(b"a", 5, ColumnUnit::Char), (1, 2));
         assert_eq!(map.line_col(b"", 5, ColumnUnit::Byte), (1, 1));
+        // Back from a cursor that other bytes left: no panic either.
+        let mut map = LineMap::new(b"abcdefgh");
+        map.line_col(b"abcdefgh", 6, ColumnUnit::Char);
+        map.line_col(b"abc", 2, ColumnUnit::Char);
+        map.line_col("ああああ".as_bytes(), 9, ColumnUnit::Char);
+        assert_eq!(map.line_col(b"abcdefghijkl", 8, ColumnUnit::Char).0, 1);
+    }
+
+    #[test]
+    fn counts_back_to_an_earlier_offset_on_the_line() {
+        let s = "αβγδεζηθ x";
+        let bytes = s.as_bytes();
+        let mut map = LineMap::new(bytes);
+        assert_eq!(map.line_col(bytes, 14, ColumnUnit::Char), (1, 8));
+        assert_eq!(map.line_col(bytes, 12, ColumnUnit::Char), (1, 7));
+        assert_eq!(map.line_col(bytes, 17, ColumnUnit::Char), (1, 10));
     }
 }

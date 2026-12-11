@@ -2,11 +2,12 @@
 //!
 //! The tokens are collected when the stream is made (`CompiledProgram#create_rust_stream`), so a
 //! stream needs no program afterwards. The input String stays in the object's slot for `#input`.
-//! Higher-level operations (token names, text, line and column) are `LexerKit::Runner`'s, in Ruby.
+//! Higher-level operations (token names, text) are `LexerKit::Runner`'s, in Ruby. Line and column
+//! are computed here (`line_col`, `line_col_at`), from `lexer_kit_core::LineMap`.
 
 use lexer_kit_core::types::CompiledProgram;
 use lexer_kit_core::{ColumnUnit, LineMap, TokenBuffer};
-use nupur::args::{index_arg, string_arg};
+use nupur::args::{index_arg, integer_arg, string_arg};
 use nupur::method;
 use nupur::rb::{
     prelude::*, Builtin, DataClass, Error, IntoValue, RArray, RModule, RString, RbConst, Ruby,
@@ -133,13 +134,21 @@ fn line_col(ruby: &Ruby, this: Value, unit: Value) -> Result<Option<RArray>, Err
 /// from 0 to the length of the input.
 fn line_col_at(ruby: &Ruby, this: Value, offset: Value, unit: Value) -> Result<RArray, Error> {
     let unit = column_unit(unit)?;
-    let offset = index_arg(offset)?;
+    // A Bignum is outside the input as well: an IndexError, not index_arg's RangeError.
+    let offset = integer_arg(offset)?.to_i64().ok();
     let len = string_arg(stream(this)?.root::<0>())?.len();
-    match usize::try_from(offset) {
-        Ok(o) if o <= len => locate(ruby, this, o, unit),
-        _ => Err(Error::new(
+    match offset.map(usize::try_from) {
+        Some(Ok(o)) if o <= len => locate(ruby, this, o, unit),
+        Some(_) => Err(Error::new(
             Builtin::IndexError,
-            format_args!("offset {offset} is outside the input (0..{len})"),
+            format_args!(
+                "offset {} is outside the input (0..{len})",
+                offset.unwrap_or_default()
+            ),
+        )),
+        None => Err(Error::new(
+            Builtin::IndexError,
+            format_args!("offset is outside the input (0..{len})"),
         )),
     }
 }
