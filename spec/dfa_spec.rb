@@ -622,6 +622,13 @@ RSpec.describe LexerKit::DFA do
         .to raise_error(LexerKit::ParseError, /unsupported escape \\b/)
     end
 
+    it "matches each byte of a BINARY pattern as itself" do
+      pattern = Regexp.new("\x82".b)
+      expect(pattern.encoding).to eq(Encoding::BINARY)
+      tokens = LexerKit.build { token :T, pattern }.compile.tokenize("\x82".b)
+      expect(tokens.map { |t| [t.name, t.text.bytes] }).to eq([[:T, [0x82]]])
+    end
+
     it "rejects syntax it would otherwise read as something else" do
       [/\h/, /\A/, /a\z/, /\Z/, /\b/, /\B/, /\p{L}/, Regexp.new("(a)\\1"), /^a/, /a$/,
        /[[:alpha:]]/, Regexp.new("[a[b]]"), /[a&&b]/, Regexp.new("[\\D]"), /a/x, /a/m].each do |pattern|
