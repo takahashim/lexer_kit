@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- A `\b` outside a character class now raises `LexerKit::ParseError` at compile time, like `\B`: a word boundary depends on the byte before the match position, so the lexing semantics cannot express it. Before, it was silently read as a backspace. Inside a character class, `[\b]` is still a backspace; write `\x08` for a backspace outside a class. Patterns that compiled before will fail to compile.
+
 ## v0.9.0
 
 ### Added
