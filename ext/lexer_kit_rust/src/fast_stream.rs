@@ -134,22 +134,21 @@ fn line_col(ruby: &Ruby, this: Value, unit: Value) -> Result<Option<RArray>, Err
 /// from 0 to the length of the input.
 fn line_col_at(ruby: &Ruby, this: Value, offset: Value, unit: Value) -> Result<RArray, Error> {
     let unit = column_unit(unit)?;
-    // A Bignum is outside the input as well: an IndexError, not index_arg's RangeError.
-    let offset = integer_arg(offset)?.to_i64().ok();
+    // A negative offset or a Bignum is outside the input as well: an IndexError, not the
+    // RangeError of index_arg. to_usize_within tells these apart without making a RangeError.
+    let offset = integer_arg(offset)?;
     let len = string_arg(stream(this)?.root::<0>())?.len();
-    match offset.map(usize::try_from) {
-        Some(Ok(o)) if o <= len => locate(ruby, this, o, unit),
-        Some(_) => Err(Error::new(
-            Builtin::IndexError,
-            format_args!(
-                "offset {} is outside the input (0..{len})",
-                offset.unwrap_or_default()
-            ),
-        )),
-        None => Err(Error::new(
-            Builtin::IndexError,
-            format_args!("offset is outside the input (0..{len})"),
-        )),
+    match offset.to_usize_within()? {
+        Some(o) if o <= len => locate(ruby, this, o, unit),
+        _ => {
+            let digits = offset
+                .to_decimal(ruby)?
+                .with_bytes(|b| String::from_utf8_lossy(b).into_owned());
+            Err(Error::new(
+                Builtin::IndexError,
+                format_args!("offset {digits} is outside the input (0..{len})"),
+            ))
+        }
     }
 }
 
