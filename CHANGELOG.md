@@ -5,6 +5,7 @@
 ### Breaking changes
 
 - A `\b` outside a character class now raises `LexerKit::ParseError` at compile time, like `\B`: a word boundary depends on the byte before the match position, so the lexing semantics cannot express it. Before, it was silently read as a backspace. Inside a character class, `[\b]` is still a backspace; write `\x08` for a backspace outside a class. Patterns that compiled before will fail to compile.
+- `LexerKit.utf8_range` validates its ranges at call time and raises `LexerKit::BuildError` there: a reversed range, an exclusive range, a multi-character endpoint, and ranges that contain no Unicode scalar value (only codepoints outside 0..0x10FFFF, or only surrogates) are now definition errors at the call site. Before, some of these raised a bare `ArgumentError`, and others failed at compile time with a misleading message. Endpoints outside the scalar range are clipped, as before.
 
 ## v0.9.0
 

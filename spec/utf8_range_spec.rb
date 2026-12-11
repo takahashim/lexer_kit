@@ -163,4 +163,49 @@ RSpec.describe "LexerKit.utf8_range" do
       expect(tokens.map(&:first)).to all(eq(:CJK))
     end
   end
+
+  describe "invalid ranges" do
+    it "rejects a reversed range with BuildError" do
+      expect { LexerKit.utf8_range("ん".."あ") }
+        .to raise_error(LexerKit::BuildError, /reversed/)
+      expect { LexerKit.utf8_range(0x42..0x41) }
+        .to raise_error(LexerKit::BuildError, /reversed/)
+    end
+
+    it "rejects an exclusive range with BuildError" do
+      expect { LexerKit.utf8_range("a"..."z") }
+        .to raise_error(LexerKit::BuildError, /exclusive/)
+    end
+
+    it "rejects a multi-character endpoint with BuildError" do
+      expect { LexerKit.utf8_range("ab".."cd") }
+        .to raise_error(LexerKit::BuildError, /single character/)
+    end
+
+    it "rejects ranges that contain no scalar value with BuildError" do
+      expect { LexerKit.utf8_range(0x110000..0x110001) }
+        .to raise_error(LexerKit::BuildError, /no Unicode scalar value/)
+      expect { LexerKit.utf8_range(0xD800..0xDFFF) }
+        .to raise_error(LexerKit::BuildError, /no Unicode scalar value/)
+      expect { LexerKit.utf8_range }
+        .to raise_error(LexerKit::BuildError, /no Unicode scalar value/)
+    end
+
+    it "clips endpoints outside the scalar range" do
+      lexer = LexerKit.build do
+        token :TOP, LexerKit.utf8_range(0x10FFFE..0x110000)
+        token :LOW, LexerKit.utf8_range(-1..0x41)
+      end.compile
+      input = "#{[0x10FFFE].pack('U')}A"
+      expect(lexer.tokenize(input).map { |t| [t.name, t.text] })
+        .to eq([[:TOP, [0x10FFFE].pack("U")], [:LOW, "A"]])
+    end
+
+    it "keeps the scalar part of a range that overlaps surrogates" do
+      lexer = LexerKit.build do
+        token :SCALAR, LexerKit.utf8_range(0xD800..0xE000)
+      end.compile
+      expect(lexer.tokenize("\uE000").map(&:name)).to eq([:SCALAR])
+    end
+  end
 end
