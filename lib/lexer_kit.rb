@@ -68,35 +68,66 @@ module LexerKit
   # - Exclusive ranges (e.g., "a"..."z") are not supported.
   # - Multi-character strings like "abc" are not supported.
   # - Range endpoints must be single characters or integers.
+  # - A reversed range, and ranges that contain no Unicode scalar value
+  #   (outside 0..0x10FFFF, or only surrogates), raise BuildError.
+  #   Endpoints outside the scalar range are clipped to it.
   def self.utf8_range(*ranges)
     require_relative "lexer_kit/dfa/utf8_range_pattern"
-    parsed = ranges.map { |range| parse_range_codepoints(range) }
+    location = caller_locations(1, 1).first
+    parsed = ranges.map { |range| parse_range_codepoints(range, location) }
+    unless parsed.any? { |start_cp, end_cp| range_includes_scalar?(start_cp, end_cp) }
+      raise BuildError.from_location(location,
+                                     "utf8_range matches no Unicode scalar value: " \
+                                     "every range covers only codepoints outside 0..0x10FFFF or surrogates")
+    end
+
     DFA::Utf8RangePattern.new(parsed)
   end
 
-  def self.parse_range_codepoints(range)
+  def self.parse_range_codepoints(range, location)
     if range.is_a?(Range)
-      raise ArgumentError, "utf8_range does not support exclusive ranges" if range.exclude_end?
+      if range.exclude_end?
+        raise BuildError.from_location(location, "utf8_range does not support exclusive ranges")
+      end
 
-      start_cp = range.begin.is_a?(Integer) ? range.begin : single_char_ord(range.begin.to_s)
-      end_cp = range.end.is_a?(Integer) ? range.end : single_char_ord(range.end.to_s)
+      start_cp = range.begin.is_a?(Integer) ? range.begin : single_char_ord(range.begin.to_s, location)
+      end_cp = range.end.is_a?(Integer) ? range.end : single_char_ord(range.end.to_s, location)
+      if start_cp > end_cp
+        raise BuildError.from_location(location,
+                                       "utf8_range range #{range.inspect} is reversed: " \
+                                       "start #{start_cp} is greater than end #{end_cp}")
+      end
+
       return [start_cp, end_cp]
     end
 
     str = range.to_s
 
-    cp = single_char_ord(str)
+    cp = single_char_ord(str, location)
     [cp, cp]
   end
 
-  def self.single_char_ord(str)
-    raise ArgumentError, "utf8_range expects a single character, got #{str.inspect}" unless str.length == 1
+  def self.single_char_ord(str, location)
+    unless str.length == 1
+      raise BuildError.from_location(location, "utf8_range expects a single character, got #{str.inspect}")
+    end
 
     str.ord
   end
 
+  # Whether [start_cp, end_cp], clipped to 0..0x10FFFF, contains a codepoint that is not a surrogate.
+  def self.range_includes_scalar?(start_cp, end_cp)
+    lo = [start_cp, 0].max
+    hi = [end_cp, 0x10FFFF].min
+    return false if lo > hi
+    return true if hi < 0xD800 || lo > 0xDFFF
+
+    lo < 0xD800 || hi > 0xDFFF
+  end
+
   private_class_method :parse_range_codepoints
   private_class_method :single_char_ord
+  private_class_method :range_includes_scalar?
 
   # Check if native Rust extension is available
   # @return [Boolean]
