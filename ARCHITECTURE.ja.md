@@ -70,7 +70,7 @@ Ruby拡張 `ext/lexer_kit_rust` はNupur（Rubyのバインディング層を `v
 |-----|-----------|
 | `tokenize` | 全トークンを1本の平坦なArray `[token_id, start, len, ...]` で返す。Ruby側がこれから `Core::Token` を作る |
 | `lowlevel_each` | 全トークンを先に集め、その後で `token_id, start, len` をyieldする。ブロックなしではEnumeratorを返す |
-| `lex_flat` | 全トークンを1本の平坦なArray `[token_id, start, len, ...]` で返す（`tokenize` と同じネイティブ呼び出し） |
+| `lowlevel_all` | 全トークンを1本の平坦なArray `[token_id, start, len, ...]` で返す（`tokenize` と同じネイティブ呼び出し） |
 | `stream` | トークンバッファの上に `LexStream` を作る。凍結されていない入力はコピーして保持する |
 
 64 KiB以上の入力はコピーしてから、GVLを解放してlexする。

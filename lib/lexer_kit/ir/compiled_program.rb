@@ -114,7 +114,7 @@ module LexerKit
       # @return [Array<Integer>]
       # @raise [TypeError] if input is not a String
       # @raise [NativeExtensionError] if Rust extension is not loaded
-      def lex_flat(input)
+      def lowlevel_all(input)
         check_input!(input)
         native_tokens(input)
       end

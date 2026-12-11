@@ -661,14 +661,14 @@ lexer.lowlevel_each(input).to_a  # ブロックなしでは Enumerator を返す
 すべてのトークンを集め終えてから、ブロックを呼びます。
 そのため、ブロックの中で同じ lexer を使って字句解析をしてもかまいません。
 
-### lex_flat — すべてのトークンを1つの配列で受け取る
+### lowlevel_all — すべてのトークンを1つの配列で受け取る
 
 すべてのトークンを、`[token_id, start, len, token_id, start, len, ...]` という整数の平らな配列で返します。
 `start` と `len` はバイト単位です。
 ネイティブ拡張の呼び出しは1回で、配列のほかにオブジェクトを作らないので、すべてのトークンを読むときはもっとも速い方法です。
 
 ```ruby
-flat = lexer.lex_flat(input)
+flat = lexer.lowlevel_all(input)
 names = lexer.token_names
 i = 0
 while i < flat.size
