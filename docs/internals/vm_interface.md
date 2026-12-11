@@ -53,7 +53,8 @@ end
 - `#len` - Token length (Integer)
 - `#eof?` - True if at end of input
 - `#peek_token_id(n = 1)`, `#peek_start(n = 1)`, `#peek_len(n = 1)` - Lookahead accessors
-- `#make_token`, `#line_col` - Convenience helpers via `Core::Source`
+- `#line_col`, `#line_col_at(offset)` - Line and column, in the unit given by `column:` of `CompiledProgram#stream` (`:byte` or `:char`). Computed in Rust (`lexer_kit_core::position`) by `LexStream#line_col(unit)` and `LexStream#line_col_at(offset, unit)` (unit 0: bytes, 1: UTF-8 characters)
+- `Runner#make_token` - Convenience helper via `Core::Source`
 
 ## Internal VM Helpers
 

@@ -959,16 +959,16 @@ class Runner
     )
   end
 
+  # 行と列は Rust（lexer_kit_core::position::LineMap）で求める
   def line_col
-    @source ||= Core::Source.new(input, filename: @filename)
-    @source.line_col(start)
+    @stream.line_col(@column_unit)
   end
 end
 ```
 
 **遅延評価の活用:**
-- `@source` は初回アクセス時に生成
-- エラーがない場合、`make_token` や `line_col` を呼ばなければSourceは生成されない
+- `@source` は `make_token` の初回呼び出しで生成。エラーがない場合、`make_token` を呼ばなければSourceは生成されない
+- 行の始まりの表（`LineMap`）は、`line_col`、`line_col_at` の初回呼び出しで、Rust で作る。`:char` の列は、直前に求めた位置から数え進めるので、トークンを順に読めば、長い行でも全体で入力の長さに比例する時間で済む
 
 ---
 

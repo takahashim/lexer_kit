@@ -6,6 +6,7 @@
 pub mod dfa;
 pub mod format;
 pub mod opcodes;
+pub mod position;
 pub mod token_buffer;
 pub mod trie;
 pub mod types;
@@ -15,4 +16,5 @@ pub mod vm;
 mod safety_test;
 
 pub use format::{decode_program, DecodeError};
+pub use position::{ColumnUnit, LineMap};
 pub use token_buffer::TokenBuffer;

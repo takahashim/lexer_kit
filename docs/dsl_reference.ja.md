@@ -573,7 +573,9 @@ end
 | `len` | Integer / nil | バイト長 |
 | `error?` | Boolean | エラートークンか |
 | `make_token` | Token | Tokenオブジェクト生成 |
-| `line_col` | Array / nil | `[行番号, 列番号]`（1始まり、終端では `nil`） |
+| `line_col` | Array / nil | 現在のトークンの開始位置の `[行番号, 列番号]`（1始まり、終端では `nil`） |
+| `line_col_at(offset)` | Array | バイト位置 `offset`（`0` から入力のバイト長まで）の `[行番号, 列番号]` |
+| `column` | Symbol | 列の単位（`:byte` か `:char`） |
 | `peek_token_id(n=1)` | Integer / nil | `n` 個先のトークンID（`0` は現在） |
 | `peek_token_name(n=1)` | Symbol / nil | `n` 個先のトークン名 |
 | `peek_start(n=1)` | Integer / nil | `n` 個先の開始バイトオフセット |
@@ -584,6 +586,21 @@ end
 
 `start` と `len` はバイト位置です。マルチバイト文字を含む入力では `input.byteslice(start, len)` を使ってください。
 `peek_*` の `n` は `0` 以上で、負数を渡すと `ArgumentError` になります。
+
+`line_col` と `line_col_at` の行は、LF（`\n`）で区切ります。CRLF の CR は、それが終える行の最後の文字です。
+列は、行の始まりからの数で、単位は `stream` の `column:` で選びます。
+
+```ruby
+stream = lexer.stream(input)                 # 列はバイト（既定）
+stream = lexer.stream(input, column: :char)  # 列は UTF-8 の文字
+```
+
+- `:byte`：バイト位置 `o` の列は、`o - 行の始まり + 1` です。
+- `:char`：行の始まりから `o` の前までの、UTF-8 の継続バイト（`0x80`〜`0xBF`）でないバイトの数に 1 を足したものです。正しい UTF-8 の、文字の境目では、行の始まりから数えた文字数に 1 を足したものになります。入力のエンコーディングは UTF-8 か US-ASCII に限り、ほかでは `ArgumentError` になります。
+
+`line_col_at(input.bytesize)` は、入力の終わり（最後の文字の後ろ）の位置です。
+範囲の外のオフセットは `IndexError` になります。
+`make_token` の `Token#line`、`#col`（と診断）の列は、`column:` によらずバイトです。
 
 `stream` は、凍結していない入力を複製して持ちます。
 作った後に呼び出し元が入力の String を書き換えても、ストリームのトークンとテキストは変わりません。
@@ -643,6 +660,25 @@ lexer.lowlevel_each(input).to_a  # ブロックなしでは Enumerator を返す
 
 すべてのトークンを集め終えてから、ブロックを呼びます。
 そのため、ブロックの中で同じ lexer を使って字句解析をしてもかまいません。
+
+### lowlevel_all — すべてのトークンを1つの配列で受け取る
+
+すべてのトークンを、`[token_id, start, len, token_id, start, len, ...]` という整数の平らな配列で返します。
+`start` と `len` はバイト単位です。
+ネイティブ拡張の呼び出しは1回で、配列のほかにオブジェクトを作らないので、すべてのトークンを読むときはもっとも速い方法です。
+
+```ruby
+flat = lexer.lowlevel_all(input)
+names = lexer.token_names
+i = 0
+while i < flat.size
+  name = names[flat[i]]
+  text = input.byteslice(flat[i + 1], flat[i + 2])
+  i += 3
+end
+```
+
+行と列が要るときは、そのトークンの `start` から、必要になったときに求めてください（`stream` の `line_col_at`、または `Core::Source#line_col`）。
 
 ### stream と tokenize の選択
 
