@@ -4,10 +4,11 @@ module LexerKit
   # Runner coordinates program, stream, and source for token processing.
   # It provides a high-level interface for lexing with full Token support.
   #
-  # Runner has the same interface as LexStream (duck-typing compatible)
-  # plus additional methods for Token creation.
+  # Runner has LexStream's reading and peek methods (duck-typing compatible)
+  # plus additional methods for Token creation. #line_col and #line_col_at take
+  # no column unit, unlike LexStream's: the unit is the Runner's #column.
   #
-  # Created via CompiledProgram#stream(input, filename:).
+  # Created via CompiledProgram#stream(input, filename:, column:).
   class Runner
     attr_reader :program, :stream, :input
 
