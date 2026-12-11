@@ -484,6 +484,40 @@ RSpec.describe LexerKit::Builder::Compiler do
       expect(table.keywords["if"]).to eq(compiled.token_id(:IF))
       expect(table.keywords["else"]).to eq(compiled.token_id(:ELSE))
     end
+
+    it "gives each mode the keywords of that mode" do
+      compiled = LexerKit.build do
+        token :IDENT, /[a-z]+/
+        token :OPEN, "(", push: :inner
+        token :WS, /\s+/, skip: true
+        keyword :IF, "if"
+        mode :inner do
+          token :IDENT, /[a-z]+/
+          token :CLOSE, ")", pop: true
+          token :WS, /\s+/, skip: true
+          keyword :ELSE, "else"
+        end
+      end.compile
+
+      expect(compiled.keyword_tables.map { |t| t.keywords.keys }).to contain_exactly(["if"], ["else"])
+      names = compiled.tokenize("if else (if else)").map(&:name)
+      expect(names).to eq(%i[IF IDENT OPEN IDENT ELSE CLOSE])
+    end
+
+    it "shares one table between tokens with the same keywords" do
+      compiled = LexerKit.build do
+        token :IDENT, /[a-z]+/
+        token :OPEN, "(", push: :inner
+        keyword :IF, "if"
+        mode :inner do
+          token :IDENT, /[a-z]+/
+          token :CLOSE, ")", pop: true
+          keyword :IF, "if"
+        end
+      end.compile
+
+      expect(compiled.keyword_tables.size).to eq(1)
+    end
   end
 
   describe "version handling" do
