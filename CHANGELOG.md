@@ -6,6 +6,7 @@
 
 - `stream(input, column: :char)` counts the columns of `Runner#line_col` in UTF-8 characters instead of bytes. The input must be UTF-8 or US-ASCII. The default, `column: :byte`, counts bytes as before.
 - `Runner#line_col_at(byte_offset)` gives the line and column of any byte offset in the input, its end included.
+- `CompiledProgram#lex_flat(input)` returns every token as one flat Array of Integers, `[token_id, start, length, ...]`: one native call, and no object besides the Array.
 
 ### Changed
 

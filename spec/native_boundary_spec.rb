@@ -51,6 +51,25 @@ RSpec.describe "Native extension boundary" do
       expected = program.lowlevel_each(input).map { |id, start, len| [id, start, len] }
       expect(program.tokenize(input).map { |t| [t.id, t.start, t.len] }).to eq(expected)
     end
+
+    it "gives lex_flat the same tokens as lowlevel_each, as one flat Array" do
+      expected = program.lowlevel_each(input).to_a.flatten
+      expect(program.lex_flat(input)).to eq(expected)
+    end
+  end
+
+  describe "lex_flat" do
+    it "reads the input as bytes, whatever its encoding" do
+      flat = program.lex_flat("あ ab")
+      expect(flat.each_slice(3).map { |id, start, len| [program.token_name(id), start, len] })
+        .to eq([[:INVALID, 0, 1], [:INVALID, 1, 1], [:INVALID, 2, 1], [:WORD, 4, 2]])
+      expect(program.lex_flat("ab".encode("UTF-16LE")).size % 3).to eq(0)
+      expect(program.lex_flat("")).to eq([])
+    end
+
+    it "raises TypeError for an input that is not a String" do
+      expect { program.lex_flat(:ab) }.to raise_error(TypeError, /expected String/)
+    end
   end
 
   describe "lowlevel_each's block, run by the extension" do

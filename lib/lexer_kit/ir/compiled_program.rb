@@ -107,6 +107,18 @@ module LexerKit
         each_rust_native(bytes.b, &)
       end
 
+      # The tokens of input as one flat Array of Integers:
+      # `[token_id, start, length, token_id, start, length, ...]`, start and length in bytes.
+      # The fastest way to read every token: one call, and no object besides the Array.
+      # @param input [String] input, read as bytes whatever its encoding
+      # @return [Array<Integer>]
+      # @raise [TypeError] if input is not a String
+      # @raise [NativeExtensionError] if Rust extension is not loaded
+      def lex_flat(input)
+        check_input!(input)
+        native_tokens(input)
+      end
+
       # Check if a token ID is an error token
       # Use this for fast error detection in the lex loop
       # @param tok [Integer] token ID
